@@ -34,6 +34,29 @@ import 'installment_presenter.dart';
 import 'ledger_presenter.dart';
 import 'treasury_dashboard_presenter.dart';
 
+/// Sink for durable Advisor Memory updates (`AdvisorProfile`), injected into
+/// [FinanceActionsExecutor] so memory saves stay gated behind confirm cards
+/// without creating circular presenter imports.
+abstract interface class AdvisorMemorySink {
+  void saveGoal(String goal);
+  void saveFact(String fact);
+  void saveRiskTolerance(String value);
+}
+
+/// Optional bridge to the mobile app's fasting, nutrition, weight, quest, and
+/// activity presenters. Null on finance-only web builds.
+abstract interface class HealthCoachBridge {
+  String readHealthSummary();
+  bool get isFasting;
+  Future<String> startFast({int? goalHours});
+  Future<String> endFast();
+  Future<String> logWeight({
+    required double weightKg,
+    DateTime? date,
+    String? note,
+  });
+}
+
 /// Runs Nudgy's finance tools against the presenters that own the data.
 ///
 /// Assembled in `TreasuryPresenters` (CLAUDE.md #9), never in a shell, and it
@@ -58,12 +81,16 @@ class FinanceActionsExecutor extends ChangeNotifier
     InstallmentPresenter? installments,
     TreasuryDashboardPresenter? dashboard,
     FinanceViewReader? views,
+    AdvisorMemorySink? memorySink,
+    HealthCoachBridge? health,
   })  : _bills = bills,
         _budget = budget,
         _ledger = ledger,
         _installments = installments,
         _dashboard = dashboard,
-        _views = views;
+        _views = views,
+        _memorySink = memorySink,
+        _health = health;
 
   final BillsReceivablesPresenter _bills;
   final BudgetPresenter? _budget;
@@ -77,6 +104,12 @@ class FinanceActionsExecutor extends ChangeNotifier
   /// Reads a whole screen's figures for `getView`. Nullable like the other
   /// owners: a build without every screen fails the call plainly.
   final FinanceViewReader? _views;
+
+  /// Optional sink for saving confirmed memories to `AdvisorProfile`.
+  final AdvisorMemorySink? _memorySink;
+
+  /// Optional bridge to mobile health/fasting/nutrition presenters.
+  final HealthCoachBridge? _health;
 
   PendingBatch? _batch;
   int _batchSeq = 0;
@@ -191,6 +224,20 @@ class FinanceActionsExecutor extends ChangeNotifier
 
       case 'queryFinance':
         return _queryFinance(call);
+
+      case 'queryHealthStatus':
+        final health = _health;
+        if (health == null) {
+          return AiToolResult.failed(
+            call.id,
+            'Health & fasting data is only available on the mobile app.',
+          );
+        }
+        return AiToolResult(
+          toolUseId: call.id,
+          ok: true,
+          summary: health.readHealthSummary(),
+        );
     }
     return AiToolResult.failed(call.id, 'Unknown read tool "${call.name}".');
   }
@@ -801,6 +848,19 @@ class FinanceActionsExecutor extends ChangeNotifier
     _approving = true;
     try {
       await ledger.confirmEntries();
+      final selected = ledger.selectedDate;
+      if (selected != null) {
+        final now = DateTime.now();
+        final allOnSelected = ready.every((e) {
+          final d = e.txn.date ?? now;
+          return d.year == selected.year &&
+              d.month == selected.month &&
+              d.day == selected.day;
+        });
+        if (!allOnSelected) {
+          ledger.setSelectedDate(null);
+        }
+      }
     } finally {
       _approving = false;
     }
@@ -881,7 +941,8 @@ class FinanceActionsExecutor extends ChangeNotifier
     if (kind == AiToolKind.update) return ProposalTier.change;
     if (tool == 'payCredit' ||
         tool == 'addInstallment' ||
-        tool == 'fundSetAside') {
+        tool == 'fundSetAside' ||
+        tool == 'stopFast') {
       return ProposalTier.change;
     }
     return ProposalTier.create;
@@ -975,6 +1036,12 @@ class FinanceActionsExecutor extends ChangeNotifier
             ProposalField.account: 'account',
             ProposalField.category: 'category',
           },
+        'saveAdvisorMemory' => const {
+            ProposalField.name: 'value',
+          },
+        'logWeight' => const {
+            ProposalField.date: 'date',
+          },
         _ => const {},
       };
 
@@ -995,12 +1062,6 @@ class FinanceActionsExecutor extends ChangeNotifier
     if (ledger == null) {
       return AiToolResult.failed(
           call.id, 'Logging transactions is not available here.');
-    }
-    if (!ledger.isSelectedDateToday) {
-      return AiToolResult.failed(
-          call.id,
-          'The ledger is parked on a past day, so nothing can be logged. Ask '
-          'the user to go back to today first.');
     }
     final raw = call.input['entries'];
     if (raw is! List || raw.isEmpty) {
@@ -1619,6 +1680,75 @@ class FinanceActionsExecutor extends ChangeNotifier
               label: 'Warning',
               value: 'Permanently removes this and adjusts balances'
             ),
+          ],
+        );
+      case 'saveAdvisorMemory':
+        final kind = _str(i['kind']);
+        final value = _str(i['value']);
+        final (String title, String kindLabel) = switch (kind) {
+          'goal' => ('Remember goal: $value', 'Goal'),
+          'riskTolerance' => ('Set risk tolerance: $value', 'Risk tolerance'),
+          _ => ('Remember note: $value', 'Note'),
+        };
+        return PendingFinanceAction(
+          call: call,
+          title: title,
+          isRecurring: false,
+          confirmLabel: 'Save to Memory',
+          tier: ProposalTier.create,
+          details: [
+            (label: 'Type', value: kindLabel),
+            (label: 'Memory', value: value),
+          ],
+        );
+      case 'startFast':
+        final hours = i['goalHours'] != null ? _int(i['goalHours']) : 16;
+        return PendingFinanceAction(
+          call: call,
+          title: 'Start ${hours}h fast',
+          isRecurring: false,
+          confirmLabel: 'Start Fast',
+          tier: ProposalTier.create,
+          details: [
+            (label: 'Goal', value: '$hours hours'),
+          ],
+        );
+      case 'stopFast':
+        final note = _str(i['note']);
+        return PendingFinanceAction(
+          call: call,
+          title: 'End current fast',
+          isRecurring: false,
+          confirmLabel: 'End Fast',
+          tier: ProposalTier.change,
+          details: [
+            (label: 'Action', value: 'End and log active fast'),
+            if (note.isNotEmpty) (label: 'Note', value: note),
+          ],
+        );
+      case 'logWeight':
+        final kg = _num(i['weightKg']);
+        final kgText = _kgLabel(kg);
+        final rawDate = _str(i['date']);
+        final resolvedDate = rawDate.isEmpty ? null : _purchaseDate(rawDate);
+        final note = _str(i['note']);
+        return PendingFinanceAction(
+          call: call,
+          title: 'Log weight: $kgText kg',
+          isRecurring: false,
+          confirmLabel: 'Log Weight',
+          tier: ProposalTier.create,
+          details: [
+            (label: 'Weight', value: '$kgText kg'),
+            (
+              label: 'Date',
+              value: resolvedDate?.date == null
+                  ? 'Today'
+                  : (resolvedDate!.note == null
+                      ? _day(resolvedDate.date!)
+                      : '${_day(resolvedDate.date!)} (${resolvedDate.note})'),
+            ),
+            if (note.isNotEmpty) (label: 'Note', value: note),
           ],
         );
     }
@@ -2809,6 +2939,65 @@ class FinanceActionsExecutor extends ChangeNotifier
         return 'Added installment purchase "${p.name}" for '
             '${_peso(p.amount)} (${p.months} months at ${_peso(monthly)}/mo) '
             'on ${p.account.name}.';
+
+      case 'saveAdvisorMemory':
+        final sink = _memorySink;
+        if (sink == null) {
+          throw StateError('Advisor memory is not available');
+        }
+        final kind = _str(i['kind']);
+        final value = _str(i['value']);
+        switch (kind) {
+          case 'goal':
+            sink.saveGoal(value);
+            return 'Saved goal to Advisor Memory: "$value".';
+          case 'riskTolerance':
+            sink.saveRiskTolerance(value);
+            return 'Set risk tolerance in Advisor Memory to "$value".';
+          case 'fact':
+            sink.saveFact(value);
+            return 'Saved note to Advisor Memory: "$value".';
+          default:
+            throw StateError('Unknown memory kind "$kind"');
+        }
+
+      case 'startFast':
+        final health = _health;
+        if (health == null) {
+          throw StateError('Health bridge is not available');
+        }
+        final hours = i['goalHours'] != null ? _int(i['goalHours']) : 16;
+        final summary = await health.startFast(goalHours: hours);
+        return summary.trim().isEmpty ? 'Started a ${hours}h fast.' : summary;
+
+      case 'stopFast':
+        final health = _health;
+        if (health == null) {
+          throw StateError('Health bridge is not available');
+        }
+        final summary = await health.endFast();
+        return summary.trim().isEmpty
+            ? 'Ended and logged the current fast.'
+            : summary;
+
+      case 'logWeight':
+        final health = _health;
+        if (health == null) {
+          throw StateError('Health bridge is not available');
+        }
+        final kg = _num(i['weightKg']);
+        final rawDate = _str(i['date']);
+        final date = rawDate.isEmpty ? null : _purchaseDate(rawDate).date;
+        final note = _str(i['note']);
+        final summary = await health.logWeight(
+          weightKg: kg,
+          date: date,
+          note: note.isEmpty ? null : note,
+        );
+        return summary.trim().isEmpty
+            ? 'Logged weight: ${_kgLabel(kg)} kg'
+                '${date == null ? '' : ' on ${_day(date)}'}.'
+            : summary;
     }
     throw StateError('no writer for ${call.name}');
   }
@@ -3516,6 +3705,67 @@ class FinanceActionsExecutor extends ChangeNotifier
               'the user which account it goes into.';
         }
         return null;
+      case 'saveAdvisorMemory':
+        if (_memorySink == null) {
+          return 'Advisor memory is not available here.';
+        }
+        final kind = _str(i['kind']);
+        if (kind != 'goal' && kind != 'fact' && kind != 'riskTolerance') {
+          return 'kind must be one of "goal", "fact", or "riskTolerance".';
+        }
+        final value = _str(i['value']);
+        if (value.isEmpty) {
+          return 'value cannot be empty. Provide a concise statement to remember.';
+        }
+        if (value.length > 160) {
+          return 'Keep the memory note concise (at most 160 characters, got '
+              '${value.length}).';
+        }
+        return null;
+      case 'startFast':
+        final health = _health;
+        if (health == null) {
+          return 'Health & fasting tools are only available on the mobile app.';
+        }
+        if (health.isFasting) {
+          return 'A fast is already running.';
+        }
+        if (i['goalHours'] != null) {
+          final rawHours = _numOrNull(i['goalHours']);
+          if (rawHours == null ||
+              rawHours != rawHours.roundToDouble() ||
+              rawHours < 12 ||
+              rawHours > 72) {
+            return 'goalHours must be a whole number between 12 and 72.';
+          }
+        }
+        return null;
+      case 'stopFast':
+        final health = _health;
+        if (health == null) {
+          return 'Health & fasting tools are only available on the mobile app.';
+        }
+        if (!health.isFasting) {
+          return 'No fast is currently running.';
+        }
+        return null;
+      case 'logWeight':
+        if (_health == null) {
+          return 'Health & fasting tools are only available on the mobile app.';
+        }
+        final kg = _numOrNull(i['weightKg']);
+        if (kg == null || !kg.isFinite || kg < 20 || kg > 350) {
+          return 'weightKg must be a realistic weight in kilograms between 20 '
+              'and 350.';
+        }
+        final rawDate = _str(i['date']);
+        if (rawDate.isNotEmpty) {
+          final d = _purchaseDate(rawDate);
+          if (d.error != null) {
+            return d.error!.replaceAll('purchase date', 'weight date');
+          }
+        }
+        return null;
     }
     return null;
   }
@@ -3756,6 +4006,10 @@ class FinanceActionsExecutor extends ChangeNotifier
   }
 
   static String _peso(double v) => '₱${v.toStringAsFixed(v % 1 == 0 ? 0 : 2)}';
+
+  static String _kgLabel(double v) => v == v.roundToDouble()
+      ? '${v.round()}'
+      : '${double.parse(v.toStringAsFixed(2))}';
 
   static String _id() =>
       '${DateTime.now().microsecondsSinceEpoch}_${Random().nextInt(9999)}';
