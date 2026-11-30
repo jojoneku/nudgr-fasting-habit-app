@@ -630,3 +630,163 @@ class TestAdvisorImages:
         request, err = lf._build_advisor_request(dict(_TURN))
         assert err is None
         assert request["_has_image"] is False
+
+
+# ── Advisor persona neutrality & tool rules ───────────────────────────────────
+
+
+class TestAdvisorPersonaAndTools:
+    def test_persona_is_neutral_and_adaptable(self):
+        prefix = lf._ADVISOR_SYSTEM_PREFIX
+        assert "You are Nudgy, a dedicated financial advisor" in prefix
+        assert "adapting to the user's own goals, life stage, and notes in their profile" in prefix
+        for hardcoded in (
+            "23-year-old",
+            "computer engineer",
+            "modest salary",
+            "young Filipino professional",
+        ):
+            assert hardcoded not in prefix
+
+    def test_rule_8_documents_save_advisor_memory_and_health_tools(self):
+        prefix = lf._ADVISOR_SYSTEM_PREFIX
+        assert "saveAdvisorMemory" in prefix
+        for health_tool in ("queryHealthStatus", "startFast", "endFast", "logWeight"):
+            assert health_tool in prefix
+
+    def test_briefing_sizes_maps_viewing_month_header_to_today(self):
+        sizes = lf._briefing_sizes({
+            "context": {
+                "summary": (
+                    "TODAY: Monday, 30 Nov 2026 (2026-11-30).\n"
+                    "VIEWING MONTH IN UI: 2026-08. Note: browsing 2026-08.\n"
+                    "Total liquid cash: ₱1,000"
+                ),
+            }
+        })
+        assert "other" not in sizes["sections"]
+        assert "today" in sizes["sections"]
+
+
+# ── General coach (_respond) entry points, thinking & rich context ────────────
+
+
+def _capture_respond(monkeypatch, payload):
+    import io
+
+    captured = {}
+
+    def _fake_invoke(**kwargs):
+        captured["body"] = json.loads(kwargs["body"])
+        reply = {"content": [{"type": "text", "text": "Solid progress!"}]}
+        return {"body": io.BytesIO(json.dumps(reply).encode())}
+
+    monkeypatch.setattr(lf._bedrock, "invoke_model", _fake_invoke)
+    resp = lf._respond(payload)
+    assert resp["statusCode"] == 200
+    return captured["body"]
+
+
+class TestRespondOp:
+    @pytest.mark.parametrize(
+        "entry_point,expected_phrase",
+        [
+            ("nutrition", "nutritionist and macro strategist"),
+            ("fasting", "intermittent fasting and metabolic phase coach"),
+            ("stats", "RPG strategist and XP/streak tactician"),
+            ("treasury", "personal finance analyst"),
+            ("general", "holistic habits, health, and money coach"),
+        ],
+    )
+    def test_tailors_persona_for_each_entry_point(
+        self, monkeypatch, entry_point, expected_phrase
+    ):
+        body = _capture_respond(
+            monkeypatch,
+            {
+                "context": {"entryPoint": entry_point},
+                "messages": [{"role": "user", "text": "How am I doing?"}],
+            },
+        )
+        assert expected_phrase in body["system"]
+        assert "never provide specific medical advice" in body["system"]
+        assert body["max_tokens"] == 512
+
+    def test_is_thinking_raises_max_tokens_and_requests_thorough_analysis(
+        self, monkeypatch
+    ):
+        fast_body = _capture_respond(
+            monkeypatch,
+            {
+                "isThinking": False,
+                "context": {"entryPoint": "general"},
+                "messages": [{"role": "user", "text": "Analyze my week"}],
+            },
+        )
+        think_body = _capture_respond(
+            monkeypatch,
+            {
+                "isThinking": True,
+                "context": {"entryPoint": "general"},
+                "messages": [{"role": "user", "text": "Analyze my week"}],
+            },
+        )
+        assert fast_body["max_tokens"] == 512
+        assert "Keep responses concise (2-3 sentences)" in fast_body["system"]
+        assert think_body["max_tokens"] == 1024
+        assert "step-by-step analysis" in think_body["system"]
+
+    def test_includes_rich_health_and_finance_context_in_system_prompt(
+        self, monkeypatch
+    ):
+        body = _capture_respond(
+            monkeypatch,
+            {
+                "isThinking": True,
+                "context": {
+                    "entryPoint": "nutrition",
+                    "isFasting": True,
+                    "elapsedFastMinutes": 870,
+                    "fastingGoalHours": 16,
+                    "fastingStreak": 9,
+                    "playerLevel": 7,
+                    "playerXp": 340,
+                    "playerHp": 95,
+                    "todayCalories": 1450,
+                    "calorieGoal": 2000,
+                    "todayProtein": 110,
+                    "proteinGoal": 150,
+                    "todayCarbs": 130,
+                    "carbsGoal": 200,
+                    "todayFat": 45,
+                    "fatGoal": 65,
+                    "tdeeCalories": 2350,
+                    "latestWeightKg": 71.4,
+                    "todayMealsSummary": "Chicken adobo + white rice (620 kcal); Greek yogurt (180 kcal)",
+                    "questsSummary": "2/3 daily quests done (Log 3 meals remaining)",
+                    "todaySteps": 8420,
+                    "latestInsight": "Protein intake hits 90%+ on days you prep breakfast.",
+                    "monthBudget": 30000,
+                    "monthSpent": 18250,
+                    "selectedMonth": "2026-08",
+                },
+                "messages": [{"role": "user", "text": "What should I eat for dinner?"}],
+            },
+        )
+        sys_prompt = body["system"]
+        for expected in (
+            "14h 30m elapsed of 16h goal",
+            "1450 kcal / 2000 kcal goal",
+            "protein 110g/150g",
+            "carbs 130g/200g",
+            "fat 45g/65g",
+            "Estimated TDEE: 2350 kcal/day",
+            "Latest weight: 71.4 kg",
+            "Chicken adobo + white rice",
+            "2/3 daily quests done",
+            "Today's steps: 8420",
+            "Protein intake hits 90%+",
+            "Finance (2026-08): spent ₱18,250, budget ₱30,000",
+        ):
+            assert expected in sys_prompt
+

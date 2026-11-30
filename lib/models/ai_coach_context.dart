@@ -499,6 +499,12 @@ class AiCoachContext {
   final double? todayProtein;
   final double? todayCarbs;
   final double? todayFat;
+  final double? proteinGoal;
+  final double? carbsGoal;
+  final double? fatGoal;
+  final int? tdeeCalories;
+  final double? latestWeightKg;
+  final String? todayMealsSummary;
 
   // ── Fasting ────────────────────────────────────────────────────────────────
   final bool isFasting;
@@ -506,14 +512,21 @@ class AiCoachContext {
   final int? fastingGoalHours;
   final int fastingStreak;
 
-  // ── RPG ───────────────────────────────────────────────────────────────────
+  // ── RPG & Activity ─────────────────────────────────────────────────────────
   final int playerLevel;
   final int playerXp;
   final int playerHp;
+  final String? questsSummary;
+  final int? todaySteps;
+  final String? latestInsight;
 
   // ── Finance (basic — also used by the RPG coach) ────────────────────────────
   final double? monthBudget;
   final double? monthSpent;
+
+  /// Month currently selected in `TreasuryMonthScope` (e.g. `'2026-08'`), or
+  /// null when the caller is not scoped to a Treasury month view.
+  final String? selectedMonth;
 
   // ── Finance advisor (rich snapshot; source of numeric truth) ────────────────
   final double? forecastedNetBalance;
@@ -672,6 +685,12 @@ class AiCoachContext {
     this.todayProtein,
     this.todayCarbs,
     this.todayFat,
+    this.proteinGoal,
+    this.carbsGoal,
+    this.fatGoal,
+    this.tdeeCalories,
+    this.latestWeightKg,
+    this.todayMealsSummary,
     this.isFasting = false,
     this.elapsedFastMinutes,
     this.fastingGoalHours,
@@ -679,8 +698,12 @@ class AiCoachContext {
     this.playerLevel = 1,
     this.playerXp = 0,
     this.playerHp = 100,
+    this.questsSummary,
+    this.todaySteps,
+    this.latestInsight,
     this.monthBudget,
     this.monthSpent,
+    this.selectedMonth,
     this.forecastedNetBalance,
     this.netWorth,
     this.totalLiquidCash,
@@ -754,16 +777,58 @@ class AiCoachContext {
       buf.writeln('Not currently fasting.');
     }
 
-    if (todayCalories != null) {
-      buf.writeln('=== Today\'s Nutrition ===\n'
-          'Calories: $todayCalories / ${calorieGoal ?? '?'} kcal\n'
-          'Protein: ${todayProtein?.toStringAsFixed(1) ?? '?'}g | '
-          'Carbs: ${todayCarbs?.toStringAsFixed(1) ?? '?'}g | '
-          'Fat: ${todayFat?.toStringAsFixed(1) ?? '?'}g');
+    if (latestWeightKg != null) {
+      buf.writeln('Latest weight: ${latestWeightKg!.toStringAsFixed(1)} kg');
+    }
+    if (todaySteps != null) {
+      buf.writeln('Today\'s steps: $todaySteps');
+    }
+    if (questsSummary != null && questsSummary!.trim().isNotEmpty) {
+      buf.writeln('Quests: ${questsSummary!.trim()}');
+    }
+    if (latestInsight != null && latestInsight!.trim().isNotEmpty) {
+      buf.writeln('Latest insight: ${latestInsight!.trim()}');
+    }
+
+    final hasMacroGoals =
+        proteinGoal != null || carbsGoal != null || fatGoal != null;
+    final hasMeals =
+        todayMealsSummary != null && todayMealsSummary!.trim().isNotEmpty;
+    if (todayCalories != null ||
+        hasMacroGoals ||
+        tdeeCalories != null ||
+        hasMeals) {
+      buf.writeln('=== Today\'s Nutrition ===');
+      if (todayCalories != null) {
+        final pGoal =
+            proteinGoal != null ? ' / ${proteinGoal!.toStringAsFixed(0)}g' : '';
+        final cGoal =
+            carbsGoal != null ? ' / ${carbsGoal!.toStringAsFixed(0)}g' : '';
+        final fGoal =
+            fatGoal != null ? ' / ${fatGoal!.toStringAsFixed(0)}g' : '';
+        buf.writeln('Calories: $todayCalories / ${calorieGoal ?? '?'} kcal\n'
+            'Protein: ${todayProtein?.toStringAsFixed(1) ?? '?'}g$pGoal | '
+            'Carbs: ${todayCarbs?.toStringAsFixed(1) ?? '?'}g$cGoal | '
+            'Fat: ${todayFat?.toStringAsFixed(1) ?? '?'}g$fGoal');
+      } else if (hasMacroGoals) {
+        buf.writeln(
+            'Macro goals — Protein: ${proteinGoal?.toStringAsFixed(0) ?? '?'}g | '
+            'Carbs: ${carbsGoal?.toStringAsFixed(0) ?? '?'}g | '
+            'Fat: ${fatGoal?.toStringAsFixed(0) ?? '?'}g');
+      }
+      if (tdeeCalories != null) {
+        buf.writeln('Estimated TDEE: $tdeeCalories kcal');
+      }
+      if (hasMeals) {
+        buf.writeln('Meals today: ${todayMealsSummary!.trim()}');
+      }
     }
 
     if (monthBudget != null && monthSpent != null) {
-      buf.writeln('=== Finance ===\n'
+      final monthTag = selectedMonth != null && selectedMonth!.trim().isNotEmpty
+          ? ' (${selectedMonth!.trim()})'
+          : '';
+      buf.writeln('=== Finance$monthTag ===\n'
           'Budget: ${_peso(monthBudget!)} | '
           'Spent: ${_peso(monthSpent!)}');
     }
@@ -1214,13 +1279,23 @@ class AiCoachContext {
     final iso = '${d.year.toString().padLeft(4, '0')}-'
         '${d.month.toString().padLeft(2, '0')}-'
         '${d.day.toString().padLeft(2, '0')}';
-    return 'TODAY: ${weekdays[d.weekday - 1]}, ${d.day} ${months[d.month - 1]} '
+    final todayLine =
+        'TODAY: ${weekdays[d.weekday - 1]}, ${d.day} ${months[d.month - 1]} '
         '${d.year} ($iso). This is the real current date; trust it over your '
         'own sense of the year. A date or month the user gives without a year '
         'is the most recent one on or before today (or the coming one for a '
         'bill or receivable due ahead), so "Sept 24" means ${d.year} unless '
         'that would be in the future. Every date and month you pass to a tool '
         'uses this year unless the user names another.';
+    final sm = selectedMonth?.trim();
+    final todayMonth = '${d.year}-${d.month.toString().padLeft(2, '0')}';
+    if (sm != null && sm.isNotEmpty && sm != todayMonth) {
+      return '$todayLine\n'
+          'VIEWING MONTH IN UI: $sm. Note: the user is currently browsing '
+          '$sm in Treasury, while real today is $iso. Clarify which month '
+          'they mean if "this month" is ambiguous.';
+    }
+    return todayLine;
   }
 
   /// Prior-period benchmark for year-over-year / trend context. Kept separate

@@ -248,16 +248,11 @@ class CloudAiCoachService implements AiCoachService, AdvisorTelemetry {
 
     final body = jsonEncode({
       'op': 'respond',
-      'payload': {
-        'context': _contextToJson(context),
-        'messages': messages
-            .where((m) => m.role != AiChatRole.assistant || m.text.isNotEmpty)
-            .map((m) => {
-                  'role': m.role == AiChatRole.user ? 'user' : 'assistant',
-                  'text': m.text,
-                })
-            .toList(),
-      },
+      'payload': respondPayload(
+        messages: messages,
+        context: context,
+        isThinking: isThinking,
+      ),
     });
 
     http.Response response;
@@ -986,7 +981,30 @@ class CloudAiCoachService implements AiCoachService, AdvisorTelemetry {
 
   // ── Internals ─────────────────────────────────────────────────────────────
 
-  Map<String, dynamic> _contextToJson(AiCoachContext ctx) => {
+  /// Builds the `payload` of a `respond` request. Pure, so tests can verify
+  /// serialization without a live endpoint.
+  @visibleForTesting
+  static Map<String, Object?> respondPayload({
+    required List<AiChatMessage> messages,
+    required AiCoachContext context,
+    bool isThinking = false,
+  }) =>
+      {
+        'isThinking': isThinking,
+        'context': contextToJson(context),
+        'messages': messages
+            .where((m) => m.role != AiChatRole.assistant || m.text.isNotEmpty)
+            .map((m) => {
+                  'role': m.role == AiChatRole.user ? 'user' : 'assistant',
+                  'text': m.text,
+                })
+            .toList(),
+      };
+
+  /// Serializes [AiCoachContext] for the cloud `respond` op, omitting unset
+  /// optional fields.
+  @visibleForTesting
+  static Map<String, dynamic> contextToJson(AiCoachContext ctx) => {
         'entryPoint': ctx.entryPoint.name,
         'isFasting': ctx.isFasting,
         'fastingStreak': ctx.fastingStreak,
@@ -1002,7 +1020,18 @@ class CloudAiCoachService implements AiCoachService, AdvisorTelemetry {
         if (ctx.todayProtein != null) 'todayProtein': ctx.todayProtein,
         if (ctx.todayCarbs != null) 'todayCarbs': ctx.todayCarbs,
         if (ctx.todayFat != null) 'todayFat': ctx.todayFat,
+        if (ctx.proteinGoal != null) 'proteinGoal': ctx.proteinGoal,
+        if (ctx.carbsGoal != null) 'carbsGoal': ctx.carbsGoal,
+        if (ctx.fatGoal != null) 'fatGoal': ctx.fatGoal,
+        if (ctx.tdeeCalories != null) 'tdeeCalories': ctx.tdeeCalories,
+        if (ctx.latestWeightKg != null) 'latestWeightKg': ctx.latestWeightKg,
+        if (ctx.todayMealsSummary != null)
+          'todayMealsSummary': ctx.todayMealsSummary,
+        if (ctx.questsSummary != null) 'questsSummary': ctx.questsSummary,
+        if (ctx.todaySteps != null) 'todaySteps': ctx.todaySteps,
+        if (ctx.latestInsight != null) 'latestInsight': ctx.latestInsight,
         if (ctx.monthBudget != null) 'monthBudget': ctx.monthBudget,
         if (ctx.monthSpent != null) 'monthSpent': ctx.monthSpent,
+        if (ctx.selectedMonth != null) 'selectedMonth': ctx.selectedMonth,
       };
 }
