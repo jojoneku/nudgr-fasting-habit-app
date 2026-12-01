@@ -152,6 +152,80 @@ void main() {
       expect(e.missing, contains(EntryField.account));
       expect(e.isReady, isFalse);
     });
+
+    test('tier 2: unique prefix binds unambiguously ("Food" -> "Food & Drinks")',
+        () {
+      final soloAccounts = [_acc('BPI Savings'), gcash];
+      final res = parseFinanceExtractionResponse(
+        text: wrap([entry(account: '"BPI"', category: '"Food"')]),
+        accounts: soloAccounts,
+        categories: categories,
+        now: now,
+      )!;
+      final e = res.entries.single;
+      expect(e.txn.accountId, 'bpi savings');
+      expect(e.txn.categoryId, foodDrinks.id);
+      expect(e.missing, isEmpty);
+    });
+
+    test('tier 2: ambiguous prefix tie returns null instead of guessing', () {
+      final tiedAccounts = [_acc('BPI Savings'), bpiCard, gcash];
+      final tiedCategories = [
+        foodDrinks,
+        _cat('Food Delivery', CategoryType.expense),
+      ];
+      final res = parseFinanceExtractionResponse(
+        text: wrap([entry(account: '"BPI"', category: '"Food"')]),
+        accounts: tiedAccounts,
+        categories: tiedCategories,
+        now: now,
+      )!;
+      final e = res.entries.single;
+      expect(e.txn.accountId, isNull);
+      expect(e.txn.categoryId, isNull);
+      expect(e.missing, containsAll([EntryField.account, EntryField.category]));
+    });
+
+    test('tier 1 exact match wins even when another name shares its prefix',
+        () {
+      final exactAndLonger = [_acc('BPI'), _acc('BPI Savings')];
+      final res = parseFinanceExtractionResponse(
+        text: wrap([entry(account: '"BPI"')]),
+        accounts: exactAndLonger,
+        categories: categories,
+        now: now,
+      )!;
+      expect(res.entries.single.txn.accountId, 'bpi');
+    });
+
+    test('tier 3: unique substring match binds when prefix does not match', () {
+      final res = parseFinanceExtractionResponse(
+        text: wrap([
+          entry(account: '"MariBank Savings Account"', category: '"Drinks"'),
+        ]),
+        accounts: accounts,
+        categories: categories,
+        now: now,
+      )!;
+      final e = res.entries.single;
+      expect(e.txn.accountId, maribank.id);
+      expect(e.txn.categoryId, foodDrinks.id);
+    });
+
+    test('tier 3: ambiguous substring tie returns null, short query < 3 skips',
+        () {
+      final cashAccounts = [gcash, _acc('Petty Cash')];
+      final tied = parseFinanceExtractionResponse(
+        text: wrap([entry(account: '"Cash"', category: '"Fo"')]),
+        accounts: cashAccounts,
+        categories: categories,
+        now: now,
+      )!;
+      final e = tied.entries.single;
+      expect(e.txn.accountId, isNull);
+      expect(e.txn.categoryId, isNull);
+      expect(e.missing, containsAll([EntryField.account, EntryField.category]));
+    });
   });
 
   group('type and category agreement', () {
