@@ -106,10 +106,21 @@ class FinanceActionsExecutor extends ChangeNotifier
   final FinanceViewReader? _views;
 
   /// Optional sink for saving confirmed memories to `AdvisorProfile`.
-  final AdvisorMemorySink? _memorySink;
+  AdvisorMemorySink? _memorySink;
 
   /// Optional bridge to mobile health/fasting/nutrition presenters.
-  final HealthCoachBridge? _health;
+  HealthCoachBridge? _health;
+
+  /// Attaches [sink] when none was injected at construction time, allowing
+  /// `AiCoachPresenter` to wire itself after `TreasuryPresenters` is built.
+  void attachMemorySink(AdvisorMemorySink sink) {
+    _memorySink ??= sink;
+  }
+
+  /// Attaches [bridge] when none was injected at construction time.
+  void attachHealthBridge(HealthCoachBridge bridge) {
+    _health ??= bridge;
+  }
 
   PendingBatch? _batch;
   int _batchSeq = 0;

@@ -18,9 +18,9 @@ class DailyBriefNudgyScope extends InheritedWidget {
 
   final VoidCallback? onAskNudgy;
 
-  static VoidCallback? maybeOf(BuildContext context) =>
-      context.dependOnInheritedWidgetOfExactType<DailyBriefNudgyScope>()
-          ?.onAskNudgy;
+  static VoidCallback? maybeOf(BuildContext context) => context
+      .dependOnInheritedWidgetOfExactType<DailyBriefNudgyScope>()
+      ?.onAskNudgy;
 
   @override
   bool updateShouldNotify(DailyBriefNudgyScope oldWidget) =>

@@ -153,7 +153,8 @@ void main() {
       expect(e.isReady, isFalse);
     });
 
-    test('tier 2: unique prefix binds unambiguously ("Food" -> "Food & Drinks")',
+    test(
+        'tier 2: unique prefix binds unambiguously ("Food" -> "Food & Drinks")',
         () {
       final soloAccounts = [_acc('BPI Savings'), gcash];
       final res = parseFinanceExtractionResponse(

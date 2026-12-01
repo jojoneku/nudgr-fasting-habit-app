@@ -18,7 +18,8 @@ void main() {
       );
 
       final json = profile.toJson();
-      expect(json.keys, containsAll(['goals', 'riskTolerance', 'facts', 'updatedAt']));
+      expect(json.keys,
+          containsAll(['goals', 'riskTolerance', 'facts', 'updatedAt']));
 
       final restored = AdvisorProfile.fromJson(json);
       expect(restored.goals, ['Build 6-month emergency fund']);
@@ -27,7 +28,9 @@ void main() {
       expect(restored.updatedAt, t0);
     });
 
-    test('withAddedGoal trims, deduplicates case-insensitively, and updates timestamp', () {
+    test(
+        'withAddedGoal trims, deduplicates case-insensitively, and updates timestamp',
+        () {
       final base = AdvisorProfile(goals: const ['Save ₱100k'], updatedAt: t0);
 
       final updated = base.withAddedGoal('  Pay off BPI card  ', now: t1);
@@ -40,14 +43,19 @@ void main() {
       expect(updated.withAddedGoal('   ', now: t1), same(updated));
     });
 
-    test('withAddedFact trims, deduplicates case-insensitively, and updates timestamp', () {
-      final base = AdvisorProfile(facts: const ['Freelance side income'], updatedAt: t0);
+    test(
+        'withAddedFact trims, deduplicates case-insensitively, and updates timestamp',
+        () {
+      final base =
+          AdvisorProfile(facts: const ['Freelance side income'], updatedAt: t0);
 
       final updated = base.withAddedFact(' Supports parents ₱5k/mo ', now: t1);
-      expect(updated.facts, ['Freelance side income', 'Supports parents ₱5k/mo']);
+      expect(
+          updated.facts, ['Freelance side income', 'Supports parents ₱5k/mo']);
       expect(updated.updatedAt, t1);
 
-      expect(updated.withAddedFact('FREELANCE SIDE INCOME', now: t1), same(updated));
+      expect(updated.withAddedFact('FREELANCE SIDE INCOME', now: t1),
+          same(updated));
       expect(updated.withAddedFact('', now: t1), same(updated));
     });
 
@@ -61,7 +69,8 @@ void main() {
     });
   });
 
-  group('AiCoachContext.financeSnapshotSummary viewed-month disambiguation', () {
+  group('AiCoachContext.financeSnapshotSummary viewed-month disambiguation',
+      () {
     test('omits VIEWING MONTH IN UI when selectedMonth is null', () {
       final ctx = AiCoachContext(
         entryPoint: AiCoachEntryPoint.financeAdvisor,
@@ -74,7 +83,8 @@ void main() {
       expect(s, isNot(contains('VIEWING MONTH IN UI:')));
     });
 
-    test('omits VIEWING MONTH IN UI when selectedMonth matches today YYYY-MM', () {
+    test('omits VIEWING MONTH IN UI when selectedMonth matches today YYYY-MM',
+        () {
       final ctx = AiCoachContext(
         entryPoint: AiCoachEntryPoint.financeAdvisor,
         today: DateTime(2026, 8, 5),
@@ -86,7 +96,9 @@ void main() {
       expect(s, isNot(contains('VIEWING MONTH IN UI:')));
     });
 
-    test('emits VIEWING MONTH IN UI right after TODAY when selectedMonth differs', () {
+    test(
+        'emits VIEWING MONTH IN UI right after TODAY when selectedMonth differs',
+        () {
       final ctx = AiCoachContext(
         entryPoint: AiCoachEntryPoint.financeAdvisor,
         today: DateTime(2026, 11, 30),
@@ -125,7 +137,9 @@ void main() {
       );
     });
 
-    test('includes macro goals, TDEE, weight, meals, quests, steps, and insight', () {
+    test(
+        'includes macro goals, TDEE, weight, meals, quests, steps, and insight',
+        () {
       const ctx = AiCoachContext(
         entryPoint: AiCoachEntryPoint.nutrition,
         isFasting: true,
@@ -159,13 +173,17 @@ void main() {
       expect(summary, contains('Latest weight: 70.6 kg'));
       expect(summary, contains("Today's steps: 9250"));
       expect(summary, contains('Quests: 3/4 completed'));
-      expect(summary, contains('Latest insight: Consistent 16h fasts improved morning energy.'));
+      expect(
+          summary,
+          contains(
+              'Latest insight: Consistent 16h fasts improved morning energy.'));
       expect(summary, contains('Calories: 1520 / 2100 kcal'));
       expect(summary, contains('Protein: 118.4g / 155g'));
       expect(summary, contains('Carbs: 140.0g / 210g'));
       expect(summary, contains('Fat: 48.2g / 65g'));
       expect(summary, contains('Estimated TDEE: 2400 kcal'));
-      expect(summary, contains('Meals today: Tinolang manok + rice (540 kcal)'));
+      expect(
+          summary, contains('Meals today: Tinolang manok + rice (540 kcal)'));
       expect(summary, contains('=== Finance (2026-11) ==='));
       expect(summary, contains('Budget: ₱25,000 | Spent: ₱12,400'));
     });

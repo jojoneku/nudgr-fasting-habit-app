@@ -155,8 +155,7 @@ void main() {
       expect(tool!.kind, AiToolKind.create);
       expect(tool.inputSchema['required'], ['kind', 'value']);
       final props = tool.inputSchema['properties'] as Map;
-      expect((props['kind'] as Map)['enum'],
-          ['goal', 'fact', 'riskTolerance']);
+      expect((props['kind'] as Map)['enum'], ['goal', 'fact', 'riskTolerance']);
       expect((props['value'] as Map)['type'], 'string');
     });
 

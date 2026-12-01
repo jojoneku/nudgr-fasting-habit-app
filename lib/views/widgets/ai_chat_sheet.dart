@@ -632,6 +632,7 @@ class _AiChatBodyState extends State<AiChatBody> {
                       ),
                       _StagedImageQuickIntents(
                         enabled: canAct,
+                        intents: _presenter.imageIntentPrompts,
                         onSelectIntent: _sendWithCaption,
                       ),
                     ],
@@ -708,8 +709,9 @@ class _AiChatBodyState extends State<AiChatBody> {
           return _DownloadProgress(presenter: _presenter);
         }
         final suggestions = widget.suggestions ??
-            _defaultSuggestions[widget.entryPoint] ??
-            const <String>[];
+            (_presenter.starterPrompts.isNotEmpty
+                ? _presenter.starterPrompts
+                : (_defaultSuggestions[widget.entryPoint] ?? const <String>[]));
         return _MessageList(
           messages: _presenter.messages,
           scrollController: _scrollController,
@@ -1077,32 +1079,29 @@ class _EmptyChatState extends StatelessWidget {
 /// staged so the user can log or ask about an attached image in one tap.
 class _StagedImageQuickIntents extends StatelessWidget {
   final bool enabled;
+  final List<({String label, String prompt})> intents;
   final ValueChanged<String> onSelectIntent;
 
   const _StagedImageQuickIntents({
     required this.enabled,
+    required this.intents,
     required this.onSelectIntent,
   });
 
-  static const _intents = <String>[
-    'Log receipt',
-    'Add as bill',
-    'Explain this',
-  ];
-
   @override
   Widget build(BuildContext context) {
+    if (intents.isEmpty) return const SizedBox.shrink();
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 4, 16, 6),
       child: Wrap(
         spacing: 8,
         runSpacing: 6,
         children: [
-          for (final intent in _intents)
+          for (final intent in intents)
             _ChatQuickChip(
-              label: intent,
+              label: intent.label,
               accented: true,
-              onTap: enabled ? () => onSelectIntent(intent) : null,
+              onTap: enabled ? () => onSelectIntent(intent.prompt) : null,
             ),
         ],
       ),
@@ -1124,9 +1123,8 @@ class _ChatQuickChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
-    final bg = accented
-        ? cs.primary.withValues(alpha: 0.10)
-        : cs.surfaceContainerHigh;
+    final bg =
+        accented ? cs.primary.withValues(alpha: 0.10) : cs.surfaceContainerHigh;
     final border = accented
         ? cs.primary.withValues(alpha: 0.35)
         : cs.outlineVariant.withValues(alpha: 0.7);

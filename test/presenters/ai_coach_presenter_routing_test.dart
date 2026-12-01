@@ -21,8 +21,10 @@ import 'package:intermittent_fasting/presenters/finance_tool_executor.dart';
 import 'package:intermittent_fasting/presenters/ledger_presenter.dart';
 import 'package:intermittent_fasting/services/ai_coach_service.dart';
 import 'package:intermittent_fasting/services/image_compressor.dart';
+import 'package:intermittent_fasting/services/local_storage_service.dart';
 import 'package:intermittent_fasting/utils/finance_entry_extraction.dart';
 import 'package:mockito/mockito.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../mocks.mocks.dart';
 import '../support/advisor_events.dart';
@@ -115,6 +117,7 @@ ExtractedEntry _entry(double amount, String description) => ExtractedEntry(
     );
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
   late MockStatsPresenter stats;
   late MockFastingPresenter fasting;
   late MockNutritionPresenter nutrition;
@@ -123,7 +126,7 @@ void main() {
   late MockStorageService storage;
   late MockNotificationService notifications;
 
-  final gcash = _acc('gcash', 'GCash', category: AccountCategory.eWallet);
+  final gcash = _acc('gcash', 'GCash', category: AccountCategory.ewallet);
   final maribank = _acc('maribank', 'MariBank');
   final bpiCard = _acc(
     'bpi_cc',
@@ -182,9 +185,10 @@ void main() {
       Receivable(
         id: 'r_jana',
         name: 'Jana',
-        receivableType: ReceivableType.friend,
+        receivableType: ReceivableType.other,
         amount: 800,
         month: '2026-08',
+        categoryId: '',
       ),
     ]);
 
@@ -360,20 +364,23 @@ void main() {
   group('starterPrompts & imageIntentPrompts', () {
     test('financeAdvisor surfaces due-soon bill and over-budget category first',
         () async {
-      when(storage.loadBudgets()).thenAnswer((_) async => [
-            Budget(
-              id: 'bud_food',
-              categoryId: 'food',
-              month: '2026-08',
-              allocatedAmount: 3000,
-            ),
-          ]);
-      final budget = BudgetPresenter(storage, stats, null, notifications);
-      await Future<void>.delayed(const Duration(milliseconds: 10));
+      SharedPreferences.setMockInitialValues({});
+      final localStorage = LocalStorageService();
+      await localStorage.saveBudgets([
+        Budget(
+          id: 'bud_food',
+          categoryId: 'food',
+          month: '2026-08',
+          allocatedAmount: 3000,
+          group: 'essentials',
+          budgetType: BudgetType.monthly,
+        ),
+      ]);
+      final budget = BudgetPresenter(localStorage, stats, null, notifications);
+      await budget.load();
 
       when(treasury.currentMonth).thenReturn('2026-08');
-      when(treasury.allCategorySpendThisMonth)
-          .thenReturn([(foodCat, 4200.0)]);
+      when(treasury.allCategorySpendThisMonth).thenReturn([(foodCat, 4200.0)]);
 
       final p = AiCoachPresenter(
         stats: stats,
@@ -413,8 +420,8 @@ void main() {
       expect(p.starterPrompts, contains('How should I break my fast?'));
 
       p.openSession(AiCoachEntryPoint.nutrition);
-      expect(
-          p.starterPrompts, contains('How much protein do I still need today?'));
+      expect(p.starterPrompts,
+          contains('How much protein do I still need today?'));
       expect(
         p.starterPrompts,
         contains('Suggest a high-protein meal for my remaining calories'),

@@ -651,7 +651,7 @@ class TestAdvisorPersonaAndTools:
     def test_rule_8_documents_save_advisor_memory_and_health_tools(self):
         prefix = lf._ADVISOR_SYSTEM_PREFIX
         assert "saveAdvisorMemory" in prefix
-        for health_tool in ("queryHealthStatus", "startFast", "endFast", "logWeight"):
+        for health_tool in ("queryHealthStatus", "startFast", "stopFast", "logWeight"):
             assert health_tool in prefix
 
     def test_briefing_sizes_maps_viewing_month_header_to_today(self):

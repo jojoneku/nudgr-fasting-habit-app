@@ -87,7 +87,8 @@ FinanceCategory _cat(String id, String name) => FinanceCategory(
       colorHex: '#FFFFFF',
     );
 
-AiToolCall _call(String id, String name, [Map<String, Object?> input = const {}]) =>
+AiToolCall _call(String id, String name,
+        [Map<String, Object?> input = const {}]) =>
     AiToolCall(id: id, name: name, input: input);
 
 void main() {
@@ -239,8 +240,7 @@ void main() {
       final executor = FinanceActionsExecutor(bills: bills, memorySink: sink);
 
       // 1. Goal — confirm
-      final goalFuture =
-          executor.propose(_call('m_goal', 'saveAdvisorMemory', {
+      final goalFuture = executor.propose(_call('m_goal', 'saveAdvisorMemory', {
         'kind': 'goal',
         'value': '₱100k emergency fund by December',
       }));
@@ -260,8 +260,7 @@ void main() {
       expect(sink.goals, ['₱100k emergency fund by December']);
 
       // 2. Fact — edit in place then confirm
-      final factFuture =
-          executor.propose(_call('m_fact', 'saveAdvisorMemory', {
+      final factFuture = executor.propose(_call('m_fact', 'saveAdvisorMemory', {
         'kind': 'fact',
         'value': 'Sends ₱5k to parents every 15th',
       }));
@@ -269,8 +268,8 @@ void main() {
       expect(executor.pending!.title,
           'Remember note: Sends ₱5k to parents every 15th');
 
-      final editErr = executor.editAction(
-          'm_fact', {'value': 'Sends ₱6k to parents every 15th'});
+      final editErr = executor
+          .editAction('m_fact', {'value': 'Sends ₱6k to parents every 15th'});
       expect(editErr, isNull);
       expect(executor.pending!.title,
           'Remember note: Sends ₱6k to parents every 15th');
@@ -347,8 +346,8 @@ void main() {
       final bridge = _FakeHealthBridge(fasting: false);
       final executor = FinanceActionsExecutor(bills: bills, health: bridge);
 
-      final outOfBounds = await executor
-          .propose(_call('f2', 'startFast', {'goalHours': 8}));
+      final outOfBounds =
+          await executor.propose(_call('f2', 'startFast', {'goalHours': 8}));
       expect(outOfBounds.ok, isFalse);
 
       // Default 16h fast
@@ -378,8 +377,8 @@ void main() {
       expect(notRunning.summary, contains('No fast is currently running'));
 
       bridge.fasting = true;
-      final pending = executor.propose(
-          _call('s2', 'stopFast', {'note': 'Post-workout refeed'}));
+      final pending = executor
+          .propose(_call('s2', 'stopFast', {'note': 'Post-workout refeed'}));
       await Future<void>.delayed(Duration.zero);
 
       expect(executor.pending, isNotNull);
@@ -413,8 +412,8 @@ void main() {
       final futureIso =
           '${tomorrow.year}-${tomorrow.month.toString().padLeft(2, '0')}-${tomorrow.day.toString().padLeft(2, '0')}';
       expect(
-        (await executor.propose(_call(
-                'w3', 'logWeight', {'weightKg': 70, 'date': futureIso})))
+        (await executor.propose(
+                _call('w3', 'logWeight', {'weightKg': 70, 'date': futureIso})))
             .ok,
         isFalse,
       );

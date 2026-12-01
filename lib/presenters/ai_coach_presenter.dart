@@ -21,12 +21,16 @@ import '../models/finance/finance_parse_result.dart';
 import '../models/finance/financial_account.dart';
 import '../models/food_db_entry.dart';
 import '../models/food_parse_result.dart';
+import '../presenters/activity_presenter.dart';
 import '../presenters/budget_presenter.dart';
 import '../presenters/fasting_presenter.dart';
+import '../presenters/finance_actions_executor.dart';
+import '../presenters/insights_presenter.dart';
 import '../presenters/installment_presenter.dart';
 import '../presenters/ledger_presenter.dart';
 import '../presenters/finance_tool_executor.dart';
 import '../presenters/nutrition_presenter.dart';
+import '../presenters/quest_presenter.dart';
 import '../presenters/stats_presenter.dart';
 import '../presenters/treasury_dashboard_presenter.dart';
 import '../presenters/treasury_history_presenter.dart';
@@ -78,6 +82,9 @@ class AiCoachPresenter extends ChangeNotifier with SafeNotifier {
   /// implementation. The advisor entry point never reads it.
   final FastingPresenter? _fasting;
   final NutritionPresenter? _nutrition;
+  final QuestPresenter? _quests;
+  final ActivityPresenter? _activity;
+  final InsightsPresenter? _insights;
   final TreasuryDashboardPresenter? _treasury;
   final BudgetPresenter? _budget;
 
@@ -134,6 +141,7 @@ class AiCoachPresenter extends ChangeNotifier with SafeNotifier {
 
   /// The user-curated advisor memory, injected into every advisor turn.
   AdvisorProfile _advisorProfile = AdvisorProfile.empty();
+  int _profileMutationEpoch = 0;
 
   AiCoachService _service;
 
@@ -176,6 +184,9 @@ class AiCoachPresenter extends ChangeNotifier with SafeNotifier {
     required StatsPresenter stats,
     FastingPresenter? fasting,
     NutritionPresenter? nutrition,
+    QuestPresenter? quests,
+    ActivityPresenter? activity,
+    InsightsPresenter? insights,
     AiCoachService? service,
     TreasuryDashboardPresenter? treasury,
     BudgetPresenter? budget,
@@ -194,6 +205,9 @@ class AiCoachPresenter extends ChangeNotifier with SafeNotifier {
         _stats = stats,
         _fasting = fasting,
         _nutrition = nutrition,
+        _quests = quests,
+        _activity = activity,
+        _insights = insights,
         _treasury = treasury,
         _budget = budget,
         _installments = installments,
@@ -205,6 +219,15 @@ class AiCoachPresenter extends ChangeNotifier with SafeNotifier {
         _telemetry = telemetry,
         _imageCompressor = imageCompressor ?? const ImageCompressor(),
         _service = service ?? NullAiCoachService() {
+    if (toolExecutor is FinanceActionsExecutor) {
+      toolExecutor.attachMemorySink(_AiCoachMemorySink(this));
+      if (fasting != null ||
+          nutrition != null ||
+          quests != null ||
+          activity != null) {
+        toolExecutor.attachHealthBridge(_AiCoachHealthBridge(this));
+      }
+    }
     // If a real service was injected (already initialised externally), skip
     // the internal init. Only auto-init when no service is provided.
     if (service == null) {
@@ -478,6 +501,7 @@ class AiCoachPresenter extends ChangeNotifier with SafeNotifier {
       _ensureCurrentConversation();
       return;
     }
+    final profileEpoch = _profileMutationEpoch;
     final saved = await storage.loadAdvisorConversations();
     final profile = await storage.loadAdvisorProfile();
     if (isDisposed) return;
@@ -511,7 +535,9 @@ class AiCoachPresenter extends ChangeNotifier with SafeNotifier {
     _messages
       ..clear()
       ..addAll(_currentConversation?.messages ?? const []);
-    _advisorProfile = profile ?? AdvisorProfile.empty();
+    if (_profileMutationEpoch == profileEpoch) {
+      _advisorProfile = profile ?? AdvisorProfile.empty();
+    }
     safeNotify();
     // A batch an app restart interrupted is shown again (Plan 065 phase 4).
     unawaited(resumeOpenBatch());
@@ -1342,10 +1368,14 @@ class AiCoachPresenter extends ChangeNotifier with SafeNotifier {
         };
       case 'findTransactions':
         return 'Going through your transactions…';
+      case 'queryFinance':
+        return 'Crunching your numbers…';
       case 'checkAffordability':
         return 'Checking affordability…';
       case 'getView':
         return 'Reading your ${call.input['view'] ?? 'finance'} screen…';
+      case 'queryHealthStatus':
+        return 'Checking your health & fasting…';
     }
     return 'Looking that up…';
   }
@@ -1965,41 +1995,41 @@ class AiCoachPresenter extends ChangeNotifier with SafeNotifier {
   // ── Advisor profile (user-curated memory) ───────────────────────────────────
 
   void _updateProfile(AdvisorProfile next) {
+    _profileMutationEpoch++;
     _advisorProfile = next;
     _storage?.saveAdvisorProfile(next);
     safeNotify();
   }
 
   void addAdvisorGoal(String goal) {
-    final g = goal.trim();
-    if (g.isEmpty || _advisorProfile.goals.contains(g)) return;
-    _updateProfile(_advisorProfile.copyWith(
-      goals: [..._advisorProfile.goals, g],
-      updatedAt: DateTime.now(),
-    ));
+    final next = _advisorProfile.withAddedGoal(goal, now: _clock());
+    if (identical(next, _advisorProfile)) return;
+    _updateProfile(next);
   }
 
   void removeAdvisorGoal(String goal) {
     _updateProfile(_advisorProfile.copyWith(
       goals: _advisorProfile.goals.where((g) => g != goal).toList(),
-      updatedAt: DateTime.now(),
+      updatedAt: _clock(),
     ));
   }
 
   void setAdvisorRiskTolerance(String? value) {
-    _updateProfile(_advisorProfile.copyWith(
-      riskTolerance: value?.trim(),
-      updatedAt: DateTime.now(),
-    ));
+    final trimmed = value?.trim();
+    if (trimmed != null && trimmed.isNotEmpty) {
+      _updateProfile(_advisorProfile.withRiskTolerance(trimmed, now: _clock()));
+    } else {
+      _updateProfile(_advisorProfile.copyWith(
+        riskTolerance: trimmed,
+        updatedAt: _clock(),
+      ));
+    }
   }
 
   void addAdvisorFact(String fact) {
-    final f = fact.trim();
-    if (f.isEmpty || _advisorProfile.facts.contains(f)) return;
-    _updateProfile(_advisorProfile.copyWith(
-      facts: [..._advisorProfile.facts, f],
-      updatedAt: DateTime.now(),
-    ));
+    final next = _advisorProfile.withAddedFact(fact, now: _clock());
+    if (identical(next, _advisorProfile)) return;
+    _updateProfile(next);
   }
 
   void removeAdvisorFact(String fact) {
@@ -2452,6 +2482,16 @@ class AiCoachPresenter extends ChangeNotifier with SafeNotifier {
       todayProtein: n?.todayProtein,
       todayCarbs: n?.todayCarbs,
       todayFat: n?.todayFat,
+      selectedMonth: _safeSelectedMonth(),
+      proteinGoal: _safePositiveDouble(() => n?.effectiveProteinGoalGrams),
+      carbsGoal: _safePositiveDouble(() => n?.effectiveCarbsGoalGrams),
+      fatGoal: _safePositiveDouble(() => n?.effectiveFatGoalGrams),
+      tdeeCalories: _safeValue(() => n?.tdeeProfile?.tdee),
+      latestWeightKg: _safeValue(() => n?.latestWeight?.weightKg),
+      todayMealsSummary: _buildTodayMealsSummary(),
+      questsSummary: _buildQuestsSummary(),
+      todaySteps: _safeValue(() => _activity?.todaySteps),
+      latestInsight: _safeNonEmptyString(() => _insights?.current?.text),
       monthBudget: _budget?.totalAllocated,
       monthSpent: _treasury?.monthTotalOutflow,
       // Advisor-only rich snapshot (source of numeric truth for adviseFinance).
@@ -2737,5 +2777,191 @@ class AiCoachPresenter extends ChangeNotifier with SafeNotifier {
     if (_messages.isEmpty) return;
     _messages[_messages.length - 1] =
         _messages.last.copyWith(text: text, isStreaming: isStreaming);
+  }
+
+  // ── Safe context & health bridge helpers ─────────────────────────────────
+
+  static T? _safeValue<T>(T? Function() read) {
+    try {
+      return read();
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static double? _safePositiveDouble(double? Function() read) {
+    final v = _safeValue(read);
+    return (v != null && v > 0) ? v : null;
+  }
+
+  static String? _safeNonEmptyString(String? Function() read) {
+    final v = _safeValue(read)?.trim();
+    return (v != null && v.isNotEmpty) ? v : null;
+  }
+
+  String? _safeSelectedMonth() =>
+      _safeNonEmptyString(() => _ledger?.selectedMonth);
+
+  String? _buildTodayMealsSummary() {
+    return _safeNonEmptyString(() {
+      final entries = _nutrition?.todayLog.allEntries;
+      if (entries == null || entries.isEmpty) return null;
+      final shown = entries
+          .take(8)
+          .map((e) => '${e.name} (${e.calories} kcal)')
+          .join('; ');
+      final extra = entries.length > 8 ? ' (+${entries.length - 8} more)' : '';
+      return '$shown$extra';
+    });
+  }
+
+  String? _buildQuestsSummary() {
+    return _safeNonEmptyString(() {
+      final q = _quests;
+      if (q == null) return null;
+      final done = q.todayCompletedQuests;
+      final active = q.todayActiveQuests;
+      final total = done.length + active.length;
+      if (total == 0) return null;
+      final remaining = active.isEmpty
+          ? 'all complete!'
+          : '${active.take(3).map((x) => x.title).join(', ')} remaining';
+      return '${done.length}/$total daily quests done ($remaining)';
+    });
+  }
+
+  String _formatLiveHealthSummary() {
+    final lines = <String>[];
+    final f = _fasting;
+    final stats = _safeValue(() => _stats.stats);
+    if (f != null) {
+      final fastingNow = _safeValue(() => f.isFasting) ?? false;
+      final goalH = _safeValue(() => f.fastingGoalHours) ?? 16;
+      if (fastingNow) {
+        final secs = _safeValue(() => f.elapsedSeconds) ?? 0;
+        lines.add(
+            'Fasting: active (${secs ~/ 3600}h ${(secs % 3600) ~/ 60}m elapsed of ${goalH}h goal)');
+      } else {
+        lines.add('Fasting: not currently fasting (default goal ${goalH}h)');
+      }
+    }
+    if (stats != null) {
+      lines.add(
+          'Player: Level ${stats.level} (${stats.currentXp} XP, ${stats.currentHp} HP), fasting streak ${stats.streak} days');
+    }
+    final n = _nutrition;
+    if (n != null) {
+      final kcal = _safeValue(() => n.todayCalories) ?? 0;
+      final kcalGoal = _safeValue(() => n.effectiveGoal);
+      final p = (_safeValue(() => n.todayProtein) ?? 0).toStringAsFixed(1);
+      final pGoal = _safePositiveDouble(() => n.effectiveProteinGoalGrams);
+      final c = (_safeValue(() => n.todayCarbs) ?? 0).toStringAsFixed(1);
+      final cGoal = _safePositiveDouble(() => n.effectiveCarbsGoalGrams);
+      final fat = (_safeValue(() => n.todayFat) ?? 0).toStringAsFixed(1);
+      final fatGoal = _safePositiveDouble(() => n.effectiveFatGoalGrams);
+      lines.add('Today\'s intake: $kcal'
+          '${kcalGoal != null ? ' / $kcalGoal' : ''} kcal | '
+          'P ${p}g${pGoal != null ? '/${pGoal.round()}g' : ''}, '
+          'C ${c}g${cGoal != null ? '/${cGoal.round()}g' : ''}, '
+          'F ${fat}g${fatGoal != null ? '/${fatGoal.round()}g' : ''}');
+      final meals = _buildTodayMealsSummary();
+      if (meals != null) lines.add('Logged meals today: $meals');
+      final weight = _safeValue(() => n.latestWeight?.weightKg);
+      final tdee = _safeValue(() => n.tdeeProfile?.tdee);
+      if (weight != null || tdee != null) {
+        lines.add([
+          if (weight != null) 'Latest weight: ${weight.toStringAsFixed(1)} kg',
+          if (tdee != null) 'Estimated TDEE: $tdee kcal/day',
+        ].join(' | '));
+      }
+    }
+    final quests = _buildQuestsSummary();
+    if (quests != null) lines.add('Quests: $quests');
+    final steps = _safeValue(() => _activity?.todaySteps);
+    if (steps != null) {
+      final stepGoal = _safeValue(() => _activity?.goals.dailyStepGoal);
+      lines.add(
+          'Steps today: $steps${stepGoal != null ? ' / $stepGoal goal' : ''}');
+    }
+    final insight = _safeNonEmptyString(() => _insights?.current?.text);
+    if (insight != null) lines.add('Latest coaching insight: $insight');
+    return lines.isEmpty
+        ? 'No health or fasting data recorded yet.'
+        : lines.join('\n');
+  }
+}
+
+class _AiCoachMemorySink implements AdvisorMemorySink {
+  const _AiCoachMemorySink(this._coach);
+  final AiCoachPresenter _coach;
+
+  @override
+  void saveGoal(String goal) => _coach.addAdvisorGoal(goal);
+
+  @override
+  void saveFact(String fact) => _coach.addAdvisorFact(fact);
+
+  @override
+  void saveRiskTolerance(String value) => _coach.setAdvisorRiskTolerance(value);
+}
+
+class _AiCoachHealthBridge implements HealthCoachBridge {
+  const _AiCoachHealthBridge(this._coach);
+  final AiCoachPresenter _coach;
+
+  @override
+  bool get isFasting =>
+      AiCoachPresenter._safeValue(() => _coach._fasting?.isFasting) ?? false;
+
+  @override
+  String readHealthSummary() => _coach._formatLiveHealthSummary();
+
+  @override
+  Future<String> startFast({int? goalHours}) async {
+    final f = _coach._fasting;
+    if (f == null) {
+      throw StateError('Fasting tracker is not available here.');
+    }
+    if (goalHours != null && goalHours != f.fastingGoalHours) {
+      await f.updateFastingGoal(goalHours);
+    }
+    await f.startFast();
+    return 'Started a ${f.fastingGoalHours}h fast.';
+  }
+
+  @override
+  Future<String> endFast() async {
+    final f = _coach._fasting;
+    if (f == null) {
+      throw StateError('Fasting tracker is not available here.');
+    }
+    final (xp, _) = await f.stopFast();
+    return xp > 0 ? 'Ended fast (+$xp XP earned).' : 'Ended current fast.';
+  }
+
+  @override
+  Future<String> logWeight({
+    required double weightKg,
+    DateTime? date,
+    String? note,
+  }) async {
+    final n = _coach._nutrition;
+    if (n == null) {
+      throw StateError('Weight tracker is not available here.');
+    }
+    final now = _coach._clock();
+    final isToday = date == null ||
+        (date.year == now.year &&
+            date.month == now.month &&
+            date.day == now.day);
+    if (isToday) {
+      await n.logWeight(weightKg);
+      return 'Logged weight: ${weightKg.toStringAsFixed(1)} kg.';
+    }
+    await n.logWeightOnDate(weightKg, date);
+    final iso = '${date.year.toString().padLeft(4, '0')}-'
+        '${date.month.toString().padLeft(2, '0')}-'
+        '${date.day.toString().padLeft(2, '0')}';
+    return 'Logged weight: ${weightKg.toStringAsFixed(1)} kg on $iso.';
   }
 }

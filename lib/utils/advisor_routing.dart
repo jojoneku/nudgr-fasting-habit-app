@@ -219,7 +219,8 @@ bool _hasExplicitFromFundingLeg(
   // Fallback when no account inventory was supplied: accept an alphabetic
   // account-like word right after `from` (excluding temporal words like
   // "from last month").
-  final firstWord = RegExp(r'^([a-z][a-z0-9]*)').firstMatch(afterFrom)?.group(1);
+  final firstWord =
+      RegExp(r'^([a-z][a-z0-9]*)').firstMatch(afterFrom)?.group(1);
   if (firstWord == null || firstWord.length < 2) return false;
   if (RegExp(r'^(my|the|our|a|an)$').hasMatch(firstWord)) {
     final rest = afterFrom.substring(firstWord.length).trimLeft();
