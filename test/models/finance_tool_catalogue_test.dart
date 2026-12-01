@@ -148,6 +148,47 @@ void main() {
       expect(financeToolNamed('addSetAside')?.name, 'addSetAside');
       expect(financeToolNamed('deleteEverything'), isNull);
     });
+
+    test('saveAdvisorMemory is a create with kind enum and value', () {
+      final tool = financeToolNamed('saveAdvisorMemory');
+      expect(tool, isNotNull);
+      expect(tool!.kind, AiToolKind.create);
+      expect(tool.inputSchema['required'], ['kind', 'value']);
+      final props = tool.inputSchema['properties'] as Map;
+      expect((props['kind'] as Map)['enum'],
+          ['goal', 'fact', 'riskTolerance']);
+      expect((props['value'] as Map)['type'], 'string');
+    });
+
+    test('health coaching tools satisfy read and create invariants', () {
+      final queryHealth = financeToolNamed('queryHealthStatus');
+      expect(queryHealth, isNotNull);
+      expect(queryHealth!.kind, AiToolKind.read);
+      expect(queryHealth.mutates, isFalse);
+
+      final startFast = financeToolNamed('startFast');
+      expect(startFast, isNotNull);
+      expect(startFast!.kind, AiToolKind.create);
+      final goalHours =
+          (startFast.inputSchema['properties'] as Map)['goalHours'] as Map;
+      expect(goalHours['type'], 'integer');
+      expect(goalHours['minimum'], 12);
+      expect(goalHours['maximum'], 72);
+
+      final stopFast = financeToolNamed('stopFast');
+      expect(stopFast, isNotNull);
+      expect(stopFast!.kind, AiToolKind.create);
+
+      final logWeight = financeToolNamed('logWeight');
+      expect(logWeight, isNotNull);
+      expect(logWeight!.kind, AiToolKind.create);
+      expect(logWeight.inputSchema['required'], ['weightKg']);
+      final weightKg =
+          (logWeight.inputSchema['properties'] as Map)['weightKg'] as Map;
+      expect(weightKg['type'], 'number');
+      expect(weightKg['minimum'], 20);
+      expect(weightKg['maximum'], 350);
+    });
   });
 
   group('MCP mapping', () {

@@ -1238,6 +1238,118 @@ const List<AiTool> kFinanceTools = [
       },
     },
   ),
+
+  // ── Memory & Health Coaching ─────────────────────────────────────────────
+  AiTool(
+    name: 'saveAdvisorMemory',
+    kind: AiToolKind.create,
+    description:
+        'Propose saving a durable personal fact, financial/life goal, or risk '
+        'tolerance to the user\'s Advisor Memory when the user shares '
+        'something worth remembering across conversations (e.g. "I got '
+        'promoted to ₱45k/month", "My goal is a ₱100k emergency fund by '
+        'December", "Remember I send ₱5k to my parents every 15th"). Call it '
+        'immediately rather than asking in prose — nothing is saved without '
+        'user confirmation on the review card.',
+    inputSchema: {
+      'type': 'object',
+      'required': ['kind', 'value'],
+      'properties': {
+        'kind': {
+          'type': 'string',
+          'enum': ['goal', 'fact', 'riskTolerance'],
+        },
+        'value': {
+          'type': 'string',
+          'description': 'Concise statement in plain language, max 160 chars.',
+        },
+      },
+    },
+  ),
+  AiTool(
+    name: 'queryHealthStatus',
+    kind: AiToolKind.read,
+    description:
+        'Read the user\'s live health and habit status: active intermittent '
+        'fasting timer, elapsed hours, goal and streak, today\'s calories and '
+        'protein/carbs/fat macros vs targets, today\'s logged meals, latest '
+        'body weight and TDEE, daily quests, and activity steps. Call when '
+        'the user asks about their fast, meals, macros, weight, quests, or '
+        'how their health habits connect to their spending.',
+    inputSchema: {
+      'type': 'object',
+      'properties': {},
+    },
+  ),
+  AiTool(
+    name: 'startFast',
+    kind: AiToolKind.create,
+    description:
+        'Propose starting an intermittent fast on the review card. Call when '
+        'the user asks to start or begin a fast (e.g. "start my fast", '
+        '"start an 18h fast"). Refused if a fast is already running. Nothing '
+        'starts until the user confirms on the review card.',
+    inputSchema: {
+      'type': 'object',
+      'properties': {
+        'goalHours': {
+          'type': 'integer',
+          'minimum': 12,
+          'maximum': 72,
+          'description':
+              'Target fasting duration in hours (12–72). Defaults to 16.',
+        },
+      },
+    },
+  ),
+  AiTool(
+    name: 'stopFast',
+    kind: AiToolKind.create,
+    description:
+        'Propose ending and logging the current active intermittent fast on '
+        'the review card. Call when the user asks to end, stop, or break '
+        'their active fast. Refused if no fast is currently running. Nothing '
+        'changes until the user confirms on the review card.',
+    inputSchema: {
+      'type': 'object',
+      'properties': {
+        'note': {
+          'type': 'string',
+          'description': 'Optional note when ending the fast.',
+        },
+      },
+    },
+  ),
+  AiTool(
+    name: 'logWeight',
+    kind: AiToolKind.create,
+    description:
+        'Propose logging body weight in kilograms on the review card. Call '
+        'when the user reports their weight (e.g. "I weigh 72.5 kg today", '
+        '"log my weight at 68 kg"). Nothing is saved until the user confirms '
+        'on the review card.',
+    inputSchema: {
+      'type': 'object',
+      'required': ['weightKg'],
+      'properties': {
+        'weightKg': {
+          'type': 'number',
+          'minimum': 20,
+          'maximum': 350,
+          'description': 'Body weight in kilograms (20–350).',
+        },
+        'date': {
+          'type': 'string',
+          'description':
+              'YYYY-MM-DD weigh-in date. Omit for today. Never a future date.',
+        },
+        'note': {
+          'type': 'string',
+          'description': 'Optional note.',
+        },
+      },
+    },
+  ),
 ];
 
 /// The catalogue in the shape the backend forwards to Bedrock.
