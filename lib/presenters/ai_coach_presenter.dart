@@ -234,6 +234,160 @@ class AiCoachPresenter extends ChangeNotifier with SafeNotifier {
   bool get showsQuickActions =>
       !_messages.any((m) => m.role == AiChatRole.user);
 
+  /// Context-aware conversation starter prompts (3–4 items) tailored to
+  /// [_entryPoint] and live presenter state so Views remain purely dumb.
+  List<String> get starterPrompts {
+    switch (_entryPoint) {
+      case AiCoachEntryPoint.financeAdvisor:
+        return _financeAdvisorStarterPrompts();
+      case AiCoachEntryPoint.treasury:
+        return _treasuryStarterPrompts();
+      case AiCoachEntryPoint.fasting:
+        if (_fasting?.isFasting ?? false) {
+          return const [
+            'What fasting phase am I in right now?',
+            'How should I break my fast?',
+            'Tips to handle hunger during my fast',
+            'How much longer until my fasting goal?',
+          ];
+        }
+        return const [
+          'Help me pick a fasting window today',
+          'What should I eat before starting a fast?',
+          'Review my fasting consistency this week',
+          'How do fasting phases work?',
+        ];
+      case AiCoachEntryPoint.nutrition:
+        final loggedAny = (_nutrition?.todayCalories ?? 0) > 0;
+        return [
+          'How much protein do I still need today?',
+          'Suggest a high-protein meal for my remaining calories',
+          if (loggedAny)
+            'Am I on track with my calorie goal today?'
+          else
+            'Suggest a high-protein first meal today',
+          'Review my macro balance this week',
+        ];
+      case AiCoachEntryPoint.stats:
+        final unspentPoints = _safeUnspentStatPoints();
+        return [
+          if (unspentPoints > 0) 'Where should I spend my stat points?',
+          'How can I level up faster this week?',
+          'How do my RPG stats boost XP and HP?',
+          'What habits will protect my streak?',
+          if (unspentPoints <= 0) 'What do I need for my next rank promotion?',
+        ];
+      case AiCoachEntryPoint.general:
+        return [
+          if (_fasting?.isFasting ?? false)
+            'What fasting phase am I in right now?'
+          else
+            'Help me pick a fasting window today',
+          'How much protein do I still need today?',
+          'How can I level up faster this week?',
+          'Give me a game plan for today',
+        ];
+    }
+  }
+
+  /// Quick-intent chips offered when photos are staged in chat.
+  List<({String label, String prompt})> get imageIntentPrompts => const [
+        (
+          label: 'Log receipt',
+          prompt: 'Read this receipt and propose logging the expense.',
+        ),
+        (
+          label: 'Add as bill',
+          prompt:
+              'Read this statement or bill and propose adding it to my bills.',
+        ),
+        (
+          label: 'Explain this',
+          prompt: 'What do you make of this? Break down the key numbers.',
+        ),
+      ];
+
+  List<String> _financeAdvisorStarterPrompts() {
+    final prompts = <String>[];
+    final dueSoonBill = _nextBillDueSoon();
+    if (dueSoonBill != null) {
+      prompts.add('Mark ${dueSoonBill.name} as paid');
+    }
+    final overBudgetCat = _firstOverBudgetCategory();
+    if (overBudgetCat != null) {
+      prompts.add('Why is ${overBudgetCat.name} over budget?');
+    }
+    prompts.addAll(const [
+      'What can I safely spend today?',
+      'Analyze my financial position',
+      'Review my spending this month',
+      'Which bills are coming up?',
+    ]);
+    return prompts.take(4).toList(growable: false);
+  }
+
+  List<String> _treasuryStarterPrompts() {
+    final prompts = <String>[];
+    final overBudgetCat = _firstOverBudgetCategory();
+    if (overBudgetCat != null) {
+      prompts.add('Why is ${overBudgetCat.name} over budget?');
+    }
+    prompts.addAll(const [
+      'What can I safely spend today?',
+      'How is my budget pacing this month?',
+      'Review my spending this month',
+      'How can I boost my savings rate?',
+    ]);
+    return prompts.take(4).toList(growable: false);
+  }
+
+  Bill? _nextBillDueSoon() {
+    final t = _treasury;
+    if (t == null) return null;
+    final now = _clock();
+    final lastDay = DateTime(now.year, now.month + 1, 0).day;
+    Bill? fallback;
+    for (final bill in t.upcomingBills) {
+      if (bill.isPaid || bill.name.trim().isEmpty) continue;
+      final diff = bill.dueDay.clamp(1, lastDay) - now.day;
+      if (diff <= 7) {
+        if (bill.billType != BillType.creditCard) return bill;
+        fallback ??= bill;
+      }
+    }
+    return fallback;
+  }
+
+  FinanceCategory? _firstOverBudgetCategory() {
+    final t = _treasury;
+    final b = _budget;
+    if (t == null || b == null) return null;
+    final clockMonth = toMonthKey(_clock());
+    final activeMonth = t.currentMonth.isNotEmpty ? t.currentMonth : clockMonth;
+    final targets = <String, double>{
+      for (final x in b.allBudgets)
+        if (x.month == activeMonth || x.month == clockMonth)
+          x.categoryId: x.allocatedAmount,
+    };
+    if (targets.isEmpty) return null;
+    for (final (cat, spent) in t.allCategorySpendThisMonth) {
+      if (cat.type == CategoryType.income) continue;
+      final limit = targets[cat.id];
+      if (limit != null && limit > 0 && spent > limit) {
+        return cat;
+      }
+    }
+    return null;
+  }
+
+  int _safeUnspentStatPoints() {
+    try {
+      return _stats.stats.statPoints;
+    } catch (_) {
+      return 0;
+    }
+  }
+
   /// Placeholder for the input bar, which is disabled for three quite
   /// different reasons and used to blame all of them on the model not being
   /// ready. Mid-turn that is simply untrue, and it is the reading that made a
@@ -1684,18 +1838,25 @@ class AiCoachPresenter extends ChangeNotifier with SafeNotifier {
   // ── Model route (Plan 065, phase 5) ────────────────────────────────────────
 
   /// Fixes the current conversation's route when its first advisor message
-  /// is sent. A route already set is kept for the conversation's life.
+  /// is sent. A route already set is kept for the conversation's life, except
+  /// that enabling thinking mode upgrades Haiku to Sonnet.
   void _decideRoute(AiCoachContext context) {
     _ensureCurrentConversation();
     final convo = _currentConversation!;
-    if (convo.route != null) return;
+    if (convo.route != null) {
+      if (_isThinkingEnabled && convo.route == AdvisorRoute.haiku) {
+        _escalateRoute();
+      }
+      return;
+    }
     final users = _messages.where((m) => m.role == AiChatRole.user).toList();
     // More than one user message: the conversation started before routing
-    // existed, so it already ran on Sonnet.
-    final route = users.length == 1
-        ? routeForFirstMessage(users.single.text,
-            hasImages: context.images.isNotEmpty)
-        : AdvisorRoute.sonnet;
+    // existed, so it already ran on Sonnet. Thinking mode also always picks
+    // Sonnet (never Haiku).
+    final route = _isThinkingEnabled || users.length != 1
+        ? AdvisorRoute.sonnet
+        : routeForFirstMessage(users.single.text,
+            hasImages: context.images.isNotEmpty);
     _replaceCurrentConversation(convo.copyWith(route: route));
   }
 
@@ -1859,6 +2020,9 @@ class AiCoachPresenter extends ChangeNotifier with SafeNotifier {
 
   void toggleThinking() {
     _isThinkingEnabled = !_isThinkingEnabled;
+    if (_isThinkingEnabled) {
+      _escalateRoute();
+    }
     safeNotify();
   }
 
@@ -2424,30 +2588,38 @@ class AiCoachPresenter extends ChangeNotifier with SafeNotifier {
   /// Erring toward Nudgy is cheap: it can still log a plain expense through
   /// `logTransactions`, which lands on the same review card. Erring toward the
   /// ledger is a dead end, because the ledger only knows transactions.
-  static bool isAdvisorToolRequest(String text) => _advisorToolIntent.hasMatch(
-        text.toLowerCase(),
-      );
-
-  static final _advisorToolIntent = RegExp(
-    // Installments, by name or by their terms ("12 months", "0%").
-    r'\b(instal{1,2}ments?|hulugan|bnpl)\b'
-    r'|\b\d+\s*-?\s*(months?|mos?)\b'
-    r'|\b0\s*%'
-    // Set-asides and sinking funds.
-    r'|\bset[\s-]?asides?\b|\bsinking\s+funds?\b'
-    // Receivables.
-    r'|\breceivables?\b'
-    // A bill to track rather than one already paid: it has a due day.
-    r'|\bdue\b',
-  );
+  static bool isAdvisorToolRequest(String text) =>
+      shouldRouteToAdvisorTools(text);
 
   /// True when [text] should go to the ledger's confirm-before-commit pipeline
   /// rather than to Nudgy.
   bool _routesToLedger(String text, LedgerPresenter ledger) {
     if (ledger.chatState.phase == ChatPhase.clarifying) return true;
-    // A request for something only a tool can create belongs to Nudgy — but
-    // only when this build has tools to carry it out.
-    if (_toolExecutor != null && isAdvisorToolRequest(text)) return false;
+    // A request for something Nudgy's tools should carry out stays with Nudgy —
+    // when this build has tools wired.
+    if (_toolExecutor != null) {
+      final treasury = _treasury;
+      final nonLiabilityAccounts = treasury == null
+          ? const <String>[]
+          : <String>{
+              ...treasury.accounts
+                  .where((a) => !a.isLiability)
+                  .map((a) => a.name),
+              ...treasury.liquidAccounts.map((a) => a.name),
+            };
+      if (shouldRouteToAdvisorTools(
+        text,
+        upcomingBillNames:
+            treasury?.upcomingBills.map((b) => b.name) ?? const [],
+        outstandingReceivableNames:
+            treasury?.outstandingReceivables.map((r) => r.name) ?? const [],
+        creditAccountNames:
+            treasury?.creditAccounts.map((a) => a.name) ?? const [],
+        liquidAccountNames: nonLiabilityAccounts,
+      )) {
+        return false;
+      }
+    }
     return looksLikeExpenseLog(text) || ledger.recognisesLoggableEntry(text);
   }
 
