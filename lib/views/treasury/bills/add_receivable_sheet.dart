@@ -8,7 +8,10 @@ import 'package:intermittent_fasting/models/finance/finance_category.dart';
 import 'package:intermittent_fasting/models/finance/financial_account.dart';
 import 'package:intermittent_fasting/models/finance/receivable.dart';
 import 'package:intermittent_fasting/presenters/bills_receivables_presenter.dart';
+import 'package:intermittent_fasting/utils/finance_format.dart';
+import 'package:intermittent_fasting/views/treasury/bills/saved_elsewhere_toast.dart';
 import 'package:intermittent_fasting/views/treasury/shared/category_chips.dart';
+import 'package:intermittent_fasting/views/treasury/shared/month_year_picker.dart';
 import 'package:intermittent_fasting/views/treasury/shared/recurring_scope_field.dart';
 import 'package:intermittent_fasting/views/treasury/shared/sheet_fields.dart';
 import 'package:intermittent_fasting/views/widgets/system/system.dart';
@@ -40,7 +43,14 @@ class _AddReceivableSheetState extends State<AddReceivableSheet> {
   ReceivableType _receivableType = ReceivableType.other;
   String? _selectedCategoryId;
   String? _selectedAccountId;
-  DateTime _expectedDate = DateTime.now();
+
+  /// When it should arrive. Null is "ASAP / no set date" (a reimbursement you
+  /// will get whenever); the entry then lives in [_asapMonth].
+  DateTime? _expectedDate;
+
+  /// The month an ASAP entry is listed in. Kept in step with [_expectedDate]
+  /// whenever a date is picked, so switching to ASAP stays in that month.
+  late String _asapMonth;
   bool _isRecurring = false;
   RecurrenceType _recurrenceType = RecurrenceType.monthly;
   bool _isSubmitting = false;
@@ -49,20 +59,25 @@ class _AddReceivableSheetState extends State<AddReceivableSheet> {
   /// carrying forward.
   RecurringScope _scope = RecurringScope.thisAndFuture;
 
-  /// Later months the scope switch would touch, snapshotted once (Rule 1).
-  late final int _futureMonthCount;
+  /// Later months the scope switch would touch, recounted only when the
+  /// target month changes (Rule 1).
+  int _futureMonthCount = 0;
 
   @override
   void initState() {
     super.initState();
     final r = widget.existing;
+    _asapMonth = r?.month ?? widget.presenter.selectedMonth;
+    // A new receivable starts in the month being browsed, so adding one while
+    // looking at December files it in December.
+    _expectedDate =
+        r == null ? widget.presenter.defaultDateIn(_asapMonth) : r.expectedDate;
     if (r != null) {
       _nameController.text = r.name;
       _amountController.text = r.amount.toStringAsFixed(2);
       _receivableType = r.receivableType;
       _selectedCategoryId = r.categoryId.isEmpty ? null : r.categoryId;
       _selectedAccountId = r.accountId;
-      _expectedDate = r.expectedDate ?? DateTime.now();
       _isRecurring = r.isRecurring;
       _recurrenceType = r.recurrenceType ?? RecurrenceType.monthly;
     }
@@ -78,8 +93,16 @@ class _AddReceivableSheetState extends State<AddReceivableSheet> {
 
   bool get _dropsFutureMonths => !_isRecurring && _wasRecurring;
 
+  String get _targetMonth => widget.presenter.receivableMonthFor(
+        expectedDate: _expectedDate,
+        asapMonth: _asapMonth,
+      );
+
+  bool get _moved =>
+      widget.existing != null && widget.existing!.month != _targetMonth;
+
   bool get _showScopeField =>
-      (_isRecurring || _wasRecurring) && _futureMonthCount > 0;
+      !_moved && (_isRecurring || _wasRecurring) && _futureMonthCount > 0;
 
   @override
   void dispose() {
@@ -115,12 +138,42 @@ class _AddReceivableSheetState extends State<AddReceivableSheet> {
   Future<void> _pickDate() async {
     final picked = await showDatePicker(
       context: context,
-      initialDate: _expectedDate,
+      initialDate: _expectedDate ?? widget.presenter.defaultDateIn(_asapMonth),
       firstDate: DateTime(2020),
-      lastDate: DateTime(2030),
+      lastDate: DateTime(2035),
     );
-    if (picked != null) setState(() => _expectedDate = picked);
+    if (picked != null) {
+      final newMonth = toMonthKey(picked);
+      setState(() {
+        _expectedDate = picked;
+        _asapMonth = newMonth;
+        _futureMonthCount = widget.presenter.futureReceivableReach(
+          month: newMonth,
+          existing: widget.existing,
+        );
+      });
+    }
   }
+
+  Future<void> _pickAsapMonth() async {
+    final picked = await showMonthYearPicker(context, monthKey: _asapMonth);
+    if (picked != null) {
+      setState(() {
+        _asapMonth = picked;
+        _futureMonthCount = widget.presenter.futureReceivableReach(
+          month: picked,
+          existing: widget.existing,
+        );
+      });
+    }
+  }
+
+  /// "No set date": drops the date and keeps the entry in its month; turning
+  /// it off puts a date back in that same month.
+  void _setAsap(bool asap) => setState(() {
+        _expectedDate =
+            asap ? null : widget.presenter.defaultDateIn(_asapMonth);
+      });
 
   Future<void> _submit() async {
     if (!_formKey.currentState!.validate()) return;
@@ -130,6 +183,11 @@ class _AddReceivableSheetState extends State<AddReceivableSheet> {
       final e = widget.existing;
       final id = e?.id ??
           '${DateTime.now().microsecondsSinceEpoch}_${Random().nextInt(9999)}';
+      final expected = _expectedDate;
+      // The entry lives in the month it is expected, not the month it was
+      // created or edited in.
+      final month = widget.presenter
+          .receivableMonthFor(expectedDate: expected, asapMonth: _asapMonth);
       final receivable = Receivable(
         id: id,
         name: _nameController.text.trim(),
@@ -138,8 +196,8 @@ class _AddReceivableSheetState extends State<AddReceivableSheet> {
         // Day only. A stored time of day is invisible on the card ("exp Aug 4")
         // yet used to be what ordered same-day entries, so the list looked
         // shuffled for no reason the user could see.
-        expectedDate: DateUtils.dateOnly(_expectedDate),
-        month: e?.month ?? widget.presenter.selectedMonth,
+        expectedDate: expected == null ? null : DateUtils.dateOnly(expected),
+        month: month,
         categoryId: _selectedCategoryId ?? '',
         accountId: _selectedAccountId,
         isRecurring: _isRecurring,
@@ -169,7 +227,10 @@ class _AddReceivableSheetState extends State<AddReceivableSheet> {
         await widget.presenter
             .addReceivable(receivable, applyToFuture: applyToFuture);
       }
-      if (mounted) Navigator.pop(context);
+      if (!mounted) return;
+      showSavedElsewhereToast(context,
+          presenter: widget.presenter, month: month, noun: 'Receivable');
+      Navigator.pop(context);
     } finally {
       if (mounted) setState(() => _isSubmitting = false);
     }
@@ -230,12 +291,15 @@ class _AddReceivableSheetState extends State<AddReceivableSheet> {
               const SizedBox(width: 12),
               Expanded(
                 child: SheetLabeledField(
-                  label: 'Date',
+                  label: 'Expected on',
                   child: SheetPickerBox(
+                    key: const ValueKey('receivable.expectedDate'),
                     onTap: _pickDate,
                     trailingIcon: Icons.calendar_today_outlined,
                     child: Text(
-                      DateFormat('MMM d').format(_expectedDate),
+                      _expectedDate == null
+                          ? 'ASAP'
+                          : DateFormat('MMM d, yyyy').format(_expectedDate!),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style:
@@ -246,6 +310,31 @@ class _AddReceivableSheetState extends State<AddReceivableSheet> {
               ),
             ],
           ),
+
+          // No set date yet (a reimbursement paid "whenever"): the entry is
+          // listed in a month the user picks instead of a date's month.
+          CheckboxListTile(
+            key: const ValueKey('receivable.asap'),
+            value: _expectedDate == null,
+            onChanged: (v) => _setAsap(v ?? false),
+            title: const Text('No set date (ASAP)',
+                style: TextStyle(fontSize: 14)),
+            controlAffinity: ListTileControlAffinity.leading,
+            contentPadding: EdgeInsets.zero,
+            dense: true,
+          ),
+          if (_expectedDate == null)
+            SheetLabeledField(
+              label: 'Show in month',
+              child: SheetPickerBox(
+                key: const ValueKey('receivable.asapMonth'),
+                onTap: _pickAsapMonth,
+                child: Text(
+                  monthLabel(_asapMonth),
+                  style: TextStyle(color: colorScheme.onSurface, fontSize: 14),
+                ),
+              ),
+            ),
 
           // Category — account-style picker (icon + name), optional.
           if (_incomeCategories.isNotEmpty) ...[
@@ -324,7 +413,7 @@ class _AddReceivableSheetState extends State<AddReceivableSheet> {
             const SizedBox(height: 12),
             RecurringScopeField(
               futureMonthCount: _futureMonthCount,
-              month: widget.existing?.month ?? widget.presenter.selectedMonth,
+              month: _targetMonth,
               value: _scope,
               noun: 'amount',
               removesFutureMonths: _dropsFutureMonths,

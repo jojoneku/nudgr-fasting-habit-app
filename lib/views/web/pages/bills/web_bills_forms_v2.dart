@@ -22,6 +22,7 @@ import 'package:intermittent_fasting/presenters/bills_receivables_presenter.dart
 import 'package:intermittent_fasting/presenters/installment_presenter.dart';
 import 'package:intermittent_fasting/utils/finance_format.dart';
 import 'package:intermittent_fasting/views/treasury/bills/installment_review_panel.dart';
+import 'package:intermittent_fasting/views/treasury/bills/saved_elsewhere_toast.dart';
 import 'package:intermittent_fasting/views/treasury/bills/undo_settlement_dialog.dart';
 import 'package:intermittent_fasting/views/treasury/shared/recurring_scope_field.dart';
 import 'package:intermittent_fasting/views/widgets/system/system.dart';
@@ -137,6 +138,7 @@ class _BillDialogState extends State<_BillDialog> {
   String? _amountError;
 
   late BillType _billType;
+  late String _dueMonth;
   int _dueDay = 1;
   String? _accountId;
   String? _categoryId;
@@ -150,16 +152,20 @@ class _BillDialogState extends State<_BillDialog> {
   /// mirrors the mobile sheet, defaulting to carrying forward.
   RecurringScope _scope = RecurringScope.thisAndFuture;
 
-  /// Later months the scope switch would touch, resolved once (Rule 1).
-  late final int _futureMonthCount;
+  /// Later months the scope switch would touch, recounted when [_dueMonth]
+  /// changes (Rule 1).
+  int _futureMonthCount = 0;
 
   /// Lead times offered for the due-date reminder, matching the mobile sheet.
   static const _reminderDayOptions = [1, 2, 3, 5, 7];
 
+  bool get _monthLocked => widget.existing?.isAutoStatement ?? false;
+  bool get _moved =>
+      widget.existing != null && widget.existing!.month != _dueMonth;
   bool get _wasRecurring => widget.existing?.isRecurring ?? false;
   bool get _dropsFutureMonths => !_isRecurring && _wasRecurring;
   bool get _showScopeField =>
-      (_isRecurring || _wasRecurring) && _futureMonthCount > 0;
+      !_moved && (_isRecurring || _wasRecurring) && _futureMonthCount > 0;
   bool get _applyToFuture =>
       _showScopeField && _scope == RecurringScope.thisAndFuture;
 
@@ -172,10 +178,11 @@ class _BillDialogState extends State<_BillDialog> {
     super.initState();
     final b = widget.existing;
     _billType = b?.billType ?? BillType.other;
+    _dueMonth = b?.month ?? widget.presenter.selectedMonth;
     if (b != null) {
       _nameController.text = b.name;
       _amountController.text = _amountText(b.amount);
-      _dueDay = b.dueDay;
+      _dueDay = b.dueDay.clamp(1, 31);
       _accountId = b.accountId;
       _categoryId = b.categoryId.isEmpty ? null : b.categoryId;
       // Hide the internal auto-statement marker — it is not a user-facing
@@ -188,7 +195,7 @@ class _BillDialogState extends State<_BillDialog> {
       _reminderDays = b.reminderDaysBefore ?? 2;
     }
     _futureMonthCount = widget.presenter.futureBillReach(
-      month: b?.month ?? widget.presenter.selectedMonth,
+      month: _dueMonth,
       existing: b,
     );
   }
@@ -236,7 +243,7 @@ class _BillDialogState extends State<_BillDialog> {
           billType: _billType,
           amount: amount,
           dueDay: _dueDay,
-          month: widget.presenter.selectedMonth,
+          month: _dueMonth,
           categoryId: _categoryId ?? '',
           accountId: _accountId,
           paymentNote: _resolvePaymentNote(),
@@ -254,6 +261,7 @@ class _BillDialogState extends State<_BillDialog> {
             billType: _billType,
             amount: amount,
             dueDay: _dueDay,
+            month: _dueMonth,
             categoryId: _categoryId ?? '',
             accountId: _accountId,
             paymentNote: _resolvePaymentNote(),
@@ -266,7 +274,10 @@ class _BillDialogState extends State<_BillDialog> {
           applyToFuture: _applyToFuture,
         );
       }
-      if (mounted) Navigator.of(context).pop();
+      if (!mounted) return;
+      showSavedElsewhereToast(context,
+          presenter: widget.presenter, month: _dueMonth, noun: 'Bill');
+      Navigator.of(context).pop();
     } catch (e) {
       if (mounted) AppToast.error(context, 'Could not save bill: $e');
     } finally {
@@ -345,17 +356,30 @@ class _BillDialogState extends State<_BillDialog> {
               Expanded(
                 flex: 2,
                 child: WebField(
-                  label: 'Due day',
-                  child: WebDropdown<int>(
-                    key: WebKeys.billsFormDueDay,
-                    value: _dueDay,
-                    items: [
-                      for (var d = 1; d <= 31; d++)
-                        DropdownMenuItem(value: d, child: Text(ordinalDay(d))),
-                    ],
+                  label: 'Due date',
+                  child: WebDateButton(
+                    key: WebKeys.billsFormDate,
+                    value: widget.presenter.dateInMonth(_dueMonth, _dueDay),
+                    firstDate: _monthLocked
+                        ? widget.presenter.dateInMonth(_dueMonth, 1)
+                        : null,
+                    lastDate: _monthLocked
+                        ? widget.presenter.dateInMonth(_dueMonth, 31)
+                        : null,
                     onChanged: busy
                         ? null
-                        : (v) => setState(() => _dueDay = v ?? _dueDay),
+                        : (d) {
+                            final m = toMonthKey(d);
+                            setState(() {
+                              _dueDay = d.day;
+                              _dueMonth = m;
+                              _futureMonthCount =
+                                  widget.presenter.futureBillReach(
+                                month: m,
+                                existing: widget.existing,
+                              );
+                            });
+                          },
                   ),
                 ),
               ),
@@ -426,7 +450,7 @@ class _BillDialogState extends State<_BillDialog> {
             RecurringScopeField(
               key: WebKeys.billsFormScope,
               futureMonthCount: _futureMonthCount,
-              month: widget.existing?.month ?? widget.presenter.selectedMonth,
+              month: _dueMonth,
               value: _scope,
               noun: 'amount',
               removesFutureMonths: _dropsFutureMonths,
@@ -541,7 +565,8 @@ class _ReceivableDialogState extends State<_ReceivableDialog> {
   String? _nameError;
   String? _amountError;
 
-  late DateTime _expectedDate;
+  DateTime? _expectedDate;
+  late String _asapMonth;
   late ReceivableType _type;
   String? _accountId;
   String? _categoryId;
@@ -550,12 +575,18 @@ class _ReceivableDialogState extends State<_ReceivableDialog> {
   bool _isSubmitting = false;
 
   RecurringScope _scope = RecurringScope.thisAndFuture;
-  late final int _futureMonthCount;
+  int _futureMonthCount = 0;
 
+  String get _targetMonth => widget.presenter.receivableMonthFor(
+        expectedDate: _expectedDate,
+        asapMonth: _asapMonth,
+      );
+  bool get _moved =>
+      widget.existing != null && widget.existing!.month != _targetMonth;
   bool get _wasRecurring => widget.existing?.isRecurring ?? false;
   bool get _dropsFutureMonths => !_isRecurring && _wasRecurring;
   bool get _showScopeField =>
-      (_isRecurring || _wasRecurring) && _futureMonthCount > 0;
+      !_moved && (_isRecurring || _wasRecurring) && _futureMonthCount > 0;
   bool get _applyToFuture =>
       _showScopeField && _scope == RecurringScope.thisAndFuture;
 
@@ -568,9 +599,11 @@ class _ReceivableDialogState extends State<_ReceivableDialog> {
     super.initState();
     final r = widget.existing;
     _type = r?.receivableType ?? ReceivableType.salary;
-    // A new receivable starts on today's date rather than in the month being
-    // browsed, matching the mobile sheet.
-    _expectedDate = r?.expectedDate ?? DateTime.now();
+    _asapMonth = r?.month ?? widget.presenter.selectedMonth;
+    // A new receivable starts in the month being browsed rather than today's
+    // calendar month, and an existing ASAP entry keeps its null date.
+    _expectedDate =
+        r == null ? widget.presenter.defaultDateIn(_asapMonth) : r.expectedDate;
     if (r != null) {
       _nameController.text = r.name;
       _amountController.text = _amountText(r.amount);
@@ -580,7 +613,7 @@ class _ReceivableDialogState extends State<_ReceivableDialog> {
       _recurrenceType = r.recurrenceType ?? RecurrenceType.monthly;
     }
     _futureMonthCount = widget.presenter.futureReceivableReach(
-      month: r?.month ?? widget.presenter.selectedMonth,
+      month: _asapMonth,
       existing: r,
     );
   }
@@ -608,7 +641,12 @@ class _ReceivableDialogState extends State<_ReceivableDialog> {
       final existing = widget.existing;
       // Day only — a stored time of day is invisible on the card yet used to
       // order same-day entries, same as the mobile sheet.
-      final expected = DateUtils.dateOnly(_expectedDate);
+      final expected =
+          _expectedDate == null ? null : DateUtils.dateOnly(_expectedDate!);
+      final month = widget.presenter.receivableMonthFor(
+        expectedDate: expected,
+        asapMonth: _asapMonth,
+      );
       if (existing == null) {
         await widget.presenter.addReceivable(
           Receivable(
@@ -617,7 +655,7 @@ class _ReceivableDialogState extends State<_ReceivableDialog> {
             receivableType: _type,
             amount: amount,
             expectedDate: expected,
-            month: widget.presenter.selectedMonth,
+            month: month,
             categoryId: _categoryId ?? '',
             accountId: _accountId,
             isRecurring: _isRecurring,
@@ -632,6 +670,7 @@ class _ReceivableDialogState extends State<_ReceivableDialog> {
             receivableType: _type,
             amount: amount,
             expectedDate: expected,
+            month: month,
             categoryId: _categoryId ?? '',
             accountId: _accountId,
             isRecurring: _isRecurring,
@@ -640,7 +679,10 @@ class _ReceivableDialogState extends State<_ReceivableDialog> {
           applyToFuture: _applyToFuture,
         );
       }
-      if (mounted) Navigator.of(context).pop();
+      if (!mounted) return;
+      showSavedElsewhereToast(context,
+          presenter: widget.presenter, month: month, noun: 'Receivable');
+      Navigator.of(context).pop();
     } catch (e) {
       if (mounted) AppToast.error(context, 'Could not save receivable: $e');
     } finally {
@@ -719,17 +761,70 @@ class _ReceivableDialogState extends State<_ReceivableDialog> {
               const SizedBox(width: WebInsets.md),
               Expanded(
                 flex: 2,
-                child: WebField(
-                  label: 'Expected on',
-                  child: WebDateButton(
-                    key: WebKeys.billsFormDate,
-                    value: _expectedDate,
-                    onChanged:
-                        busy ? null : (d) => setState(() => _expectedDate = d),
-                  ),
-                ),
+                child: _expectedDate != null
+                    ? WebField(
+                        label: 'Expected on',
+                        child: WebDateButton(
+                          key: WebKeys.billsFormDate,
+                          value: _expectedDate!,
+                          onChanged: busy
+                              ? null
+                              : (d) {
+                                  final m = toMonthKey(d);
+                                  setState(() {
+                                    _expectedDate = d;
+                                    _asapMonth = m;
+                                    _futureMonthCount =
+                                        widget.presenter.futureReceivableReach(
+                                      month: m,
+                                      existing: widget.existing,
+                                    );
+                                  });
+                                },
+                        ),
+                      )
+                    : WebField(
+                        label: 'Show in month',
+                        child: WebDropdown<String>(
+                          key: WebKeys.billsFormMonth,
+                          value: _asapMonth,
+                          items: [
+                            for (final m in widget.presenter
+                                .monthChoices(including: _asapMonth))
+                              DropdownMenuItem(
+                                  value: m, child: Text(monthLabel(m))),
+                          ],
+                          onChanged: busy
+                              ? null
+                              : (v) {
+                                  if (v == null) return;
+                                  setState(() {
+                                    _asapMonth = v;
+                                    _futureMonthCount =
+                                        widget.presenter.futureReceivableReach(
+                                      month: v,
+                                      existing: widget.existing,
+                                    );
+                                  });
+                                },
+                        ),
+                      ),
               ),
             ],
+          ),
+          _gap,
+          WebSwitchRow(
+            key: WebKeys.billsFormAsap,
+            title: 'No set date (ASAP)',
+            subtitle: 'Show in the selected month until received',
+            value: _expectedDate == null,
+            onChanged: busy
+                ? null
+                : (asap) => setState(() {
+                      _expectedDate = asap
+                          ? null
+                          : widget.presenter.defaultDateIn(_asapMonth);
+                    }),
           ),
           if (accounts.isNotEmpty) ...[
             _gap,
@@ -792,7 +887,7 @@ class _ReceivableDialogState extends State<_ReceivableDialog> {
             RecurringScopeField(
               key: WebKeys.billsFormScope,
               futureMonthCount: _futureMonthCount,
-              month: widget.existing?.month ?? widget.presenter.selectedMonth,
+              month: _targetMonth,
               value: _scope,
               noun: 'amount',
               removesFutureMonths: _dropsFutureMonths,
@@ -877,6 +972,7 @@ class _SetAsideDialogState extends State<_SetAsideDialog> {
   String? _amountError;
 
   late SetAsideType _type;
+  late String _month;
   String? _categoryId;
   String? _accountId;
   String? _destinationId;
@@ -885,12 +981,14 @@ class _SetAsideDialogState extends State<_SetAsideDialog> {
   bool _isSubmitting = false;
 
   RecurringScope _scope = RecurringScope.thisAndFuture;
-  late final int _futureMonthCount;
+  int _futureMonthCount = 0;
 
+  bool get _moved =>
+      widget.existing != null && widget.existing!.month != _month;
   bool get _wasRecurring => widget.existing?.isRecurring ?? false;
   bool get _dropsFutureMonths => !_isRecurring && _wasRecurring;
   bool get _showScopeField =>
-      (_isRecurring || _wasRecurring) && _futureMonthCount > 0;
+      !_moved && (_isRecurring || _wasRecurring) && _futureMonthCount > 0;
   bool get _applyToFuture =>
       _showScopeField && _scope == RecurringScope.thisAndFuture;
 
@@ -903,6 +1001,7 @@ class _SetAsideDialogState extends State<_SetAsideDialog> {
     super.initState();
     final e = widget.existing;
     _type = e?.budgetedType ?? SetAsideType.other;
+    _month = e?.month ?? widget.presenter.selectedMonth;
     if (e != null) {
       _nameController.text = e.name;
       _amountController.text = _amountText(e.allocatedAmount);
@@ -914,7 +1013,7 @@ class _SetAsideDialogState extends State<_SetAsideDialog> {
       _recurrenceType = e.recurrenceType ?? RecurrenceType.monthly;
     }
     _futureMonthCount = widget.presenter.futureExpenseReach(
-      month: e?.month ?? widget.presenter.selectedMonth,
+      month: _month,
       existing: e,
     );
   }
@@ -948,7 +1047,7 @@ class _SetAsideDialogState extends State<_SetAsideDialog> {
             id: _newId(),
             name: _nameController.text.trim(),
             budgetedType: _type,
-            month: widget.presenter.selectedMonth,
+            month: _month,
             allocatedAmount: amount,
             categoryId: _categoryId ?? '',
             note: note.isEmpty ? null : note,
@@ -964,6 +1063,7 @@ class _SetAsideDialogState extends State<_SetAsideDialog> {
           existing.copyWith(
             name: _nameController.text.trim(),
             budgetedType: _type,
+            month: _month,
             allocatedAmount: amount,
             categoryId: _categoryId ?? '',
             note: note.isEmpty ? null : note,
@@ -975,7 +1075,10 @@ class _SetAsideDialogState extends State<_SetAsideDialog> {
           applyToFuture: _applyToFuture,
         );
       }
-      if (mounted) Navigator.of(context).pop();
+      if (!mounted) return;
+      showSavedElsewhereToast(context,
+          presenter: widget.presenter, month: _month, noun: 'Set-aside');
+      Navigator.of(context).pop();
     } catch (e) {
       if (mounted) AppToast.error(context, 'Could not save set-aside: $e');
     } finally {
@@ -1033,19 +1136,56 @@ class _SetAsideDialogState extends State<_SetAsideDialog> {
             ),
           ),
           _gap,
-          WebField(
-            label: 'Amount',
-            error: _amountError,
-            child: WebInput.amount(
-              key: WebKeys.billsFormAmount,
-              controller: _amountController,
-              enabled: !busy,
-              error: _amountError != null,
-              textInputAction: TextInputAction.done,
-              onChanged: (_) => _amountError == null
-                  ? null
-                  : setState(() => _amountError = null),
-            ),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                flex: 3,
+                child: WebField(
+                  label: 'Amount',
+                  error: _amountError,
+                  child: WebInput.amount(
+                    key: WebKeys.billsFormAmount,
+                    controller: _amountController,
+                    enabled: !busy,
+                    error: _amountError != null,
+                    textInputAction: TextInputAction.done,
+                    onChanged: (_) => _amountError == null
+                        ? null
+                        : setState(() => _amountError = null),
+                  ),
+                ),
+              ),
+              const SizedBox(width: WebInsets.md),
+              Expanded(
+                flex: 2,
+                child: WebField(
+                  label: 'Month',
+                  child: WebDropdown<String>(
+                    key: WebKeys.billsFormMonth,
+                    value: _month,
+                    items: [
+                      for (final m
+                          in widget.presenter.monthChoices(including: _month))
+                        DropdownMenuItem(value: m, child: Text(monthLabel(m))),
+                    ],
+                    onChanged: busy
+                        ? null
+                        : (v) {
+                            if (v == null) return;
+                            setState(() {
+                              _month = v;
+                              _futureMonthCount =
+                                  widget.presenter.futureExpenseReach(
+                                month: v,
+                                existing: widget.existing,
+                              );
+                            });
+                          },
+                  ),
+                ),
+              ),
+            ],
           ),
           if (destinationAccounts.isNotEmpty) ...[
             _gap,
@@ -1141,7 +1281,7 @@ class _SetAsideDialogState extends State<_SetAsideDialog> {
             RecurringScopeField(
               key: WebKeys.billsFormScope,
               futureMonthCount: _futureMonthCount,
-              month: widget.existing?.month ?? widget.presenter.selectedMonth,
+              month: _month,
               value: _scope,
               noun: 'allocation',
               removesFutureMonths: _dropsFutureMonths,

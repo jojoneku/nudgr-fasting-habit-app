@@ -210,6 +210,8 @@ abstract final class WebKeys {
   static const billsFormAmount = ValueKey('web.bills.form.amount');
   static const billsFormDueDay = ValueKey('web.bills.form.dueDay');
   static const billsFormDate = ValueKey('web.bills.form.date');
+  static const billsFormMonth = ValueKey('web.bills.form.month');
+  static const billsFormAsap = ValueKey('web.bills.form.asap');
   static const billsFormAccount = ValueKey('web.bills.form.account');
   static const billsFormDestination = ValueKey('web.bills.form.destination');
   static const billsFormCategory = ValueKey('web.bills.form.category');

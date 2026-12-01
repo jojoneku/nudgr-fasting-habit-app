@@ -877,6 +877,56 @@ class BillsReceivablesPresenter extends ChangeNotifier with SafeNotifier {
           return a.name.compareTo(b.name);
         });
 
+  // ─── Which month an entry belongs to ──────────────────────────────────────────
+  //
+  // Every list on the Bills tab is filtered by the stored `month`, so that key
+  // has to follow when the entry actually happens — a bill's due date, a
+  // receivable's expected date, a set-aside's chosen month. The forms used to
+  // freeze it to the month that happened to be open, so a receivable created
+  // in November for a December payout (or moved there later) showed
+  // "exp Dec 15" while sitting in November's list forever.
+
+  /// The month a receivable lives in: its expected date's month, or
+  /// [asapMonth] when it has no set date ("ASAP").
+  String receivableMonthFor({
+    required DateTime? expectedDate,
+    required String asapMonth,
+  }) =>
+      expectedDate != null ? toMonthKey(expectedDate) : asapMonth;
+
+  /// Day [day] of [month], clamped to the month's length (the 31st in a
+  /// 30-day month lands on the 30th).
+  DateTime dateInMonth(String month, int day) => _dateInMonth(month, day);
+
+  /// The date a new entry in [month] starts on: today when [month] is the
+  /// current month, else the 1st — so adding while browsing December files the
+  /// entry in December, not under today's date in November.
+  DateTime defaultDateIn(String month) {
+    final now = _clock();
+    if (month == toMonthKey(now)) return DateTime(now.year, now.month, now.day);
+    return _dateInMonth(month, 1);
+  }
+
+  /// The months a month picker offers: a year back to two years ahead of
+  /// today, plus [including] and the open month when they fall outside it.
+  List<String> monthChoices({required String including}) {
+    var m = toMonthKey(_clock());
+    for (var i = 0; i < 12; i++) {
+      m = previousMonth(m);
+    }
+    final out = <String>{including, _selectedMonth};
+    for (var i = 0; i <= 36; i++) {
+      out.add(m);
+      m = nextMonth(m);
+    }
+    return out.toList()..sort();
+  }
+
+  /// "Receivable saved to December 2026" when an entry was saved into a month
+  /// other than the one on screen — the cue that it left the list — else null.
+  String? savedElsewhereMessage(String month, String noun) =>
+      month == _selectedMonth ? null : '$noun saved to ${monthLabel(month)}';
+
   // ─── Month navigation ─────────────────────────────────────────────────────────
 
   Future<void> setMonth(String month) async {
@@ -1081,7 +1131,11 @@ class BillsReceivablesPresenter extends ChangeNotifier with SafeNotifier {
         previous == null ? bill : bill.copyWith(createdAt: previous.createdAt),
         previous: previous);
     _allBills = [for (final b in _allBills) b.id == saved.id ? saved : b];
-    final spread = applyToFuture
+    // Moving a bill to another month is a move, not a series edit: spreading
+    // it forward from its new month would rewrite (or double up) copies the
+    // user never touched.
+    final moved = previous != null && previous.month != saved.month;
+    final spread = applyToFuture && !moved
         ? _propagateBillToFuture(saved)
         : (rewritten: <Bill>[], removedIds: <String>[]);
     safeNotify();
@@ -2007,15 +2061,22 @@ class BillsReceivablesPresenter extends ChangeNotifier with SafeNotifier {
   }) async {
     final previous =
         _allReceivables.where((r) => r.id == receivable.id).firstOrNull;
+    final moved = previous != null && previous.month != receivable.month;
     final saved = _withReceivableSeries(
         previous == null
             ? receivable
-            : receivable.copyWith(createdAt: previous.createdAt),
+            // A hand-set rank orders the old month's list; in the new month
+            // the entry starts in automatic order.
+            : receivable.copyWith(
+                createdAt: previous.createdAt,
+                sortIndex: moved ? null : receivable.sortIndex,
+              ),
         previous: previous);
     _allReceivables = [
       for (final r in _allReceivables) r.id == saved.id ? saved : r,
     ];
-    if (applyToFuture) _propagateReceivableToFuture(saved);
+    // A move to another month is not a series edit — see [updateBill].
+    if (applyToFuture && !moved) _propagateReceivableToFuture(saved);
     safeNotify();
     await _storage.saveReceivables(_allReceivables);
     await _notifyDependents();
@@ -2288,7 +2349,9 @@ class BillsReceivablesPresenter extends ChangeNotifier with SafeNotifier {
     _allExpenses = [
       for (final e in _allExpenses) e.id == saved.id ? saved : e,
     ];
-    if (applyToFuture) _propagateExpenseToFuture(saved);
+    // A move to another month is not a series edit — see [updateBill].
+    final moved = previous != null && previous.month != saved.month;
+    if (applyToFuture && !moved) _propagateExpenseToFuture(saved);
     safeNotify();
     await _storage.saveBudgetedExpenses(_allExpenses);
     await _notifyDependents();
