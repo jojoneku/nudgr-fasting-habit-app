@@ -1102,6 +1102,13 @@ class BillsReceivablesPresenter extends ChangeNotifier with SafeNotifier {
   Future<void> addBill(Bill bill, {bool applyToFuture = false}) async {
     final seeded = _withBillSeries(
         bill.createdAt != null ? bill : bill.copyWith(createdAt: _clock()));
+    // Adding a recurring bill straight into an unvisited future month would
+    // mark that month as seeded and block last month's recurring bills from
+    // copying in later; carry them in first so nothing is lost.
+    if (seeded.isRecurring) {
+      _seedRecurringBillsInMemory(seeded.month,
+          excludeSeriesId: seeded.seriesId);
+    }
     _allBills = [..._allBills, seeded];
     final spread = applyToFuture
         ? _propagateBillToFuture(seeded)
@@ -1130,6 +1137,9 @@ class BillsReceivablesPresenter extends ChangeNotifier with SafeNotifier {
     final saved = _withBillSeries(
         previous == null ? bill : bill.copyWith(createdAt: previous.createdAt),
         previous: previous);
+    if (saved.isRecurring) {
+      _seedRecurringBillsInMemory(saved.month, excludeSeriesId: saved.seriesId);
+    }
     _allBills = [for (final b in _allBills) b.id == saved.id ? saved : b];
     // Moving a bill to another month is a move, not a series edit: spreading
     // it forward from its new month would rewrite (or double up) copies the
@@ -1964,6 +1974,12 @@ class BillsReceivablesPresenter extends ChangeNotifier with SafeNotifier {
     final seeded = _withReceivableSeries(receivable.createdAt != null
         ? receivable
         : receivable.copyWith(createdAt: _clock()));
+    if (seeded.isRecurring) {
+      _seedRecurringReceivablesInMemory(
+        seeded.month,
+        excludeSeriesId: seeded.seriesId,
+      );
+    }
     _allReceivables = [..._allReceivables, seeded];
     if (applyToFuture) _propagateReceivableToFuture(seeded);
     safeNotify();
@@ -2026,9 +2042,17 @@ class BillsReceivablesPresenter extends ChangeNotifier with SafeNotifier {
       amount: outflow.amount,
       categoryId: outflow.categoryId,
       expectedDate: updateExpectedDate ? expectedDate : existing.expectedDate,
-      month: updateExpectedDate
-          ? (expectedDate != null ? toMonthKey(expectedDate) : outflow.month)
-          : existing.month,
+      // When the receivable was already ASAP and moved to another month in
+      // Bills, editing the outflow's description/amount in the Ledger (still
+      // ASAP) must keep that chosen month; only clearing a previously set
+      // payback date drops it back into the outflow's month.
+      month: !updateExpectedDate
+          ? existing.month
+          : expectedDate != null
+              ? toMonthKey(expectedDate)
+              : (existing.expectedDate == null
+                  ? existing.month
+                  : outflow.month),
     ));
   }
 
@@ -2072,6 +2096,12 @@ class BillsReceivablesPresenter extends ChangeNotifier with SafeNotifier {
                 sortIndex: moved ? null : receivable.sortIndex,
               ),
         previous: previous);
+    if (saved.isRecurring) {
+      _seedRecurringReceivablesInMemory(
+        saved.month,
+        excludeSeriesId: saved.seriesId,
+      );
+    }
     _allReceivables = [
       for (final r in _allReceivables) r.id == saved.id ? saved : r,
     ];
@@ -2327,6 +2357,12 @@ class BillsReceivablesPresenter extends ChangeNotifier with SafeNotifier {
     final seeded = _withExpenseSeries(expense.createdAt != null
         ? expense
         : expense.copyWith(createdAt: _clock()));
+    if (seeded.isRecurring) {
+      _seedRecurringExpensesInMemory(
+        seeded.month,
+        excludeSeriesId: seeded.seriesId,
+      );
+    }
     _allExpenses = [..._allExpenses, seeded];
     if (applyToFuture) _propagateExpenseToFuture(seeded);
     safeNotify();
@@ -2346,6 +2382,12 @@ class BillsReceivablesPresenter extends ChangeNotifier with SafeNotifier {
             ? expense
             : expense.copyWith(createdAt: previous.createdAt),
         previous: previous);
+    if (saved.isRecurring) {
+      _seedRecurringExpensesInMemory(
+        saved.month,
+        excludeSeriesId: saved.seriesId,
+      );
+    }
     _allExpenses = [
       for (final e in _allExpenses) e.id == saved.id ? saved : e,
     ];
@@ -3300,25 +3342,28 @@ class BillsReceivablesPresenter extends ChangeNotifier with SafeNotifier {
         createdAt: _clock(),
       );
 
-  /// Later months that already hold bills. [_autoGenerateRecurringBills] only
-  /// seeds a month with nothing in it, so these are exactly the months a bill
-  /// added now would otherwise never reach.
+  /// Later months that have already been seeded with recurring items. One-off
+  /// entries placed into a future month do not count as seeded — they don't
+  /// block [_autoGenerateRecurringBills] from running when that month opens.
   List<String> seededFutureBillMonths(String month) => _allBills
-      .where((b) => !_isAutoStatement(b) && _isLaterMonth(b.month, month))
+      .where((b) =>
+          b.isRecurring &&
+          !_isAutoStatement(b) &&
+          _isLaterMonth(b.month, month))
       .map((b) => b.month)
       .toSet()
       .toList()
     ..sort();
 
   List<String> seededFutureReceivableMonths(String month) => _allReceivables
-      .where((r) => _isLaterMonth(r.month, month))
+      .where((r) => r.isRecurring && _isLaterMonth(r.month, month))
       .map((r) => r.month)
       .toSet()
       .toList()
     ..sort();
 
   List<String> seededFutureExpenseMonths(String month) => _allExpenses
-      .where((e) => _isLaterMonth(e.month, month))
+      .where((e) => e.isRecurring && _isLaterMonth(e.month, month))
       .map((e) => e.month)
       .toSet()
       .toList()
@@ -4091,13 +4136,13 @@ class BillsReceivablesPresenter extends ChangeNotifier with SafeNotifier {
     return (expense.isEmpty ? cats.first : expense.first).id;
   }
 
-  Future<void> _autoGenerateRecurringBills(String month) async {
-    // Auto-generated credit statements don't count as "user already has bills",
-    // otherwise a closed statement would suppress recurring-bill copies.
-    final existing = _allBills
-        .where((b) => b.month == month && !_isAutoStatement(b))
-        .toList();
-    if (existing.isNotEmpty) return;
+  bool _seedRecurringBillsInMemory(String month, {String? excludeSeriesId}) {
+    // Auto-generated credit statements and one-off entries placed into a future
+    // month don't count as "recurring series already generated", otherwise a
+    // single moved bill or closed statement would suppress recurring copies.
+    final alreadySeeded = _allBills
+        .any((b) => b.month == month && b.isRecurring && !_isAutoStatement(b));
+    if (alreadySeeded) return false;
 
     final prev = previousMonth(month);
     // Credit-card statements are handled by the live auto-statement snapshot
@@ -4108,9 +4153,11 @@ class BillsReceivablesPresenter extends ChangeNotifier with SafeNotifier {
         .where((b) =>
             b.month == prev &&
             b.isRecurring &&
-            b.billType != BillType.creditCard)
+            b.billType != BillType.creditCard &&
+            (excludeSeriesId == null ||
+                (b.seriesId ?? b.id) != excludeSeriesId))
         .toList();
-    if (recurringFromPrev.isEmpty) return;
+    if (recurringFromPrev.isEmpty) return false;
 
     // A copy is created now: it gets its own stamp, not the source's.
     final now = _clock();
@@ -4134,17 +4181,34 @@ class BillsReceivablesPresenter extends ChangeNotifier with SafeNotifier {
           createdAt: now,
         ));
     _allBills = [..._allBills, ...copies];
-    await _storage.saveBills(_allBills);
+    return true;
   }
 
-  Future<void> _autoGenerateRecurringReceivables(String month) async {
-    final existing = _allReceivables.where((r) => r.month == month).toList();
-    if (existing.isNotEmpty) return;
+  Future<void> _autoGenerateRecurringBills(String month) async {
+    if (_seedRecurringBillsInMemory(month)) {
+      await _storage.saveBills(_allBills);
+    }
+  }
+
+  bool _seedRecurringReceivablesInMemory(
+    String month, {
+    String? excludeSeriesId,
+  }) {
+    // One-off receivables (reimbursements, installment payback rows, moved
+    // entries) must not block recurring receivables like Salary from seeding.
+    final alreadySeeded =
+        _allReceivables.any((r) => r.month == month && r.isRecurring);
+    if (alreadySeeded) return false;
 
     final prev = previousMonth(month);
-    final recurringFromPrev =
-        _allReceivables.where((r) => r.month == prev && r.isRecurring).toList();
-    if (recurringFromPrev.isEmpty) return;
+    final recurringFromPrev = _allReceivables
+        .where((r) =>
+            r.month == prev &&
+            r.isRecurring &&
+            (excludeSeriesId == null ||
+                (r.seriesId ?? r.id) != excludeSeriesId))
+        .toList();
+    if (recurringFromPrev.isEmpty) return false;
 
     final parts = month.split('-');
     final year = int.parse(parts[0]);
@@ -4177,7 +4241,13 @@ class BillsReceivablesPresenter extends ChangeNotifier with SafeNotifier {
       );
     });
     _allReceivables = [..._allReceivables, ...copies];
-    await _storage.saveReceivables(_allReceivables);
+    return true;
+  }
+
+  Future<void> _autoGenerateRecurringReceivables(String month) async {
+    if (_seedRecurringReceivablesInMemory(month)) {
+      await _storage.saveReceivables(_allReceivables);
+    }
   }
 
   /// Whether [e] funds a goal that has already reached its target.
@@ -4209,17 +4279,27 @@ class BillsReceivablesPresenter extends ChangeNotifier with SafeNotifier {
         account.goalStage == GoalStage.redeemed;
   }
 
-  Future<void> _autoGenerateRecurringBudgetedExpenses(String month) async {
-    // Only seed a month that has no set-asides yet, so we never duplicate the
-    // user's own entries. Mirrors the recurring-bills flow.
-    final existing = _allExpenses.where((e) => e.month == month).toList();
-    if (existing.isNotEmpty) return;
+  bool _seedRecurringExpensesInMemory(
+    String month, {
+    String? excludeSeriesId,
+  }) {
+    // Only skip a month that already has recurring set-asides, so a one-off
+    // set-aside created for or moved into a future month never blocks recurring
+    // set-asides from generating when that month opens.
+    final alreadySeeded =
+        _allExpenses.any((e) => e.month == month && e.isRecurring);
+    if (alreadySeeded) return false;
 
     final prev = previousMonth(month);
     final recurringFromPrev = _allExpenses
-        .where((e) => e.month == prev && e.isRecurring && !_goalIsFunded(e))
+        .where((e) =>
+            e.month == prev &&
+            e.isRecurring &&
+            !_goalIsFunded(e) &&
+            (excludeSeriesId == null ||
+                (e.seriesId ?? e.id) != excludeSeriesId))
         .toList();
-    if (recurringFromPrev.isEmpty) return;
+    if (recurringFromPrev.isEmpty) return false;
 
     // A copy is created now: it gets its own stamp, not the source's.
     final now = _clock();
@@ -4242,6 +4322,12 @@ class BillsReceivablesPresenter extends ChangeNotifier with SafeNotifier {
           createdAt: now,
         ));
     _allExpenses = [..._allExpenses, ...copies];
-    await _storage.saveBudgetedExpenses(_allExpenses);
+    return true;
+  }
+
+  Future<void> _autoGenerateRecurringBudgetedExpenses(String month) async {
+    if (_seedRecurringExpensesInMemory(month)) {
+      await _storage.saveBudgetedExpenses(_allExpenses);
+    }
   }
 }

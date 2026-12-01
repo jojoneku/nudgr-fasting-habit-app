@@ -35,9 +35,18 @@ Bill _bill({
       transactionId: transactionId,
     );
 
+/// Mid-month timestamp in the real current month so `statementDay: 1` has
+/// strictly passed (on the 1st itself, close == today, making payments on
+/// close day ineligible for `paymentsToLiabilitySince` and keeping a shifted
+/// card's previous-month cycle on-due instead of past-due).
+DateTime _pinnedNow() {
+  final now = DateTime.now();
+  return DateTime(now.year, now.month, 10);
+}
+
 /// A 'YYYY-MM' key [delta] months from now (delta may be negative).
 String _monthKey(int delta) {
-  final now = DateTime.now();
+  final now = _pinnedNow();
   return toMonthKey(DateTime(now.year, now.month + delta));
 }
 
@@ -142,7 +151,7 @@ void main() {
 
   BillsReceivablesPresenter build() {
     final ledger = LedgerPresenter(storage, stats);
-    return BillsReceivablesPresenter(storage, ledger, stats);
+    return BillsReceivablesPresenter(storage, ledger, stats, clock: _pinnedNow);
   }
 
   setUp(() {
@@ -327,7 +336,8 @@ void main() {
       when(storage.saveTransactions(any)).thenAnswer((_) async {});
       final ledger = LedgerPresenter(storage, stats);
       await _waitForLoad(ledger);
-      final presenter = BillsReceivablesPresenter(storage, ledger, stats);
+      final presenter =
+          BillsReceivablesPresenter(storage, ledger, stats, clock: _pinnedNow);
       await presenter.load();
       return presenter;
     }
@@ -461,7 +471,8 @@ void main() {
       when(storage.saveTransactions(any)).thenAnswer((_) async {});
       final ledger = LedgerPresenter(storage, stats);
       await _waitForLoad(ledger);
-      final presenter = BillsReceivablesPresenter(storage, ledger, stats);
+      final presenter =
+          BillsReceivablesPresenter(storage, ledger, stats, clock: _pinnedNow);
       await presenter.load();
       return presenter;
     }
@@ -585,7 +596,7 @@ void main() {
       // belongs to the next cycle. The generator used to read today's live
       // balance, billing all 1511.31 into the closed cycle — and never
       // correcting it.
-      final now = DateTime.now();
+      final now = _pinnedNow();
       final atClose = DateTime(now.year, now.month, 1);
       final afterClose = now.add(const Duration(days: 1));
 
@@ -603,7 +614,8 @@ void main() {
 
       final ledger = LedgerPresenter(storage, stats);
       await _waitForLoad(ledger);
-      final presenter = BillsReceivablesPresenter(storage, ledger, stats);
+      final presenter =
+          BillsReceivablesPresenter(storage, ledger, stats, clock: _pinnedNow);
       await presenter.load();
 
       final stmt = presenter.allBillsForTest
@@ -616,7 +628,7 @@ void main() {
     test('skips the statement when everything was charged after the close',
         () async {
       // Nothing had closed, so there is no statement to bill yet.
-      final afterClose = DateTime.now().add(const Duration(days: 1));
+      final afterClose = _pinnedNow().add(const Duration(days: 1));
 
       stubStorage([]);
       when(storage.loadAccounts()).thenAnswer((_) async => [_card('sp', 800)]);
@@ -629,7 +641,8 @@ void main() {
 
       final ledger = LedgerPresenter(storage, stats);
       await _waitForLoad(ledger);
-      final presenter = BillsReceivablesPresenter(storage, ledger, stats);
+      final presenter =
+          BillsReceivablesPresenter(storage, ledger, stats, clock: _pinnedNow);
       await presenter.load();
 
       expect(
@@ -651,7 +664,8 @@ void main() {
       when(storage.saveTransactions(any)).thenAnswer((_) async {});
       final ledger = LedgerPresenter(storage, stats);
       await _waitForLoad(ledger);
-      final presenter = BillsReceivablesPresenter(storage, ledger, stats);
+      final presenter =
+          BillsReceivablesPresenter(storage, ledger, stats, clock: _pinnedNow);
       await presenter.load();
       return presenter;
     }
@@ -681,7 +695,8 @@ void main() {
       when(storage.saveTransactions(any)).thenAnswer((_) async {});
       final ledger = LedgerPresenter(storage, stats);
       await _waitForLoad(ledger);
-      final presenter = BillsReceivablesPresenter(storage, ledger, stats);
+      final presenter =
+          BillsReceivablesPresenter(storage, ledger, stats, clock: _pinnedNow);
       await presenter.load(); // auto-generates the statement under next month
 
       await presenter.quickPayCard(

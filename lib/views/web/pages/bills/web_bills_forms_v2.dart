@@ -567,6 +567,7 @@ class _ReceivableDialogState extends State<_ReceivableDialog> {
 
   DateTime? _expectedDate;
   late String _asapMonth;
+  int _lastDay = 1;
   late ReceivableType _type;
   String? _accountId;
   String? _categoryId;
@@ -599,11 +600,15 @@ class _ReceivableDialogState extends State<_ReceivableDialog> {
     super.initState();
     final r = widget.existing;
     _type = r?.receivableType ?? ReceivableType.salary;
-    _asapMonth = r?.month ?? widget.presenter.selectedMonth;
+    _asapMonth = r == null
+        ? widget.presenter.selectedMonth
+        : (r.expectedDate != null ? toMonthKey(r.expectedDate!) : r.month);
     // A new receivable starts in the month being browsed rather than today's
     // calendar month, and an existing ASAP entry keeps its null date.
     _expectedDate =
         r == null ? widget.presenter.defaultDateIn(_asapMonth) : r.expectedDate;
+    _lastDay =
+        _expectedDate?.day ?? widget.presenter.defaultDateIn(_asapMonth).day;
     if (r != null) {
       _nameController.text = r.name;
       _amountController.text = _amountText(r.amount);
@@ -613,7 +618,7 @@ class _ReceivableDialogState extends State<_ReceivableDialog> {
       _recurrenceType = r.recurrenceType ?? RecurrenceType.monthly;
     }
     _futureMonthCount = widget.presenter.futureReceivableReach(
-      month: _asapMonth,
+      month: _targetMonth,
       existing: r,
     );
   }
@@ -773,6 +778,7 @@ class _ReceivableDialogState extends State<_ReceivableDialog> {
                                   final m = toMonthKey(d);
                                   setState(() {
                                     _expectedDate = d;
+                                    _lastDay = d.day;
                                     _asapMonth = m;
                                     _futureMonthCount =
                                         widget.presenter.futureReceivableReach(
@@ -823,7 +829,7 @@ class _ReceivableDialogState extends State<_ReceivableDialog> {
                 : (asap) => setState(() {
                       _expectedDate = asap
                           ? null
-                          : widget.presenter.defaultDateIn(_asapMonth);
+                          : widget.presenter.dateInMonth(_asapMonth, _lastDay);
                     }),
           ),
           if (accounts.isNotEmpty) ...[

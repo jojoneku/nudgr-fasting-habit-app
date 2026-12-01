@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:intermittent_fasting/models/finance/bill.dart';
 import 'package:intermittent_fasting/models/finance/budgeted_expense.dart';
 import 'package:intermittent_fasting/models/finance/receivable.dart';
+import 'package:intermittent_fasting/models/finance/transaction_record.dart';
 import 'package:intermittent_fasting/models/notification_preferences.dart';
 import 'package:intermittent_fasting/models/user_stats.dart';
 import 'package:intermittent_fasting/presenters/bills_receivables_presenter.dart';
@@ -388,6 +389,228 @@ void main() {
 
       expect(presenter.budgetedExpensesIn(nov), isEmpty);
       expect(presenter.budgetedExpensesIn(dec).single.id, 'wsa1');
+    });
+  });
+
+  group('Review regressions', () {
+    test(
+        'one-off entries placed into an unvisited future month do not block recurring seeding',
+        () async {
+      when(storage.loadBills()).thenAnswer((_) async => [
+            Bill(
+              id: 'rent_nov',
+              name: 'Rent',
+              billType: BillType.other,
+              amount: 12000,
+              dueDay: 5,
+              month: nov,
+              categoryId: '',
+              isRecurring: true,
+            ),
+          ]);
+      when(storage.loadReceivables()).thenAnswer((_) async => [
+            Receivable(
+              id: 'sal_nov',
+              name: 'Salary',
+              receivableType: ReceivableType.salary,
+              amount: 45000,
+              expectedDate: DateTime(2026, 11, 15),
+              month: nov,
+              categoryId: '',
+              isRecurring: true,
+            ),
+          ]);
+      when(storage.loadBudgetedExpenses()).thenAnswer((_) async => [
+            BudgetedExpense(
+              id: 'ef_nov',
+              name: 'Emergency fund',
+              budgetedType: SetAsideType.savings,
+              month: nov,
+              allocatedAmount: 5000,
+              categoryId: '',
+              isRecurring: true,
+            ),
+          ]);
+
+      await ledger.load();
+      await presenter.load();
+      await presenter.setMonth(nov);
+
+      // Place one-off entries into Dec BEFORE ever visiting Dec.
+      await presenter.addBill(Bill(
+        id: 'repair_dec',
+        name: 'Car repair',
+        billType: BillType.other,
+        amount: 3500,
+        dueDay: 12,
+        month: dec,
+        categoryId: '',
+      ));
+      await presenter.addReceivable(Receivable(
+        id: 'reimb_dec',
+        name: 'Flight reimbursement',
+        receivableType: ReceivableType.reimbursement,
+        amount: 8000,
+        expectedDate: null,
+        month: dec,
+        categoryId: '',
+      ));
+      await presenter.addBudgetedExpense(BudgetedExpense(
+        id: 'gift_dec',
+        name: 'Holiday gifts',
+        budgetedType: SetAsideType.gift,
+        month: dec,
+        allocatedAmount: 4000,
+        categoryId: '',
+      ));
+
+      // Opening Dec must still seed Rent, Salary, and Emergency fund alongside
+      // the one-off December entries.
+      await presenter.setMonth(dec);
+
+      expect(
+        presenter.billsIn(dec).map((b) => b.name).toSet(),
+        equals({'Car repair', 'Rent'}),
+      );
+      expect(
+        presenter.receivablesIn(dec).map((r) => r.name).toSet(),
+        equals({'Flight reimbursement', 'Salary'}),
+      );
+      expect(
+        presenter.budgetedExpensesIn(dec).map((e) => e.name).toSet(),
+        equals({'Holiday gifts', 'Emergency fund'}),
+      );
+    });
+
+    test(
+        'moving or adding a recurring bill into an unvisited future month still seeds sibling recurring series',
+        () async {
+      final rentNov = Bill(
+        id: 'rent_nov',
+        name: 'Rent',
+        billType: BillType.other,
+        amount: 12000,
+        dueDay: 5,
+        month: nov,
+        categoryId: '',
+        isRecurring: true,
+      );
+      final netNov = Bill(
+        id: 'net_nov',
+        name: 'Internet',
+        billType: BillType.utility,
+        amount: 1699,
+        dueDay: 20,
+        month: nov,
+        categoryId: '',
+        isRecurring: true,
+      );
+      when(storage.loadBills()).thenAnswer((_) async => [rentNov, netNov]);
+
+      await ledger.load();
+      await presenter.load();
+      await presenter.setMonth(nov);
+
+      // Move Internet from Nov -> Dec before Dec is visited.
+      await presenter.updateBill(netNov.copyWith(month: dec, dueDay: 10));
+      await presenter.setMonth(dec);
+
+      expect(
+        presenter.billsIn(dec).map((b) => b.name).toList()..sort(),
+        equals(['Internet', 'Rent']),
+        reason:
+            'moving Internet to Dec must neither drop Rent nor duplicate Internet',
+      );
+    });
+
+    test(
+        'syncing a reimbursable outflow in Ledger preserves an ASAP receivable moved to Dec',
+        () async {
+      final outflow = TransactionRecord(
+        id: 'tx1',
+        date: DateTime(2026, 11, 20),
+        accountId: 'acc1',
+        categoryId: 'cat1',
+        amount: 1200,
+        type: TransactionType.outflow,
+        description: 'Client dinner',
+        month: nov,
+        reimbursable: true,
+        owedBy: 'Acme',
+        reimbursementReceivableId: 'rec1',
+      );
+
+      await ledger.load();
+      await presenter.load();
+      await presenter.setMonth(nov);
+
+      await presenter.createReimbursementReceivable(outflow, null);
+      expect(presenter.receivablesIn(nov).single.month, nov);
+
+      // User moves the ASAP reimbursement to Dec in Bills.
+      final created = presenter.receivablesIn(nov).single;
+      await presenter.updateReceivable(created.copyWith(month: dec));
+      expect(presenter.receivablesIn(dec).single.month, dec);
+
+      // User later edits the outflow's amount in Ledger while leaving payback ASAP.
+      await presenter.updateReimbursementReceivable(
+        outflow.copyWith(amount: 1350),
+        updateExpectedDate: true,
+        expectedDate: null,
+      );
+      expect(presenter.receivablesIn(nov), isEmpty);
+      expect(presenter.receivablesIn(dec).single.amount, 1350);
+
+      // Conversely, setting a Dec date and later clearing it back to ASAP
+      // returns the receivable to the outflow's month.
+      await presenter.updateReimbursementReceivable(
+        outflow.copyWith(amount: 1350),
+        updateExpectedDate: true,
+        expectedDate: DateTime(2026, 12, 22),
+      );
+      await presenter.updateReimbursementReceivable(
+        outflow.copyWith(amount: 1350),
+        updateExpectedDate: true,
+        expectedDate: null,
+      );
+      expect(presenter.receivablesIn(nov).single.id, 'rec1');
+    });
+
+    testWidgets(
+        'toggling ASAP on and off preserves day-of-month and pre-fix expectedDate month',
+        (tester) async {
+      // Pre-fix legacy record: expectedDate was set to Dec 18, while month stayed Nov.
+      final legacy = Receivable(
+        id: 'leg1',
+        name: 'Legacy receivable',
+        receivableType: ReceivableType.other,
+        amount: 2000,
+        expectedDate: DateTime(2026, 12, 18),
+        month: nov,
+        categoryId: '',
+      );
+      when(storage.loadReceivables()).thenAnswer((_) async => [legacy]);
+
+      await pumpMobileSheet(
+        tester,
+        () => AddReceivableSheet(presenter: presenter, existing: legacy),
+      );
+
+      // Touch target meets the 44 px minimum (Rule 4).
+      expect(
+        tester.getSize(find.byKey(const ValueKey('receivable.asap'))).height,
+        greaterThanOrEqualTo(44),
+      );
+
+      // Toggle ASAP on -> Show in month defaults to December 2026 (from expectedDate), not Nov!
+      await tester.tap(find.byKey(const ValueKey('receivable.asap')));
+      await tester.pumpAndSettle();
+      expect(find.text('December 2026'), findsOneWidget);
+
+      // Toggle ASAP back off -> restores Dec 18 rather than resetting to Dec 1.
+      await tester.tap(find.byKey(const ValueKey('receivable.asap')));
+      await tester.pumpAndSettle();
+      expect(find.text('Dec 18, 2026'), findsOneWidget);
     });
   });
 }

@@ -51,6 +51,10 @@ class _AddReceivableSheetState extends State<AddReceivableSheet> {
   /// The month an ASAP entry is listed in. Kept in step with [_expectedDate]
   /// whenever a date is picked, so switching to ASAP stays in that month.
   late String _asapMonth;
+
+  /// Day-of-month remembered across an ASAP toggle so unchecking ASAP restores
+  /// the day the entry previously carried rather than resetting to the 1st.
+  int _lastDay = 1;
   bool _isRecurring = false;
   RecurrenceType _recurrenceType = RecurrenceType.monthly;
   bool _isSubmitting = false;
@@ -67,11 +71,18 @@ class _AddReceivableSheetState extends State<AddReceivableSheet> {
   void initState() {
     super.initState();
     final r = widget.existing;
-    _asapMonth = r?.month ?? widget.presenter.selectedMonth;
+    // Sync _asapMonth to expectedDate when present so a pre-fix record whose
+    // expectedDate had already been moved out of r.month stays in that month
+    // even if toggled to ASAP.
+    _asapMonth = r == null
+        ? widget.presenter.selectedMonth
+        : (r.expectedDate != null ? toMonthKey(r.expectedDate!) : r.month);
     // A new receivable starts in the month being browsed, so adding one while
     // looking at December files it in December.
     _expectedDate =
         r == null ? widget.presenter.defaultDateIn(_asapMonth) : r.expectedDate;
+    _lastDay =
+        _expectedDate?.day ?? widget.presenter.defaultDateIn(_asapMonth).day;
     if (r != null) {
       _nameController.text = r.name;
       _amountController.text = r.amount.toStringAsFixed(2);
@@ -82,7 +93,7 @@ class _AddReceivableSheetState extends State<AddReceivableSheet> {
       _recurrenceType = r.recurrenceType ?? RecurrenceType.monthly;
     }
     _futureMonthCount = widget.presenter.futureReceivableReach(
-      month: r?.month ?? widget.presenter.selectedMonth,
+      month: _targetMonth,
       existing: r,
     );
   }
@@ -146,6 +157,7 @@ class _AddReceivableSheetState extends State<AddReceivableSheet> {
       final newMonth = toMonthKey(picked);
       setState(() {
         _expectedDate = picked;
+        _lastDay = picked.day;
         _asapMonth = newMonth;
         _futureMonthCount = widget.presenter.futureReceivableReach(
           month: newMonth,
@@ -169,10 +181,10 @@ class _AddReceivableSheetState extends State<AddReceivableSheet> {
   }
 
   /// "No set date": drops the date and keeps the entry in its month; turning
-  /// it off puts a date back in that same month.
+  /// it off restores [_lastDay] inside [_asapMonth].
   void _setAsap(bool asap) => setState(() {
         _expectedDate =
-            asap ? null : widget.presenter.defaultDateIn(_asapMonth);
+            asap ? null : widget.presenter.dateInMonth(_asapMonth, _lastDay);
       });
 
   Future<void> _submit() async {
@@ -290,29 +302,44 @@ class _AddReceivableSheetState extends State<AddReceivableSheet> {
               ),
               const SizedBox(width: 12),
               Expanded(
-                child: SheetLabeledField(
-                  label: 'Expected on',
-                  child: SheetPickerBox(
-                    key: const ValueKey('receivable.expectedDate'),
-                    onTap: _pickDate,
-                    trailingIcon: Icons.calendar_today_outlined,
-                    child: Text(
-                      _expectedDate == null
-                          ? 'ASAP'
-                          : DateFormat('MMM d, yyyy').format(_expectedDate!),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style:
-                          TextStyle(color: colorScheme.onSurface, fontSize: 14),
-                    ),
-                  ),
-                ),
+                child: _expectedDate != null
+                    ? SheetLabeledField(
+                        label: 'Expected on',
+                        child: SheetPickerBox(
+                          key: const ValueKey('receivable.expectedDate'),
+                          onTap: _pickDate,
+                          trailingIcon: Icons.calendar_today_outlined,
+                          child: Text(
+                            DateFormat('MMM d, yyyy').format(_expectedDate!),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                                color: colorScheme.onSurface, fontSize: 14),
+                          ),
+                        ),
+                      )
+                    : SheetLabeledField(
+                        label: 'Show in month',
+                        child: SheetPickerBox(
+                          key: const ValueKey('receivable.asapMonth'),
+                          onTap: _pickAsapMonth,
+                          trailingIcon: Icons.calendar_today_outlined,
+                          child: Text(
+                            monthLabel(_asapMonth),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                                color: colorScheme.onSurface, fontSize: 14),
+                          ),
+                        ),
+                      ),
               ),
             ],
           ),
 
           // No set date yet (a reimbursement paid "whenever"): the entry is
           // listed in a month the user picks instead of a date's month.
+          // Non-dense so the row keeps at least a 48 px touch target (Rule 4).
           CheckboxListTile(
             key: const ValueKey('receivable.asap'),
             value: _expectedDate == null,
@@ -321,20 +348,7 @@ class _AddReceivableSheetState extends State<AddReceivableSheet> {
                 style: TextStyle(fontSize: 14)),
             controlAffinity: ListTileControlAffinity.leading,
             contentPadding: EdgeInsets.zero,
-            dense: true,
           ),
-          if (_expectedDate == null)
-            SheetLabeledField(
-              label: 'Show in month',
-              child: SheetPickerBox(
-                key: const ValueKey('receivable.asapMonth'),
-                onTap: _pickAsapMonth,
-                child: Text(
-                  monthLabel(_asapMonth),
-                  style: TextStyle(color: colorScheme.onSurface, fontSize: 14),
-                ),
-              ),
-            ),
 
           // Category — account-style picker (icon + name), optional.
           if (_incomeCategories.isNotEmpty) ...[

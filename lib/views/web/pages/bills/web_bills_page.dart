@@ -1113,7 +1113,8 @@ class _AddBillDialogState extends State<_AddBillDialog> {
                             labelText: 'Amount', prefixText: '₱ '),
                         keyboardType: const TextInputType.numberWithOptions(
                             decimal: true),
-                        textInputAction: TextInputAction.next,
+                        textInputAction: TextInputAction.done,
+                        onFieldSubmitted: (_) => _submit(),
                         validator: (v) {
                           final p =
                               double.tryParse((v ?? '').replaceAll(',', ''));
@@ -1187,6 +1188,7 @@ class _AddBillDialogState extends State<_AddBillDialog> {
                   decoration: const InputDecoration(
                       labelText: 'Payment note (optional)'),
                   textInputAction: TextInputAction.done,
+                  onFieldSubmitted: (_) => _submit(),
                 ),
                 // Recurrence — without it, a bill added here was silently
                 // one-off and never came back next month, while the same bill
@@ -1335,6 +1337,7 @@ class _ReceivableDialogState extends State<_ReceivableDialog> {
 
   DateTime? _expectedDate;
   late String _asapMonth;
+  int _lastDay = 1;
   late ReceivableType _type;
   String? _selectedAccountId;
   String? _selectedCategoryId;
@@ -1369,9 +1372,13 @@ class _ReceivableDialogState extends State<_ReceivableDialog> {
     super.initState();
     final r = widget.existing;
     _type = r?.receivableType ?? ReceivableType.salary;
-    _asapMonth = r?.month ?? widget.presenter.selectedMonth;
+    _asapMonth = r == null
+        ? widget.presenter.selectedMonth
+        : (r.expectedDate != null ? toMonthKey(r.expectedDate!) : r.month);
     _expectedDate =
         r == null ? widget.presenter.defaultDateIn(_asapMonth) : r.expectedDate;
+    _lastDay =
+        _expectedDate?.day ?? widget.presenter.defaultDateIn(_asapMonth).day;
     if (r != null) {
       _nameController.text = r.name;
       _amountController.text = r.amount == r.amount.roundToDouble()
@@ -1383,7 +1390,7 @@ class _ReceivableDialogState extends State<_ReceivableDialog> {
       _recurrenceType = r.recurrenceType ?? RecurrenceType.monthly;
     }
     _futureMonthCount = widget.presenter.futureReceivableReach(
-      month: _asapMonth,
+      month: _targetMonth,
       existing: r,
     );
   }
@@ -1417,6 +1424,7 @@ class _ReceivableDialogState extends State<_ReceivableDialog> {
       final m = toMonthKey(picked);
       setState(() {
         _expectedDate = picked;
+        _lastDay = picked.day;
         _asapMonth = m;
         _futureMonthCount = widget.presenter.futureReceivableReach(
           month: m,
@@ -1530,7 +1538,8 @@ class _ReceivableDialogState extends State<_ReceivableDialog> {
                             labelText: 'Amount', prefixText: '₱ '),
                         keyboardType: const TextInputType.numberWithOptions(
                             decimal: true),
-                        textInputAction: TextInputAction.next,
+                        textInputAction: TextInputAction.done,
+                        onFieldSubmitted: (_) => _submit(),
                         validator: (v) {
                           final p =
                               double.tryParse((v ?? '').replaceAll(',', ''));
@@ -1589,12 +1598,11 @@ class _ReceivableDialogState extends State<_ReceivableDialog> {
                   onChanged: (asap) => setState(() {
                     _expectedDate = (asap ?? false)
                         ? null
-                        : widget.presenter.defaultDateIn(_asapMonth);
+                        : widget.presenter.dateInMonth(_asapMonth, _lastDay);
                   }),
                   title: const Text('No set date (ASAP)'),
                   controlAffinity: ListTileControlAffinity.leading,
                   contentPadding: EdgeInsets.zero,
-                  dense: true,
                 ),
                 if (accounts.isNotEmpty) ...[
                   const SizedBox(height: WebInsets.md),
@@ -3190,7 +3198,8 @@ class _BudgetedExpenseDialogState extends State<_BudgetedExpenseDialog> {
                             labelText: 'Amount', prefixText: '₱ '),
                         keyboardType: const TextInputType.numberWithOptions(
                             decimal: true),
-                        textInputAction: TextInputAction.next,
+                        textInputAction: TextInputAction.done,
+                        onFieldSubmitted: (_) => _submit(),
                         validator: (v) {
                           final p =
                               double.tryParse((v ?? '').replaceAll(',', ''));
