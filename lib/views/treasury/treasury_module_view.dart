@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:intermittent_fasting/models/ai_coach_context.dart';
 import 'package:intermittent_fasting/presenters/ai_coach_presenter.dart';
 import 'package:intermittent_fasting/presenters/bills_receivables_presenter.dart';
 import 'package:intermittent_fasting/presenters/budget_presenter.dart';
@@ -17,6 +18,7 @@ import 'package:intermittent_fasting/views/treasury/dashboard/treasury_dashboard
 import 'package:intermittent_fasting/views/treasury/grocery/grocery_cart_view.dart';
 import 'package:intermittent_fasting/views/treasury/history/treasury_history_view.dart';
 import 'package:intermittent_fasting/views/treasury/ledger/ledger_view.dart';
+import 'package:intermittent_fasting/views/widgets/ai_chat_sheet.dart';
 
 /// An extra tab appended after the seven built-in Treasury tabs.
 ///
@@ -209,10 +211,22 @@ class _TreasuryModuleViewState extends State<TreasuryModuleView>
     _tabController.animateTo(_ledgerTabIndex);
   }
 
+  void _openNudgy(BuildContext context) {
+    final coach = widget.aiCoachPresenter;
+    if (coach == null) return;
+    AiChatSheet.show(
+      context,
+      presenter: coach,
+      entryPoint: AiCoachEntryPoint.financeAdvisor,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
+    final onOpenNudgy =
+        widget.aiCoachPresenter == null ? null : () => _openNudgy(context);
 
     return Scaffold(
       backgroundColor: theme.scaffoldBackgroundColor,
@@ -229,6 +243,16 @@ class _TreasuryModuleViewState extends State<TreasuryModuleView>
                 ),
               ),
               centerTitle: true,
+              actions: [
+                if (onOpenNudgy != null)
+                  IconButton(
+                    icon: Icon(Icons.auto_awesome, color: colorScheme.primary),
+                    tooltip: 'Ask Nudgy',
+                    constraints:
+                        const BoxConstraints(minWidth: 44, minHeight: 44),
+                    onPressed: onOpenNudgy,
+                  ),
+              ],
             ),
       bottomNavigationBar: Container(
         decoration: BoxDecoration(
@@ -281,16 +305,22 @@ class _TreasuryModuleViewState extends State<TreasuryModuleView>
           BillsReceivablesView(
             presenter: widget.billsPresenter,
             installmentPresenter: widget.installmentPresenter,
+            onOpenNudgy: onOpenNudgy,
           ),
-          BudgetView(presenter: widget.budgetPresenter),
+          BudgetView(
+            presenter: widget.budgetPresenter,
+            onOpenNudgy: onOpenNudgy,
+          ),
           TreasuryHistoryView(
             presenter: widget.historyPresenter,
             onOpenLedgerMonth: _openLedgerMonth,
+            onOpenNudgy: onOpenNudgy,
           ),
           GroceryCartView(presenter: widget.groceryCartPresenter),
           GoalsSavingsScreen(
             presenter: widget.dashPresenter,
             onOpenBudget: () => _tabController.animateTo(_budgetTabIndex),
+            onOpenNudgy: onOpenNudgy,
           ),
           for (final tab in widget.extraTabs) tab.page,
         ],

@@ -42,6 +42,7 @@ import 'treasury/treasury_module_view.dart';
 import 'widgets/ai_chat_sheet.dart';
 import 'widgets/finance/ledger_chat_panel.dart';
 import 'widgets/hub/activity_hub_card.dart';
+import 'widgets/hub/daily_brief_sheet.dart';
 import 'widgets/hub/fasting_hub_card.dart';
 import 'widgets/hub/hub_coach_line.dart';
 import 'widgets/hub/hub_rings_hero.dart';
@@ -323,10 +324,15 @@ class _HubScreenState extends State<HubScreen> {
                       settings: widget.settingsPresenter,
                     ),
                     const SizedBox(height: AppSpacing.md),
-                    HubCoachLine(
-                      insights: widget.insightsPresenter,
-                      nutrition: widget.nutritionPresenter,
-                      treasury: widget.treasuryPresenter,
+                    DailyBriefNudgyScope(
+                      onAskNudgy: widget.aiCoachPresenter == null
+                          ? null
+                          : _openNudgyFromBrief,
+                      child: HubCoachLine(
+                        insights: widget.insightsPresenter,
+                        nutrition: widget.nutritionPresenter,
+                        treasury: widget.treasuryPresenter,
+                      ),
                     ),
                     const SizedBox(height: AppSpacing.md),
                   ],
@@ -459,12 +465,42 @@ class _HubScreenState extends State<HubScreen> {
 
   // ── Navigation ──────────────────────────────────────────────────────────────
 
+  void _openNudgyFromBrief() {
+    final coach = widget.aiCoachPresenter;
+    if (coach == null || !mounted) return;
+    AiChatSheet.show(
+      context,
+      presenter: coach,
+      entryPoint: AiCoachEntryPoint.financeAdvisor,
+    );
+  }
+
   void _pushTimerTab(BuildContext context) {
+    final coach = widget.aiCoachPresenter;
     Navigator.push(
       context,
       MaterialPageRoute(
-        builder: (_) => Scaffold(
-          appBar: AppBar(title: const Text('Fasting')),
+        builder: (routeContext) => Scaffold(
+          appBar: AppBar(
+            title: const Text('Fasting'),
+            actions: [
+              if (coach != null)
+                IconButton(
+                  icon: Icon(
+                    Icons.auto_awesome,
+                    color: Theme.of(routeContext).colorScheme.primary,
+                  ),
+                  tooltip: 'Ask Nudgy',
+                  constraints:
+                      const BoxConstraints(minWidth: 44, minHeight: 44),
+                  onPressed: () => AiChatSheet.show(
+                    routeContext,
+                    presenter: coach,
+                    entryPoint: AiCoachEntryPoint.fasting,
+                  ),
+                ),
+            ],
+          ),
           body: TimerTab(presenter: widget.fastingPresenter),
         ),
       ),
@@ -870,7 +906,7 @@ class _QuickLogBarState extends State<_QuickLogBar> {
                             child: IconButton(
                               icon: const Icon(Icons.auto_awesome_outlined),
                               color: cs.primary,
-                              tooltip: 'Ask your money mentor',
+                              tooltip: 'Ask Nudgy',
                               onPressed: busy ? null : _openAdvisor,
                             ),
                           ),
