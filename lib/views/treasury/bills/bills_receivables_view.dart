@@ -43,11 +43,13 @@ import 'package:intermittent_fasting/views/widgets/system/system.dart';
 class BillsReceivablesView extends StatefulWidget {
   final BillsReceivablesPresenter presenter;
   final InstallmentPresenter installmentPresenter;
+  final VoidCallback? onOpenNudgy;
 
   const BillsReceivablesView({
     super.key,
     required this.presenter,
     required this.installmentPresenter,
+    this.onOpenNudgy,
   });
 
   @override
@@ -1062,10 +1064,37 @@ class _BillsReceivablesViewState extends State<BillsReceivablesView> {
               bottom: false,
               child: Column(
                 children: [
-                  BillsHeader(
-                    monthKey: widget.presenter.selectedMonth,
-                    onMonthChanged: _setMonth,
-                  ),
+                  if (widget.onOpenNudgy == null)
+                    BillsHeader(
+                      monthKey: widget.presenter.selectedMonth,
+                      onMonthChanged: _setMonth,
+                    )
+                  else
+                    Row(
+                      children: [
+                        Expanded(
+                          child: BillsHeader(
+                            monthKey: widget.presenter.selectedMonth,
+                            onMonthChanged: _setMonth,
+                          ),
+                        ),
+                        Padding(
+                          padding: const EdgeInsets.only(top: 4, right: 8),
+                          child: IconButton(
+                            icon: Icon(
+                              Icons.auto_awesome,
+                              color: Theme.of(context).colorScheme.primary,
+                            ),
+                            tooltip: 'Ask Nudgy',
+                            constraints: const BoxConstraints(
+                              minWidth: 44,
+                              minHeight: 44,
+                            ),
+                            onPressed: widget.onOpenNudgy,
+                          ),
+                        ),
+                      ],
+                    ),
                   Expanded(
                     child: ListView(
                       padding: const EdgeInsets.fromLTRB(16, 8, 16, 96),

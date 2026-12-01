@@ -6,13 +6,39 @@ import '../../../models/insight.dart';
 import '../../../presenters/insights_presenter.dart';
 import '../../../utils/date_utils.dart';
 
+/// Provides an optional [onAskNudgy] callback to [DailyBriefSheet.show] across
+/// intermediate Hub widgets (such as `HubCoachLine`) without coupling them to
+/// the AI coach presenter.
+class DailyBriefNudgyScope extends InheritedWidget {
+  const DailyBriefNudgyScope({
+    super.key,
+    required this.onAskNudgy,
+    required super.child,
+  });
+
+  final VoidCallback? onAskNudgy;
+
+  static VoidCallback? maybeOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<DailyBriefNudgyScope>()
+          ?.onAskNudgy;
+
+  @override
+  bool updateShouldNotify(DailyBriefNudgyScope oldWidget) =>
+      onAskNudgy != oldWidget.onAskNudgy;
+}
+
 /// "System Analysis" sheet: today's daily brief as a hero block plus the recent
 /// event-triggered directives (nudges). Draggable bottom sheet mirroring the
 /// AI chat sheet's conventions (rounded top, drag handle, theme-aware surface).
 class DailyBriefSheet extends StatelessWidget {
-  const DailyBriefSheet({super.key, required this.insights});
+  const DailyBriefSheet({
+    super.key,
+    required this.insights,
+    this.onAskNudgy,
+  });
 
   final InsightsPresenter insights;
+  final VoidCallback? onAskNudgy;
 
   /// Opens the sheet. Usage:
   /// ```dart
@@ -21,12 +47,18 @@ class DailyBriefSheet extends StatelessWidget {
   static Future<void> show(
     BuildContext context, {
     required InsightsPresenter insights,
+    VoidCallback? onAskNudgy,
   }) {
+    final effectiveOnAskNudgy =
+        onAskNudgy ?? DailyBriefNudgyScope.maybeOf(context);
     return showModalBottomSheet(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (_) => DailyBriefSheet(insights: insights),
+      builder: (_) => DailyBriefSheet(
+        insights: insights,
+        onAskNudgy: effectiveOnAskNudgy,
+      ),
     );
   }
 
@@ -38,7 +70,7 @@ class DailyBriefSheet extends StatelessWidget {
       minChildSize: 0.4,
       maxChildSize: 0.95,
       expand: false,
-      builder: (_, scrollController) => Container(
+      builder: (sheetContext, scrollController) => Container(
         decoration: BoxDecoration(
           color: cs.surfaceContainerLow,
           borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
@@ -86,7 +118,52 @@ class DailyBriefSheet extends StatelessWidget {
                 },
               ),
             ),
+            if (onAskNudgy != null)
+              _AskNudgyBottomBar(
+                onPressed: () {
+                  final navigator = Navigator.of(sheetContext);
+                  if (navigator.canPop()) navigator.pop();
+                  onAskNudgy!();
+                },
+              ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+class _AskNudgyBottomBar extends StatelessWidget {
+  const _AskNudgyBottomBar({required this.onPressed});
+
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    return Container(
+      decoration: BoxDecoration(
+        color: cs.surfaceContainerLow,
+        border: Border(top: BorderSide(color: cs.outlineVariant, width: 1)),
+      ),
+      child: SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+          child: SizedBox(
+            width: double.infinity,
+            child: FilledButton.tonalIcon(
+              style: FilledButton.styleFrom(
+                minimumSize: const Size.fromHeight(48),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14),
+                ),
+              ),
+              onPressed: onPressed,
+              icon: const Icon(Icons.auto_awesome, size: 18),
+              label: const Text("Ask Nudgy about today's check-in"),
+            ),
+          ),
         ),
       ),
     );

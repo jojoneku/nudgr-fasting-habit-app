@@ -13,11 +13,13 @@ class TreasuryHistoryView extends StatefulWidget {
   /// module, which owns the tabs; null hides "Open in Ledger" on the detail
   /// screen. Mirrors the web History page's `onOpenLedgerMonth`.
   final ValueChanged<String>? onOpenLedgerMonth;
+  final VoidCallback? onOpenNudgy;
 
   const TreasuryHistoryView({
     super.key,
     required this.presenter,
     this.onOpenLedgerMonth,
+    this.onOpenNudgy,
   });
 
   @override
@@ -72,7 +74,10 @@ class _TreasuryHistoryViewState extends State<TreasuryHistoryView> {
               children: [
                 Padding(
                   padding: EdgeInsets.fromLTRB(
-                      Navigator.canPop(context) ? 4 : 16, 8, 16, 8),
+                      Navigator.canPop(context) ? 4 : 16,
+                      8,
+                      widget.onOpenNudgy != null ? 8 : 16,
+                      8),
                   child: Row(
                     children: [
                       if (Navigator.canPop(context))
@@ -81,11 +86,24 @@ class _TreasuryHistoryViewState extends State<TreasuryHistoryView> {
                           tooltip: 'Back',
                           onPressed: () => Navigator.maybePop(context),
                         ),
-                      Text(
-                        'History',
-                        style: theme.textTheme.headlineMedium?.copyWith(
-                            fontWeight: FontWeight.w800, letterSpacing: -0.5),
+                      Expanded(
+                        child: Text(
+                          'History',
+                          style: theme.textTheme.headlineMedium?.copyWith(
+                              fontWeight: FontWeight.w800, letterSpacing: -0.5),
+                        ),
                       ),
+                      if (widget.onOpenNudgy != null)
+                        IconButton(
+                          icon: Icon(
+                            Icons.auto_awesome,
+                            color: theme.colorScheme.primary,
+                          ),
+                          tooltip: 'Ask Nudgy',
+                          constraints:
+                              const BoxConstraints(minWidth: 44, minHeight: 44),
+                          onPressed: widget.onOpenNudgy,
+                        ),
                     ],
                   ),
                 ),
