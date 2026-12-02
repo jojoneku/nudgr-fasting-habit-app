@@ -32,12 +32,14 @@ class GoalsSavingsScreen extends StatelessWidget {
   /// shell switches to the Budget tab; null (the screen pushed from the
   /// Dashboard) hides the link and keeps the note.
   final VoidCallback? onOpenBudget;
+  final VoidCallback? onOpenNudgy;
 
   const GoalsSavingsScreen({
     super.key,
     required this.presenter,
     this.showAppBar = true,
     this.onOpenBudget,
+    this.onOpenNudgy,
   });
 
   void _showAddSheet(BuildContext context) {
@@ -136,6 +138,19 @@ class GoalsSavingsScreen extends StatelessWidget {
               ? AppBar(
                   backgroundColor: theme.scaffoldBackgroundColor,
                   title: const Text('Goals & Savings'),
+                  actions: [
+                    if (onOpenNudgy != null)
+                      IconButton(
+                        icon: Icon(
+                          Icons.auto_awesome,
+                          color: theme.colorScheme.primary,
+                        ),
+                        tooltip: 'Ask Nudgy',
+                        constraints:
+                            const BoxConstraints(minWidth: 44, minHeight: 44),
+                        onPressed: onOpenNudgy,
+                      ),
+                  ],
                 )
               : null,
           floatingActionButton: FloatingActionButton.extended(

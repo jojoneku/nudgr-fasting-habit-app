@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import '../../app_colors.dart';
+import '../../models/ai_coach_context.dart';
 import '../../presenters/ai_coach_presenter.dart';
 import '../../presenters/nutrition_presenter.dart';
 import 'food_library_screen.dart';
@@ -9,6 +10,7 @@ import 'nutrition_settings_sheet.dart';
 import 'widgets/eaten_today_hero.dart';
 import 'widgets/log_composer_sheet.dart';
 import 'widgets/nutrition_log_list.dart';
+import '../widgets/ai_chat_sheet.dart';
 import '../widgets/system/system.dart';
 
 // ─── Screen ───────────────────────────────────────────────────────────────────
@@ -61,13 +63,17 @@ class _NutritionBody extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.center,
           children: [
-            Text(
-              'Nutrition',
-              style: TextStyle(
-                color: cs.onSurface,
-                fontSize: 24,
-                fontWeight: FontWeight.w800,
-                letterSpacing: -0.5,
+            Flexible(
+              child: Text(
+                'Nutrition',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: cs.onSurface,
+                  fontSize: 24,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: -0.5,
+                ),
               ),
             ),
             const SizedBox(width: 10),
@@ -75,6 +81,17 @@ class _NutritionBody extends StatelessWidget {
           ],
         ),
         actions: [
+          if (aiCoachPresenter != null)
+            IconButton(
+              icon: Icon(Icons.auto_awesome, color: cs.primary, size: 22),
+              tooltip: 'Ask Nudgy',
+              constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
+              onPressed: () => AiChatSheet.show(
+                context,
+                presenter: aiCoachPresenter!,
+                entryPoint: AiCoachEntryPoint.nutrition,
+              ),
+            ),
           IconButton(
             icon: Icon(Icons.history_outlined,
                 color: cs.onSurfaceVariant, size: 22),

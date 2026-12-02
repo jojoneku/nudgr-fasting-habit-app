@@ -8,6 +8,7 @@ import 'package:intermittent_fasting/models/finance/financial_account.dart';
 import 'package:intermittent_fasting/presenters/bills_receivables_presenter.dart';
 import 'package:intermittent_fasting/utils/amount_input_formatter.dart';
 import 'package:intermittent_fasting/utils/finance_format.dart';
+import 'package:intermittent_fasting/views/treasury/bills/saved_elsewhere_toast.dart';
 import 'package:intermittent_fasting/views/treasury/shared/category_chips.dart';
 import 'package:intermittent_fasting/views/treasury/shared/recurring_scope_field.dart';
 import 'package:intermittent_fasting/views/treasury/shared/sheet_fields.dart';
@@ -59,15 +60,15 @@ class _AddBillSheetState extends State<AddBillSheet> {
   /// already generated ahead would otherwise stay frozen at the old figure.
   RecurringScope _scope = RecurringScope.thisAndFuture;
 
-  /// Later months the scope switch would touch, resolved once here rather than
-  /// recounted on every rebuild (Rule 1). The sheet is short-lived and is the
-  /// only thing editing these rows while it is open, so a snapshot is enough.
-  late final int _futureMonthCount;
+  /// Later months the scope switch would touch, recounted only when the bill's
+  /// target month changes rather than on every rebuild (Rule 1).
+  int _futureMonthCount = 0;
 
   @override
   void initState() {
     super.initState();
     final b = widget.existing;
+    _dueMonth = b?.month ?? widget.presenter.selectedMonth;
     if (b != null) {
       _nameController.text = b.name;
       _amountController.text = b.amount.toStringAsFixed(2);
@@ -104,11 +105,14 @@ class _AddBillSheetState extends State<AddBillSheet> {
 
   bool get _dropsFutureMonths => !_isRecurring && _wasRecurring;
 
+  bool get _moved =>
+      widget.existing != null && widget.existing!.month != _dueMonth;
+
   /// The scope switch is only worth showing when there is something on the
-  /// other side of it: later months this save could reach. An edit that can
-  /// only touch the month in front of the user is not a choice.
+  /// other side of it: later months this save could reach. Moving an existing
+  /// bill to another month is a move, not a series edit.
   bool get _showScopeField =>
-      (_isRecurring || _wasRecurring) && _futureMonthCount > 0;
+      !_moved && (_isRecurring || _wasRecurring) && _futureMonthCount > 0;
 
   @override
   void dispose() {
@@ -139,31 +143,40 @@ class _AddBillSheetState extends State<AddBillSheet> {
     return null;
   }
 
-  /// The month this bill belongs to (existing bill's month, or the month the
-  /// user is currently viewing for a new one), as a real date anchor. The due
-  /// date picker is constrained to this month so it stays a day-of-month choice
-  /// (no accidental month change) while reading as a calendar, not a 1–31 list.
-  DateTime get _dueMonthAnchor {
-    final key = widget.existing?.month ?? widget.presenter.selectedMonth;
-    return DateTime.tryParse('$key-01') ?? DateTime.now();
-  }
+  /// The month this bill is due in (existing bill's month, or the month the
+  /// user is viewing for a new one). Follows the due date picked, so a bill
+  /// can be added to — or moved into — another month.
+  late String _dueMonth;
 
-  DateTime _resolveDueDate() {
-    final a = _dueMonthAnchor;
-    final lastDay = DateTime(a.year, a.month + 1, 0).day;
-    return DateTime(a.year, a.month, _dueDay.clamp(1, lastDay));
-  }
+  /// An auto-generated card statement belongs to its billing cycle's due
+  /// month; moving it would split it from the cycle, so its picker stays
+  /// within that month.
+  bool get _monthLocked => widget.existing?.isAutoStatement ?? false;
+
+  DateTime _resolveDueDate() =>
+      widget.presenter.dateInMonth(_dueMonth, _dueDay);
 
   Future<void> _pickDueDate() async {
-    final a = _dueMonthAnchor;
-    final lastDay = DateTime(a.year, a.month + 1, 0).day;
+    final anchor = widget.presenter.dateInMonth(_dueMonth, 1);
     final picked = await showDatePicker(
       context: context,
       initialDate: _resolveDueDate(),
-      firstDate: DateTime(a.year, a.month, 1),
-      lastDate: DateTime(a.year, a.month, lastDay),
+      firstDate: _monthLocked ? anchor : DateTime(2020),
+      lastDate: _monthLocked
+          ? widget.presenter.dateInMonth(_dueMonth, 31)
+          : DateTime(2035, 12, 31),
     );
-    if (picked != null) setState(() => _dueDay = picked.day);
+    if (picked != null) {
+      final newMonth = toMonthKey(picked);
+      setState(() {
+        _dueDay = picked.day;
+        _dueMonth = newMonth;
+        _futureMonthCount = widget.presenter.futureBillReach(
+          month: newMonth,
+          existing: widget.existing,
+        );
+      });
+    }
   }
 
   Future<void> _pickAccount() async {
@@ -200,7 +213,7 @@ class _AddBillSheetState extends State<AddBillSheet> {
         billType: _billType,
         amount: amount,
         dueDay: _dueDay,
-        month: widget.existing?.month ?? widget.presenter.selectedMonth,
+        month: _dueMonth,
         categoryId: _selectedCategoryId ?? '',
         accountId: _selectedAccountId,
         paymentNote: _resolvePaymentNote(),
@@ -227,7 +240,10 @@ class _AddBillSheetState extends State<AddBillSheet> {
         await widget.presenter.addBill(bill, applyToFuture: applyToFuture);
       }
       if (mounted) await _offerToReplaceAutoStatement(bill);
-      if (mounted) Navigator.pop(context);
+      if (!mounted) return;
+      showSavedElsewhereToast(context,
+          presenter: widget.presenter, month: bill.month, noun: 'Bill');
+      Navigator.pop(context);
     } finally {
       if (mounted) setState(() => _isSubmitting = false);
     }
@@ -312,10 +328,11 @@ class _AddBillSheetState extends State<AddBillSheet> {
                 child: SheetLabeledField(
                   label: 'Due Date',
                   child: SheetPickerBox(
+                    key: const ValueKey('bill.dueDate'),
                     onTap: _pickDueDate,
                     trailingIcon: Icons.calendar_today_outlined,
                     child: Text(
-                      DateFormat('MMM d').format(_resolveDueDate()),
+                      DateFormat('MMM d, yyyy').format(_resolveDueDate()),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style:
@@ -420,7 +437,7 @@ class _AddBillSheetState extends State<AddBillSheet> {
             const SizedBox(height: 12),
             RecurringScopeField(
               futureMonthCount: _futureMonthCount,
-              month: widget.existing?.month ?? widget.presenter.selectedMonth,
+              month: _dueMonth,
               value: _scope,
               noun: 'amount',
               removesFutureMonths: _dropsFutureMonths,

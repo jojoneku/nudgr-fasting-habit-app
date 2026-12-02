@@ -21,12 +21,16 @@ import '../models/finance/finance_parse_result.dart';
 import '../models/finance/financial_account.dart';
 import '../models/food_db_entry.dart';
 import '../models/food_parse_result.dart';
+import '../presenters/activity_presenter.dart';
 import '../presenters/budget_presenter.dart';
 import '../presenters/fasting_presenter.dart';
+import '../presenters/finance_actions_executor.dart';
+import '../presenters/insights_presenter.dart';
 import '../presenters/installment_presenter.dart';
 import '../presenters/ledger_presenter.dart';
 import '../presenters/finance_tool_executor.dart';
 import '../presenters/nutrition_presenter.dart';
+import '../presenters/quest_presenter.dart';
 import '../presenters/stats_presenter.dart';
 import '../presenters/treasury_dashboard_presenter.dart';
 import '../presenters/treasury_history_presenter.dart';
@@ -78,6 +82,9 @@ class AiCoachPresenter extends ChangeNotifier with SafeNotifier {
   /// implementation. The advisor entry point never reads it.
   final FastingPresenter? _fasting;
   final NutritionPresenter? _nutrition;
+  final QuestPresenter? _quests;
+  final ActivityPresenter? _activity;
+  final InsightsPresenter? _insights;
   final TreasuryDashboardPresenter? _treasury;
   final BudgetPresenter? _budget;
 
@@ -134,6 +141,7 @@ class AiCoachPresenter extends ChangeNotifier with SafeNotifier {
 
   /// The user-curated advisor memory, injected into every advisor turn.
   AdvisorProfile _advisorProfile = AdvisorProfile.empty();
+  int _profileMutationEpoch = 0;
 
   AiCoachService _service;
 
@@ -176,6 +184,9 @@ class AiCoachPresenter extends ChangeNotifier with SafeNotifier {
     required StatsPresenter stats,
     FastingPresenter? fasting,
     NutritionPresenter? nutrition,
+    QuestPresenter? quests,
+    ActivityPresenter? activity,
+    InsightsPresenter? insights,
     AiCoachService? service,
     TreasuryDashboardPresenter? treasury,
     BudgetPresenter? budget,
@@ -194,6 +205,9 @@ class AiCoachPresenter extends ChangeNotifier with SafeNotifier {
         _stats = stats,
         _fasting = fasting,
         _nutrition = nutrition,
+        _quests = quests,
+        _activity = activity,
+        _insights = insights,
         _treasury = treasury,
         _budget = budget,
         _installments = installments,
@@ -205,6 +219,15 @@ class AiCoachPresenter extends ChangeNotifier with SafeNotifier {
         _telemetry = telemetry,
         _imageCompressor = imageCompressor ?? const ImageCompressor(),
         _service = service ?? NullAiCoachService() {
+    if (toolExecutor is FinanceActionsExecutor) {
+      toolExecutor.attachMemorySink(_AiCoachMemorySink(this));
+      if (fasting != null ||
+          nutrition != null ||
+          quests != null ||
+          activity != null) {
+        toolExecutor.attachHealthBridge(_AiCoachHealthBridge(this));
+      }
+    }
     // If a real service was injected (already initialised externally), skip
     // the internal init. Only auto-init when no service is provided.
     if (service == null) {
@@ -233,6 +256,172 @@ class AiCoachPresenter extends ChangeNotifier with SafeNotifier {
   /// that already has the user's words in it starts without them.
   bool get showsQuickActions =>
       !_messages.any((m) => m.role == AiChatRole.user);
+
+  /// Context-aware conversation starter prompts (3–4 items) tailored to
+  /// [_entryPoint] and live presenter state so Views remain purely dumb.
+  List<String> get starterPrompts {
+    switch (_entryPoint) {
+      case AiCoachEntryPoint.financeAdvisor:
+        return _financeAdvisorStarterPrompts();
+      case AiCoachEntryPoint.treasury:
+        return _treasuryStarterPrompts();
+      case AiCoachEntryPoint.fasting:
+        if (_fasting?.isFasting ?? false) {
+          return const [
+            'What fasting phase am I in right now?',
+            'How should I break my fast?',
+            'Tips to handle hunger during my fast',
+            'How much longer until my fasting goal?',
+          ];
+        }
+        return const [
+          'Help me pick a fasting window today',
+          'What should I eat before starting a fast?',
+          'Review my fasting consistency this week',
+          'How do fasting phases work?',
+        ];
+      case AiCoachEntryPoint.nutrition:
+        final loggedAny = (_nutrition?.todayCalories ?? 0) > 0;
+        return [
+          'How much protein do I still need today?',
+          'Suggest a high-protein meal for my remaining calories',
+          if (loggedAny)
+            'Am I on track with my calorie goal today?'
+          else
+            'Suggest a high-protein first meal today',
+          'Review my macro balance this week',
+        ];
+      case AiCoachEntryPoint.stats:
+        final unspentPoints = _safeUnspentStatPoints();
+        return [
+          if (unspentPoints > 0) 'Where should I spend my stat points?',
+          'How can I level up faster this week?',
+          'How do my RPG stats boost XP and HP?',
+          'What habits will protect my streak?',
+          if (unspentPoints <= 0) 'What do I need for my next rank promotion?',
+        ];
+      case AiCoachEntryPoint.general:
+        return [
+          if (_fasting?.isFasting ?? false)
+            'What fasting phase am I in right now?'
+          else
+            'Help me pick a fasting window today',
+          'How much protein do I still need today?',
+          'How can I level up faster this week?',
+          'Give me a game plan for today',
+        ];
+    }
+  }
+
+  /// Quick-intent chips offered when photos are staged in chat.
+  List<({String label, String prompt})> get imageIntentPrompts => const [
+        (
+          label: 'Log receipt',
+          prompt: 'Read this receipt and propose logging the expense.',
+        ),
+        (
+          label: 'Add as bill',
+          prompt:
+              'Read this statement or bill and propose adding it to my bills.',
+        ),
+        (
+          label: 'Explain this',
+          prompt: 'What do you make of this? Break down the key numbers.',
+        ),
+      ];
+
+  List<String> _financeAdvisorStarterPrompts() {
+    final prompts = <String>[];
+    final dueSoonBill = _nextBillDueSoon();
+    if (dueSoonBill != null) {
+      prompts.add('Mark ${dueSoonBill.name} as paid');
+    }
+    final overBudgetCat = _firstOverBudgetCategory();
+    if (overBudgetCat != null) {
+      prompts.add('Why is ${overBudgetCat.name} over budget?');
+    }
+    prompts.addAll(const [
+      'What can I safely spend today?',
+      'Analyze my financial position',
+      'Review my spending this month',
+      'Which bills are coming up?',
+    ]);
+    return prompts.take(4).toList(growable: false);
+  }
+
+  List<String> _treasuryStarterPrompts() {
+    final prompts = <String>[];
+    final overBudgetCat = _firstOverBudgetCategory();
+    if (overBudgetCat != null) {
+      prompts.add('Why is ${overBudgetCat.name} over budget?');
+    }
+    prompts.addAll(const [
+      'What can I safely spend today?',
+      'How is my budget pacing this month?',
+      'Review my spending this month',
+      'How can I boost my savings rate?',
+    ]);
+    return prompts.take(4).toList(growable: false);
+  }
+
+  Bill? _nextBillDueSoon() {
+    final t = _treasury;
+    if (t == null) return null;
+    final now = _clock();
+    final today = DateTime(now.year, now.month, now.day);
+    Bill? fallback;
+    for (final bill in t.upcomingBills) {
+      if (bill.isPaid || bill.name.trim().isEmpty) continue;
+      final dueDate = _billDueDate(bill, fallbackNow: today);
+      if (dueDate == null) continue;
+      final diffDays = dueDate.difference(today).inDays;
+      if (diffDays >= -31 && diffDays <= 7) {
+        if (bill.billType != BillType.creditCard) return bill;
+        fallback ??= bill;
+      }
+    }
+    return fallback;
+  }
+
+  static DateTime? _billDueDate(Bill bill, {required DateTime fallbackNow}) {
+    final parts = bill.month.trim().split('-');
+    final year = parts.length == 2 ? int.tryParse(parts[0]) : fallbackNow.year;
+    final month =
+        parts.length == 2 ? int.tryParse(parts[1]) : fallbackNow.month;
+    if (year == null || month == null || month < 1 || month > 12) return null;
+    final lastDay = DateTime(year, month + 1, 0).day;
+    return DateTime(year, month, bill.dueDay.clamp(1, lastDay));
+  }
+
+  FinanceCategory? _firstOverBudgetCategory() {
+    final t = _treasury;
+    final b = _budget;
+    if (t == null || b == null) return null;
+    final clockMonth = toMonthKey(_clock());
+    final activeMonth = t.currentMonth.isNotEmpty ? t.currentMonth : clockMonth;
+    final targets = <String, double>{
+      for (final x in b.allBudgets)
+        if (x.month == activeMonth || x.month == clockMonth)
+          x.categoryId: x.allocatedAmount,
+    };
+    if (targets.isEmpty) return null;
+    for (final (cat, spent) in t.allCategorySpendThisMonth) {
+      if (cat.type == CategoryType.income) continue;
+      final limit = targets[cat.id];
+      if (limit != null && limit > 0 && spent > limit) {
+        return cat;
+      }
+    }
+    return null;
+  }
+
+  int _safeUnspentStatPoints() {
+    try {
+      return _stats.stats.statPoints;
+    } catch (_) {
+      return 0;
+    }
+  }
 
   /// Placeholder for the input bar, which is disabled for three quite
   /// different reasons and used to blame all of them on the model not being
@@ -324,6 +513,7 @@ class AiCoachPresenter extends ChangeNotifier with SafeNotifier {
       _ensureCurrentConversation();
       return;
     }
+    final profileEpoch = _profileMutationEpoch;
     final saved = await storage.loadAdvisorConversations();
     final profile = await storage.loadAdvisorProfile();
     if (isDisposed) return;
@@ -357,7 +547,9 @@ class AiCoachPresenter extends ChangeNotifier with SafeNotifier {
     _messages
       ..clear()
       ..addAll(_currentConversation?.messages ?? const []);
-    _advisorProfile = profile ?? AdvisorProfile.empty();
+    if (_profileMutationEpoch == profileEpoch) {
+      _advisorProfile = profile ?? AdvisorProfile.empty();
+    }
     safeNotify();
     // A batch an app restart interrupted is shown again (Plan 065 phase 4).
     unawaited(resumeOpenBatch());
@@ -819,7 +1011,7 @@ class AiCoachPresenter extends ChangeNotifier with SafeNotifier {
     // Tools are offered only when something can actually run them. Declaring
     // them with no executor would let the model propose changes that silently
     // never happen, which is worse than not offering.
-    final tools = _toolExecutor == null ? const <AiTool>[] : kFinanceTools;
+    final tools = _availableAdvisorTools();
     _decideRoute(context);
     // The first hop needs no strip: the bubble is empty, so its own thinking
     // label is on screen. The strip is for after the model has written words.
@@ -1188,10 +1380,14 @@ class AiCoachPresenter extends ChangeNotifier with SafeNotifier {
         };
       case 'findTransactions':
         return 'Going through your transactions…';
+      case 'queryFinance':
+        return 'Crunching your numbers…';
       case 'checkAffordability':
         return 'Checking affordability…';
       case 'getView':
         return 'Reading your ${call.input['view'] ?? 'finance'} screen…';
+      case 'queryHealthStatus':
+        return 'Checking your health & fasting…';
     }
     return 'Looking that up…';
   }
@@ -1684,18 +1880,25 @@ class AiCoachPresenter extends ChangeNotifier with SafeNotifier {
   // ── Model route (Plan 065, phase 5) ────────────────────────────────────────
 
   /// Fixes the current conversation's route when its first advisor message
-  /// is sent. A route already set is kept for the conversation's life.
+  /// is sent. A route already set is kept for the conversation's life, except
+  /// that enabling thinking mode upgrades Haiku to Sonnet.
   void _decideRoute(AiCoachContext context) {
     _ensureCurrentConversation();
     final convo = _currentConversation!;
-    if (convo.route != null) return;
+    if (convo.route != null) {
+      if (_isThinkingEnabled && convo.route == AdvisorRoute.haiku) {
+        _escalateRoute();
+      }
+      return;
+    }
     final users = _messages.where((m) => m.role == AiChatRole.user).toList();
     // More than one user message: the conversation started before routing
-    // existed, so it already ran on Sonnet.
-    final route = users.length == 1
-        ? routeForFirstMessage(users.single.text,
-            hasImages: context.images.isNotEmpty)
-        : AdvisorRoute.sonnet;
+    // existed, so it already ran on Sonnet. Thinking mode also always picks
+    // Sonnet (never Haiku).
+    final route = _isThinkingEnabled || users.length != 1
+        ? AdvisorRoute.sonnet
+        : routeForFirstMessage(users.single.text,
+            hasImages: context.images.isNotEmpty);
     _replaceCurrentConversation(convo.copyWith(route: route));
   }
 
@@ -1804,41 +2007,41 @@ class AiCoachPresenter extends ChangeNotifier with SafeNotifier {
   // ── Advisor profile (user-curated memory) ───────────────────────────────────
 
   void _updateProfile(AdvisorProfile next) {
+    _profileMutationEpoch++;
     _advisorProfile = next;
     _storage?.saveAdvisorProfile(next);
     safeNotify();
   }
 
   void addAdvisorGoal(String goal) {
-    final g = goal.trim();
-    if (g.isEmpty || _advisorProfile.goals.contains(g)) return;
-    _updateProfile(_advisorProfile.copyWith(
-      goals: [..._advisorProfile.goals, g],
-      updatedAt: DateTime.now(),
-    ));
+    final next = _advisorProfile.withAddedGoal(goal, now: _clock());
+    if (identical(next, _advisorProfile)) return;
+    _updateProfile(next);
   }
 
   void removeAdvisorGoal(String goal) {
     _updateProfile(_advisorProfile.copyWith(
       goals: _advisorProfile.goals.where((g) => g != goal).toList(),
-      updatedAt: DateTime.now(),
+      updatedAt: _clock(),
     ));
   }
 
   void setAdvisorRiskTolerance(String? value) {
-    _updateProfile(_advisorProfile.copyWith(
-      riskTolerance: value?.trim(),
-      updatedAt: DateTime.now(),
-    ));
+    final trimmed = value?.trim();
+    if (trimmed != null && trimmed.isNotEmpty) {
+      _updateProfile(_advisorProfile.withRiskTolerance(trimmed, now: _clock()));
+    } else {
+      _updateProfile(_advisorProfile.copyWith(
+        riskTolerance: trimmed,
+        updatedAt: _clock(),
+      ));
+    }
   }
 
   void addAdvisorFact(String fact) {
-    final f = fact.trim();
-    if (f.isEmpty || _advisorProfile.facts.contains(f)) return;
-    _updateProfile(_advisorProfile.copyWith(
-      facts: [..._advisorProfile.facts, f],
-      updatedAt: DateTime.now(),
-    ));
+    final next = _advisorProfile.withAddedFact(fact, now: _clock());
+    if (identical(next, _advisorProfile)) return;
+    _updateProfile(next);
   }
 
   void removeAdvisorFact(String fact) {
@@ -1859,6 +2062,9 @@ class AiCoachPresenter extends ChangeNotifier with SafeNotifier {
 
   void toggleThinking() {
     _isThinkingEnabled = !_isThinkingEnabled;
+    if (_isThinkingEnabled) {
+      _escalateRoute();
+    }
     safeNotify();
   }
 
@@ -2288,7 +2494,17 @@ class AiCoachPresenter extends ChangeNotifier with SafeNotifier {
       todayProtein: n?.todayProtein,
       todayCarbs: n?.todayCarbs,
       todayFat: n?.todayFat,
-      monthBudget: _budget?.totalAllocated,
+      selectedMonth: _safeSelectedMonth(),
+      proteinGoal: _safePositiveDouble(() => n?.effectiveProteinGoalGrams),
+      carbsGoal: _safePositiveDouble(() => n?.effectiveCarbsGoalGrams),
+      fatGoal: _safePositiveDouble(() => n?.effectiveFatGoalGrams),
+      tdeeCalories: _safeValue(() => n?.tdeeProfile?.tdee),
+      latestWeightKg: _safeValue(() => n?.latestWeight?.weightKg),
+      todayMealsSummary: _buildTodayMealsSummary(),
+      questsSummary: _buildQuestsSummary(),
+      todaySteps: _safeValue(() => _activity?.todaySteps),
+      latestInsight: _safeNonEmptyString(() => _insights?.current?.text),
+      monthBudget: _alignedMonthBudget(),
       monthSpent: _treasury?.monthTotalOutflow,
       // Advisor-only rich snapshot (source of numeric truth for adviseFinance).
       forecastedNetBalance: isAdvisor ? t?.forecastedNetBalance : null,
@@ -2424,30 +2640,60 @@ class AiCoachPresenter extends ChangeNotifier with SafeNotifier {
   /// Erring toward Nudgy is cheap: it can still log a plain expense through
   /// `logTransactions`, which lands on the same review card. Erring toward the
   /// ledger is a dead end, because the ledger only knows transactions.
-  static bool isAdvisorToolRequest(String text) => _advisorToolIntent.hasMatch(
-        text.toLowerCase(),
-      );
-
-  static final _advisorToolIntent = RegExp(
-    // Installments, by name or by their terms ("12 months", "0%").
-    r'\b(instal{1,2}ments?|hulugan|bnpl)\b'
-    r'|\b\d+\s*-?\s*(months?|mos?)\b'
-    r'|\b0\s*%'
-    // Set-asides and sinking funds.
-    r'|\bset[\s-]?asides?\b|\bsinking\s+funds?\b'
-    // Receivables.
-    r'|\breceivables?\b'
-    // A bill to track rather than one already paid: it has a due day.
-    r'|\bdue\b',
-  );
+  static bool isAdvisorToolRequest(String text) =>
+      shouldRouteToAdvisorTools(text);
 
   /// True when [text] should go to the ledger's confirm-before-commit pipeline
   /// rather than to Nudgy.
   bool _routesToLedger(String text, LedgerPresenter ledger) {
     if (ledger.chatState.phase == ChatPhase.clarifying) return true;
-    // A request for something only a tool can create belongs to Nudgy — but
-    // only when this build has tools to carry it out.
-    if (_toolExecutor != null && isAdvisorToolRequest(text)) return false;
+    // A request for something Nudgy's tools should carry out stays with Nudgy —
+    // when this build has tools wired.
+    if (_toolExecutor != null) {
+      final treasury = _treasury;
+      final ledgerActive = _safeValue(
+            () => ledger.accounts.where((a) => a.isActive).toList(),
+          ) ??
+          const <FinancialAccount>[];
+      final treasuryActive = _safeValue(
+            () => treasury?.accounts.where((a) => a.isActive).toList(),
+          ) ??
+          const <FinancialAccount>[];
+      final nonLiabilityAccounts = <String>{
+        ...ledgerActive.where((a) => !a.isLiability).map((a) => a.name),
+        ...treasuryActive.where((a) => !a.isLiability).map((a) => a.name),
+        ...(_safeValue(
+              () => treasury?.liquidAccounts
+                  .where((a) => a.isActive)
+                  .map((a) => a.name),
+            ) ??
+            const <String>[]),
+      };
+      final creditAccounts = <String>{
+        ...ledgerActive.where((a) => a.isLiability).map((a) => a.name),
+        ...(_safeValue(
+              () => treasury?.creditAccounts
+                  .where((a) => a.isActive)
+                  .map((a) => a.name),
+            ) ??
+            const <String>[]),
+      };
+      final knowsInventory = ledgerActive.isNotEmpty || treasury != null;
+      if (shouldRouteToAdvisorTools(
+        text,
+        upcomingBillNames:
+            _safeValue(() => treasury?.upcomingBills.map((b) => b.name)) ??
+                const [],
+        outstandingReceivableNames: _safeValue(
+                () => treasury?.outstandingReceivables.map((r) => r.name)) ??
+            const [],
+        creditAccountNames: creditAccounts,
+        liquidAccountNames: nonLiabilityAccounts,
+        hasCreditAccounts: knowsInventory ? creditAccounts.isNotEmpty : null,
+      )) {
+        return false;
+      }
+    }
     return looksLikeExpenseLog(text) || ledger.recognisesLoggableEntry(text);
   }
 
@@ -2565,5 +2811,229 @@ class AiCoachPresenter extends ChangeNotifier with SafeNotifier {
     if (_messages.isEmpty) return;
     _messages[_messages.length - 1] =
         _messages.last.copyWith(text: text, isStreaming: isStreaming);
+  }
+
+  // ── Safe context & health bridge helpers ─────────────────────────────────
+
+  static T? _safeValue<T>(T? Function() read) {
+    try {
+      return read();
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static double? _safePositiveDouble(double? Function() read) {
+    final v = _safeValue(read);
+    return (v != null && v > 0) ? v : null;
+  }
+
+  static String? _safeNonEmptyString(String? Function() read) {
+    final v = _safeValue(read)?.trim();
+    return (v != null && v.isNotEmpty) ? v : null;
+  }
+
+  String? _safeSelectedMonth() =>
+      _safeNonEmptyString(() => _ledger?.selectedMonth);
+
+  /// Returns `monthBudget` scoped to the exact same month as
+  /// [_treasury?.monthTotalOutflow] (`_treasury.currentMonth`) so the general
+  /// coach never pairs one month's budget with another month's spending.
+  double? _alignedMonthBudget() {
+    final b = _budget;
+    if (b == null) return null;
+    final treasuryMonth = _safeNonEmptyString(() => _treasury?.currentMonth);
+    if (treasuryMonth != null) {
+      final inTreasuryMonth =
+          _safeValue(() => b.totalAllocatedIn(treasuryMonth));
+      if (inTreasuryMonth != null) return inTreasuryMonth;
+    }
+    return _safeValue(() => b.totalAllocated);
+  }
+
+  /// Filters [kFinanceTools] to only the capabilities wired in this build so
+  /// finance-only web sessions never advertise mobile-only health tools.
+  List<AiTool> _availableAdvisorTools() {
+    if (_toolExecutor == null) return const <AiTool>[];
+    final hasAnyHealth = _fasting != null ||
+        _nutrition != null ||
+        _quests != null ||
+        _activity != null;
+    return kFinanceTools.where((tool) {
+      switch (tool.name) {
+        case 'queryHealthStatus':
+          return hasAnyHealth;
+        case 'startFast':
+        case 'stopFast':
+          return _fasting != null;
+        case 'logWeight':
+          return _nutrition != null;
+        default:
+          return true;
+      }
+    }).toList(growable: false);
+  }
+
+  String? _buildTodayMealsSummary() {
+    return _safeNonEmptyString(() {
+      final entries = _nutrition?.todayLog.allEntries;
+      if (entries == null || entries.isEmpty) return null;
+      final shown = entries
+          .take(8)
+          .map((e) => '${e.name} (${e.calories} kcal)')
+          .join('; ');
+      final extra = entries.length > 8 ? ' (+${entries.length - 8} more)' : '';
+      return '$shown$extra';
+    });
+  }
+
+  String? _buildQuestsSummary() {
+    return _safeNonEmptyString(() {
+      final q = _quests;
+      if (q == null) return null;
+      final done = q.todayCompletedQuests;
+      final active = q.todayActiveQuests;
+      final total = done.length + active.length;
+      if (total == 0) return null;
+      final remaining = active.isEmpty
+          ? 'all complete!'
+          : '${active.take(3).map((x) => x.title).join(', ')} remaining';
+      return '${done.length}/$total daily quests done ($remaining)';
+    });
+  }
+
+  String _formatLiveHealthSummary() {
+    final lines = <String>[];
+    final f = _fasting;
+    final stats = _safeValue(() => _stats.stats);
+    if (f != null) {
+      final fastingNow = _safeValue(() => f.isFasting) ?? false;
+      final goalH = _safeValue(() => f.fastingGoalHours) ?? 16;
+      if (fastingNow) {
+        final secs = _safeValue(() => f.elapsedSeconds) ?? 0;
+        lines.add(
+            'Fasting: active (${secs ~/ 3600}h ${(secs % 3600) ~/ 60}m elapsed of ${goalH}h goal)');
+      } else {
+        lines.add('Fasting: not currently fasting (default goal ${goalH}h)');
+      }
+    }
+    if (stats != null) {
+      lines.add(
+          'Player: Level ${stats.level} (${stats.currentXp} XP, ${stats.currentHp} HP), fasting streak ${stats.streak} days');
+    }
+    final n = _nutrition;
+    if (n != null) {
+      final kcal = _safeValue(() => n.todayCalories) ?? 0;
+      final kcalGoal = _safeValue(() => n.effectiveGoal);
+      final p = (_safeValue(() => n.todayProtein) ?? 0).toStringAsFixed(1);
+      final pGoal = _safePositiveDouble(() => n.effectiveProteinGoalGrams);
+      final c = (_safeValue(() => n.todayCarbs) ?? 0).toStringAsFixed(1);
+      final cGoal = _safePositiveDouble(() => n.effectiveCarbsGoalGrams);
+      final fat = (_safeValue(() => n.todayFat) ?? 0).toStringAsFixed(1);
+      final fatGoal = _safePositiveDouble(() => n.effectiveFatGoalGrams);
+      lines.add('Today\'s intake: $kcal'
+          '${kcalGoal != null ? ' / $kcalGoal' : ''} kcal | '
+          'P ${p}g${pGoal != null ? '/${pGoal.round()}g' : ''}, '
+          'C ${c}g${cGoal != null ? '/${cGoal.round()}g' : ''}, '
+          'F ${fat}g${fatGoal != null ? '/${fatGoal.round()}g' : ''}');
+      final meals = _buildTodayMealsSummary();
+      if (meals != null) lines.add('Logged meals today: $meals');
+      final weight = _safeValue(() => n.latestWeight?.weightKg);
+      final tdee = _safeValue(() => n.tdeeProfile?.tdee);
+      if (weight != null || tdee != null) {
+        lines.add([
+          if (weight != null) 'Latest weight: ${weight.toStringAsFixed(1)} kg',
+          if (tdee != null) 'Estimated TDEE: $tdee kcal/day',
+        ].join(' | '));
+      }
+    }
+    final quests = _buildQuestsSummary();
+    if (quests != null) lines.add('Quests: $quests');
+    final steps = _safeValue(() => _activity?.todaySteps);
+    if (steps != null) {
+      final stepGoal = _safeValue(() => _activity?.goals.dailyStepGoal);
+      lines.add(
+          'Steps today: $steps${stepGoal != null ? ' / $stepGoal goal' : ''}');
+    }
+    final insight = _safeNonEmptyString(() => _insights?.current?.text);
+    if (insight != null) lines.add('Latest coaching insight: $insight');
+    return lines.isEmpty
+        ? 'No health or fasting data recorded yet.'
+        : lines.join('\n');
+  }
+}
+
+class _AiCoachMemorySink implements AdvisorMemorySink {
+  const _AiCoachMemorySink(this._coach);
+  final AiCoachPresenter _coach;
+
+  @override
+  void saveGoal(String goal) => _coach.addAdvisorGoal(goal);
+
+  @override
+  void saveFact(String fact) => _coach.addAdvisorFact(fact);
+
+  @override
+  void saveRiskTolerance(String value) => _coach.setAdvisorRiskTolerance(value);
+}
+
+class _AiCoachHealthBridge implements HealthCoachBridge {
+  const _AiCoachHealthBridge(this._coach);
+  final AiCoachPresenter _coach;
+
+  @override
+  bool get isFasting =>
+      AiCoachPresenter._safeValue(() => _coach._fasting?.isFasting) ?? false;
+
+  @override
+  String readHealthSummary() => _coach._formatLiveHealthSummary();
+
+  @override
+  Future<String> startFast({int? goalHours}) async {
+    final f = _coach._fasting;
+    if (f == null) {
+      throw StateError('Fasting tracker is not available here.');
+    }
+    if (goalHours != null && goalHours != f.fastingGoalHours) {
+      await f.updateFastingGoal(goalHours);
+    }
+    await f.startFast();
+    return 'Started a ${f.fastingGoalHours}h fast.';
+  }
+
+  @override
+  Future<String> endFast() async {
+    final f = _coach._fasting;
+    if (f == null) {
+      throw StateError('Fasting tracker is not available here.');
+    }
+    final (xp, _) = await f.stopFast();
+    return xp > 0 ? 'Ended fast (+$xp XP earned).' : 'Ended current fast.';
+  }
+
+  @override
+  Future<String> logWeight({
+    required double weightKg,
+    DateTime? date,
+    String? note,
+  }) async {
+    final n = _coach._nutrition;
+    if (n == null) {
+      throw StateError('Weight tracker is not available here.');
+    }
+    final now = _coach._clock();
+    final isToday = date == null ||
+        (date.year == now.year &&
+            date.month == now.month &&
+            date.day == now.day);
+    if (isToday) {
+      await n.logWeight(weightKg);
+      return 'Logged weight: ${weightKg.toStringAsFixed(1)} kg.';
+    }
+    await n.logWeightOnDate(weightKg, date);
+    final iso = '${date.year.toString().padLeft(4, '0')}-'
+        '${date.month.toString().padLeft(2, '0')}-'
+        '${date.day.toString().padLeft(2, '0')}';
+    return 'Logged weight: ${weightKg.toStringAsFixed(1)} kg on $iso.';
   }
 }

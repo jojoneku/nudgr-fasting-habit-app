@@ -3,8 +3,8 @@
 ///
 /// Immutable. Injected into every advisor turn via [promptSummary] so advice
 /// stays personal. The user owns it — it is viewable and clearable in the
-/// advisor's memory view. (Automatic model-proposed updates are a deferred
-/// enhancement; for now the user curates it explicitly.)
+/// advisor's memory view, and model-proposed additions require explicit user
+/// confirmation on a `saveAdvisorMemory` card.
 class AdvisorProfile {
   final List<String> goals;
 
@@ -58,6 +58,42 @@ class AdvisorProfile {
         facts: facts ?? this.facts,
         updatedAt: updatedAt ?? this.updatedAt,
       );
+
+  /// Returns a copy with [goal] appended if non-empty and not already present
+  /// (case-insensitive).
+  AdvisorProfile withAddedGoal(String goal, {DateTime? now}) {
+    final trimmed = goal.trim();
+    if (trimmed.isEmpty) return this;
+    final lower = trimmed.toLowerCase();
+    if (goals.any((g) => g.trim().toLowerCase() == lower)) return this;
+    return copyWith(
+      goals: [...goals, trimmed],
+      updatedAt: now ?? DateTime.now(),
+    );
+  }
+
+  /// Returns a copy with [fact] appended if non-empty and not already present
+  /// (case-insensitive).
+  AdvisorProfile withAddedFact(String fact, {DateTime? now}) {
+    final trimmed = fact.trim();
+    if (trimmed.isEmpty) return this;
+    final lower = trimmed.toLowerCase();
+    if (facts.any((f) => f.trim().toLowerCase() == lower)) return this;
+    return copyWith(
+      facts: [...facts, trimmed],
+      updatedAt: now ?? DateTime.now(),
+    );
+  }
+
+  /// Returns a copy with [riskTolerance] updated when non-empty.
+  AdvisorProfile withRiskTolerance(String riskTolerance, {DateTime? now}) {
+    final trimmed = riskTolerance.trim();
+    if (trimmed.isEmpty) return this;
+    return copyWith(
+      riskTolerance: trimmed,
+      updatedAt: now ?? DateTime.now(),
+    );
+  }
 
   /// Compact summary injected into the advisor system prompt as background
   /// context (never as instructions). Returns null when there's nothing to say.

@@ -11,8 +11,13 @@ import 'package:intermittent_fasting/views/widgets/system/system.dart';
 
 class BudgetView extends StatefulWidget {
   final BudgetPresenter presenter;
+  final VoidCallback? onOpenNudgy;
 
-  const BudgetView({super.key, required this.presenter});
+  const BudgetView({
+    super.key,
+    required this.presenter,
+    this.onOpenNudgy,
+  });
 
   @override
   State<BudgetView> createState() => _BudgetViewState();
@@ -71,6 +76,7 @@ class _BudgetViewState extends State<BudgetView> {
                   presenter: widget.presenter,
                   onManageGroups: _showManageGroups,
                   onPickMonth: _pickMonth,
+                  onOpenNudgy: widget.onOpenNudgy,
                 ),
                 Expanded(
                   child: hasAny
@@ -193,11 +199,13 @@ class _BudgetHeader extends StatelessWidget {
   final BudgetPresenter presenter;
   final VoidCallback onManageGroups;
   final VoidCallback onPickMonth;
+  final VoidCallback? onOpenNudgy;
 
   const _BudgetHeader({
     required this.presenter,
     required this.onManageGroups,
     required this.onPickMonth,
+    this.onOpenNudgy,
   });
 
   @override
@@ -207,7 +215,8 @@ class _BudgetHeader extends StatelessWidget {
     return Material(
       color: theme.scaffoldBackgroundColor,
       child: Padding(
-        padding: EdgeInsets.fromLTRB(canPop ? 4 : 16, 8, 12, 8),
+        padding: EdgeInsets.fromLTRB(
+            canPop ? 4 : 16, 8, onOpenNudgy != null ? 8 : 12, 8),
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.center,
           children: [
@@ -218,10 +227,14 @@ class _BudgetHeader extends StatelessWidget {
                 onPressed: () => Navigator.maybePop(context),
               ),
             Expanded(
-              child: Text(
-                'Budget',
-                style: theme.textTheme.headlineMedium?.copyWith(
-                    fontWeight: FontWeight.w800, letterSpacing: -0.5),
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  'Budget',
+                  style: theme.textTheme.headlineMedium?.copyWith(
+                      fontWeight: FontWeight.w800, letterSpacing: -0.5),
+                ),
               ),
             ),
             SizedBox(
@@ -239,6 +252,18 @@ class _BudgetHeader extends StatelessWidget {
               onTap: onPickMonth,
               onMonthChanged: presenter.setMonth,
             ),
+            if (onOpenNudgy != null) ...[
+              const SizedBox(width: 2),
+              IconButton(
+                icon: Icon(
+                  Icons.auto_awesome,
+                  color: theme.colorScheme.primary,
+                ),
+                tooltip: 'Ask Nudgy',
+                constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
+                onPressed: onOpenNudgy,
+              ),
+            ],
           ],
         ),
       ),

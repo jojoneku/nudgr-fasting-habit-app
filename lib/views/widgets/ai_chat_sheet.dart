@@ -42,6 +42,41 @@ const _entryMeta = {
   ),
 };
 
+/// Default starter prompts shown in the empty chat state per [AiCoachEntryPoint]
+/// when the caller does not pass an explicit `suggestions` override.
+const _defaultSuggestions = <AiCoachEntryPoint, List<String>>{
+  AiCoachEntryPoint.financeAdvisor: [
+    'How am I tracking this month?',
+    'What bills are coming up soon?',
+    'Where did most of my money go?',
+  ],
+  AiCoachEntryPoint.treasury: [
+    'How am I tracking this month?',
+    'What bills are coming up soon?',
+    'Where did most of my money go?',
+  ],
+  AiCoachEntryPoint.nutrition: [
+    'How are my macros looking today?',
+    'Suggest a high-protein meal idea',
+    'How many calories do I have left?',
+  ],
+  AiCoachEntryPoint.fasting: [
+    'How is my current fast going?',
+    'Tips to stay focused while fasting',
+    'What should I break my fast with?',
+  ],
+  AiCoachEntryPoint.stats: [
+    'Summarize my weekly progress',
+    'Which habit needs attention today?',
+    'How close am I to my next level?',
+  ],
+  AiCoachEntryPoint.general: [
+    'Give me a quick check-in for today',
+    'What should I focus on next?',
+    'Review my habits this week',
+  ],
+};
+
 /// Shows the AI Coach chat sheet. Opens as a draggable bottom sheet.
 ///
 /// Usage:
@@ -139,6 +174,14 @@ class AiChatBody extends StatefulWidget {
   /// bottom padding (the web rail's quick-action chips).
   final Widget? aboveInput;
 
+  /// Optional starter prompt chips for the empty chat state. When null,
+  /// falls back to [_defaultSuggestions] for [entryPoint].
+  final List<String>? suggestions;
+
+  /// Optional callback invoked when an empty-state suggestion chip is tapped.
+  /// When null, tapping a chip sends the prompt via [presenter.send].
+  final ValueChanged<String>? onSelectSuggestion;
+
   const AiChatBody({
     super.key,
     required this.presenter,
@@ -149,6 +192,8 @@ class AiChatBody extends StatefulWidget {
     this.compactHeader = false,
     this.inputHint,
     this.aboveInput,
+    this.suggestions,
+    this.onSelectSuggestion,
   });
 
   /// Opens the saved-conversations browser for [presenter]. Public so a host
@@ -281,6 +326,28 @@ class _AiChatBodyState extends State<AiChatBody> {
       _presenter.sendWithAttachments(text);
       _scrollToBottom();
     });
+  }
+
+  void _sendPrompt(String prompt) {
+    if (_presenter.isResponding) return;
+    FocusScope.of(context).unfocus();
+    _followTail = true;
+    final handler = widget.onSelectSuggestion;
+    if (handler != null) {
+      handler(prompt);
+    } else {
+      _presenter.send(prompt);
+    }
+    _scrollToBottom();
+  }
+
+  void _sendWithCaption(String prompt) {
+    if (_presenter.isResponding || !_presenter.hasPendingImages) return;
+    _controller.clear();
+    FocusScope.of(context).unfocus();
+    _followTail = true;
+    _presenter.sendWithAttachments(prompt);
+    _scrollToBottom();
   }
 
   /// Edits a question already asked and asks the new one.
@@ -550,10 +617,28 @@ class _AiChatBodyState extends State<AiChatBody> {
               if (_advisorMode)
                 ListenableBuilder(
                   listenable: _presenter,
-                  builder: (_, __) => StagedImagesRow(
-                    images: _presenter.pendingImages,
-                    onRemove: _presenter.removeAttachment,
-                  ),
+                  builder: (_, __) {
+                    final images = _presenter.pendingImages;
+                    if (images.isEmpty) return const SizedBox.shrink();
+                    final canAct = _presenter.isModelAvailable &&
+                        !_presenter.isInitializing &&
+                        !_presenter.isResponding;
+                    return Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        StagedImagesRow(
+                          images: images,
+                          onRemove: _presenter.removeAttachment,
+                        ),
+                        _StagedImageQuickIntents(
+                          enabled: canAct,
+                          intents: _presenter.imageIntentPrompts,
+                          onSelectIntent: _sendWithCaption,
+                        ),
+                      ],
+                    );
+                  },
                 ),
               if (widget.aboveInput != null) widget.aboveInput!,
               ListenableBuilder(
@@ -624,12 +709,18 @@ class _AiChatBodyState extends State<AiChatBody> {
         if (_presenter.isDownloading) {
           return _DownloadProgress(presenter: _presenter);
         }
+        final suggestions = widget.suggestions ??
+            (_presenter.starterPrompts.isNotEmpty
+                ? _presenter.starterPrompts
+                : (_defaultSuggestions[widget.entryPoint] ?? const <String>[]));
         return _MessageList(
           messages: _presenter.messages,
           scrollController: _scrollController,
           isResponding: _presenter.isResponding,
           canEdit: _presenter.canEdit,
           onEdit: _editMessage,
+          suggestions: suggestions,
+          onSelectSuggestion: _presenter.isResponding ? null : _sendPrompt,
         );
       },
     );
@@ -831,12 +922,17 @@ class _MessageList extends StatefulWidget {
   /// without the list having to build one callback per row.
   final bool Function(AiChatMessage)? canEdit;
 
+  final List<String> suggestions;
+  final ValueChanged<String>? onSelectSuggestion;
+
   const _MessageList({
     required this.messages,
     required this.scrollController,
     required this.isResponding,
     this.onEdit,
     this.canEdit,
+    this.suggestions = const [],
+    this.onSelectSuggestion,
   });
 
   @override
@@ -860,13 +956,10 @@ class _MessageListState extends State<_MessageList> {
   @override
   Widget build(BuildContext context) {
     if (widget.messages.isEmpty) {
-      return Center(
-        child: Text(
-          'Ask me anything.',
-          style: TextStyle(
-              color: Theme.of(context).colorScheme.onSurfaceVariant,
-              fontSize: 14),
-        ),
+      return _EmptyChatState(
+        suggestions: widget.suggestions,
+        onSelectSuggestion:
+            widget.isResponding ? null : widget.onSelectSuggestion,
       );
     }
 
@@ -890,6 +983,173 @@ class _MessageListState extends State<_MessageList> {
                 : null,
           );
         },
+      ),
+    );
+  }
+}
+
+/// Welcoming empty conversation state with a subtle sparkle badge and tappable
+/// starter prompts. Scrollable so squeezed bottom-sheet detents or open
+/// keyboards never overflow vertically.
+class _EmptyChatState extends StatelessWidget {
+  final List<String> suggestions;
+  final ValueChanged<String>? onSelectSuggestion;
+
+  const _EmptyChatState({
+    required this.suggestions,
+    this.onSelectSuggestion,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    return LayoutBuilder(
+      builder: (context, constraints) => SingleChildScrollView(
+        padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 20),
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            minHeight: (constraints.maxHeight - 40).clamp(0.0, double.infinity),
+          ),
+          child: Center(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  width: 40,
+                  height: 40,
+                  decoration: BoxDecoration(
+                    color: cs.primary.withValues(alpha: 0.12),
+                    shape: BoxShape.circle,
+                    border: Border.all(
+                      color: cs.primary.withValues(alpha: 0.25),
+                    ),
+                  ),
+                  child: Icon(
+                    Icons.auto_awesome,
+                    size: 20,
+                    color: cs.primary,
+                  ),
+                ),
+                const SizedBox(height: 12),
+                Text(
+                  'How can I help today?',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    color: cs.onSurface,
+                    fontSize: 16,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: -0.2,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  'Ask me anything.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    color: cs.onSurfaceVariant,
+                    fontSize: 13,
+                  ),
+                ),
+                if (suggestions.isNotEmpty) ...[
+                  const SizedBox(height: 18),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    alignment: WrapAlignment.center,
+                    children: [
+                      for (final prompt in suggestions)
+                        _ChatQuickChip(
+                          label: prompt,
+                          onTap: onSelectSuggestion == null
+                              ? null
+                              : () => onSelectSuggestion!(prompt),
+                        ),
+                    ],
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Quick-intent chips rendered right above the input bar whenever photos are
+/// staged so the user can log or ask about an attached image in one tap.
+class _StagedImageQuickIntents extends StatelessWidget {
+  final bool enabled;
+  final List<({String label, String prompt})> intents;
+  final ValueChanged<String> onSelectIntent;
+
+  const _StagedImageQuickIntents({
+    required this.enabled,
+    required this.intents,
+    required this.onSelectIntent,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    if (intents.isEmpty) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 6),
+      child: Wrap(
+        spacing: 8,
+        runSpacing: 6,
+        children: [
+          for (final intent in intents)
+            _ChatQuickChip(
+              label: intent.label,
+              accented: true,
+              onTap: enabled ? () => onSelectIntent(intent.prompt) : null,
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ChatQuickChip extends StatelessWidget {
+  final String label;
+  final VoidCallback? onTap;
+  final bool accented;
+
+  const _ChatQuickChip({
+    required this.label,
+    required this.onTap,
+    this.accented = false,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final bg =
+        accented ? cs.primary.withValues(alpha: 0.10) : cs.surfaceContainerHigh;
+    final border = accented
+        ? cs.primary.withValues(alpha: 0.35)
+        : cs.outlineVariant.withValues(alpha: 0.7);
+    final fg = onTap == null
+        ? cs.onSurfaceVariant
+        : (accented ? cs.primary : cs.onSurface);
+
+    return ConstrainedBox(
+      constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
+      child: ActionChip(
+        label: Text(label),
+        labelStyle: TextStyle(
+          color: fg,
+          fontSize: 13,
+          fontWeight: accented ? FontWeight.w600 : FontWeight.w500,
+        ),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+        backgroundColor: bg,
+        disabledColor: bg.withValues(alpha: 0.6),
+        side: BorderSide(color: border),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        visualDensity: VisualDensity.standard,
+        materialTapTargetSize: MaterialTapTargetSize.padded,
+        onPressed: onTap,
       ),
     );
   }
