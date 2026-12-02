@@ -83,6 +83,7 @@ class FinanceActionsExecutor extends ChangeNotifier
     FinanceViewReader? views,
     AdvisorMemorySink? memorySink,
     HealthCoachBridge? health,
+    DateTime Function()? clock,
   })  : _bills = bills,
         _budget = budget,
         _ledger = ledger,
@@ -90,10 +91,12 @@ class FinanceActionsExecutor extends ChangeNotifier
         _dashboard = dashboard,
         _views = views,
         _memorySink = memorySink,
-        _health = health;
+        _health = health,
+        _clock = clock ?? DateTime.now;
 
   final BillsReceivablesPresenter _bills;
   final BudgetPresenter? _budget;
+  final DateTime Function() _clock;
 
   /// Owner of transactions. Nullable for the same reason [_budget] is: a build
   /// that cannot log must fail the call plainly rather than pretend.
@@ -859,9 +862,9 @@ class FinanceActionsExecutor extends ChangeNotifier
     _approving = true;
     try {
       await ledger.confirmEntries();
+      final now = _clock();
       final selected = ledger.selectedDate;
       if (selected != null) {
-        final now = DateTime.now();
         final allOnSelected = ready.every((e) {
           final d = e.txn.date ?? now;
           return d.year == selected.year &&
@@ -871,6 +874,12 @@ class FinanceActionsExecutor extends ChangeNotifier
         if (!allOnSelected) {
           ledger.setSelectedDate(null);
         }
+      }
+      final months = {
+        for (final e in ready) toMonthKey(e.txn.date ?? now),
+      };
+      if (months.length == 1 && months.single != ledger.selectedMonth) {
+        ledger.setMonth(months.single);
       }
     } finally {
       _approving = false;
@@ -1051,6 +1060,7 @@ class FinanceActionsExecutor extends ChangeNotifier
             ProposalField.name: 'value',
           },
         'logWeight' => const {
+            ProposalField.amount: 'weightKg',
             ProposalField.date: 'date',
           },
         _ => const {},
@@ -1105,7 +1115,7 @@ class FinanceActionsExecutor extends ChangeNotifier
       text: jsonEncode({'entries': raw}),
       accounts: ledger.accounts,
       categories: ledger.categories,
-      now: DateTime.now(),
+      now: _clock(),
     );
     final entries = bound?.entries ?? const <ExtractedEntry>[];
     if (entries.isEmpty) {
@@ -3976,7 +3986,7 @@ class FinanceActionsExecutor extends ChangeNotifier
   String _month(Map<String, Object?> input) {
     final given = _str(input['month']);
     return RegExp(r'^\d{4}-\d{2}$').hasMatch(given)
-        ? rebaseStaleMonthKey(given, DateTime.now())
+        ? rebaseStaleMonthKey(given, _clock())
         : _bills.selectedMonth;
   }
 

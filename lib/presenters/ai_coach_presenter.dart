@@ -368,17 +368,29 @@ class AiCoachPresenter extends ChangeNotifier with SafeNotifier {
     final t = _treasury;
     if (t == null) return null;
     final now = _clock();
-    final lastDay = DateTime(now.year, now.month + 1, 0).day;
+    final today = DateTime(now.year, now.month, now.day);
     Bill? fallback;
     for (final bill in t.upcomingBills) {
       if (bill.isPaid || bill.name.trim().isEmpty) continue;
-      final diff = bill.dueDay.clamp(1, lastDay) - now.day;
-      if (diff <= 7) {
+      final dueDate = _billDueDate(bill, fallbackNow: today);
+      if (dueDate == null) continue;
+      final diffDays = dueDate.difference(today).inDays;
+      if (diffDays >= -31 && diffDays <= 7) {
         if (bill.billType != BillType.creditCard) return bill;
         fallback ??= bill;
       }
     }
     return fallback;
+  }
+
+  static DateTime? _billDueDate(Bill bill, {required DateTime fallbackNow}) {
+    final parts = bill.month.trim().split('-');
+    final year = parts.length == 2 ? int.tryParse(parts[0]) : fallbackNow.year;
+    final month =
+        parts.length == 2 ? int.tryParse(parts[1]) : fallbackNow.month;
+    if (year == null || month == null || month < 1 || month > 12) return null;
+    final lastDay = DateTime(year, month + 1, 0).day;
+    return DateTime(year, month, bill.dueDay.clamp(1, lastDay));
   }
 
   FinanceCategory? _firstOverBudgetCategory() {
@@ -999,7 +1011,7 @@ class AiCoachPresenter extends ChangeNotifier with SafeNotifier {
     // Tools are offered only when something can actually run them. Declaring
     // them with no executor would let the model propose changes that silently
     // never happen, which is worse than not offering.
-    final tools = _toolExecutor == null ? const <AiTool>[] : kFinanceTools;
+    final tools = _availableAdvisorTools();
     _decideRoute(context);
     // The first hop needs no strip: the bubble is empty, so its own thinking
     // label is on screen. The strip is for after the model has written words.
@@ -2492,7 +2504,7 @@ class AiCoachPresenter extends ChangeNotifier with SafeNotifier {
       questsSummary: _buildQuestsSummary(),
       todaySteps: _safeValue(() => _activity?.todaySteps),
       latestInsight: _safeNonEmptyString(() => _insights?.current?.text),
-      monthBudget: _budget?.totalAllocated,
+      monthBudget: _alignedMonthBudget(),
       monthSpent: _treasury?.monthTotalOutflow,
       // Advisor-only rich snapshot (source of numeric truth for adviseFinance).
       forecastedNetBalance: isAdvisor ? t?.forecastedNetBalance : null,
@@ -2639,23 +2651,45 @@ class AiCoachPresenter extends ChangeNotifier with SafeNotifier {
     // when this build has tools wired.
     if (_toolExecutor != null) {
       final treasury = _treasury;
-      final nonLiabilityAccounts = treasury == null
-          ? const <String>[]
-          : <String>{
-              ...treasury.accounts
-                  .where((a) => !a.isLiability)
+      final ledgerActive = _safeValue(
+            () => ledger.accounts.where((a) => a.isActive).toList(),
+          ) ??
+          const <FinancialAccount>[];
+      final treasuryActive = _safeValue(
+            () => treasury?.accounts.where((a) => a.isActive).toList(),
+          ) ??
+          const <FinancialAccount>[];
+      final nonLiabilityAccounts = <String>{
+        ...ledgerActive.where((a) => !a.isLiability).map((a) => a.name),
+        ...treasuryActive.where((a) => !a.isLiability).map((a) => a.name),
+        ...(_safeValue(
+              () => treasury?.liquidAccounts
+                  .where((a) => a.isActive)
                   .map((a) => a.name),
-              ...treasury.liquidAccounts.map((a) => a.name),
-            };
+            ) ??
+            const <String>[]),
+      };
+      final creditAccounts = <String>{
+        ...ledgerActive.where((a) => a.isLiability).map((a) => a.name),
+        ...(_safeValue(
+              () => treasury?.creditAccounts
+                  .where((a) => a.isActive)
+                  .map((a) => a.name),
+            ) ??
+            const <String>[]),
+      };
+      final knowsInventory = ledgerActive.isNotEmpty || treasury != null;
       if (shouldRouteToAdvisorTools(
         text,
         upcomingBillNames:
-            treasury?.upcomingBills.map((b) => b.name) ?? const [],
-        outstandingReceivableNames:
-            treasury?.outstandingReceivables.map((r) => r.name) ?? const [],
-        creditAccountNames:
-            treasury?.creditAccounts.map((a) => a.name) ?? const [],
+            _safeValue(() => treasury?.upcomingBills.map((b) => b.name)) ??
+                const [],
+        outstandingReceivableNames: _safeValue(
+                () => treasury?.outstandingReceivables.map((r) => r.name)) ??
+            const [],
+        creditAccountNames: creditAccounts,
         liquidAccountNames: nonLiabilityAccounts,
+        hasCreditAccounts: knowsInventory ? creditAccounts.isNotEmpty : null,
       )) {
         return false;
       }
@@ -2801,6 +2835,44 @@ class AiCoachPresenter extends ChangeNotifier with SafeNotifier {
 
   String? _safeSelectedMonth() =>
       _safeNonEmptyString(() => _ledger?.selectedMonth);
+
+  /// Returns `monthBudget` scoped to the exact same month as
+  /// [_treasury?.monthTotalOutflow] (`_treasury.currentMonth`) so the general
+  /// coach never pairs one month's budget with another month's spending.
+  double? _alignedMonthBudget() {
+    final b = _budget;
+    if (b == null) return null;
+    final treasuryMonth = _safeNonEmptyString(() => _treasury?.currentMonth);
+    if (treasuryMonth != null) {
+      final inTreasuryMonth =
+          _safeValue(() => b.totalAllocatedIn(treasuryMonth));
+      if (inTreasuryMonth != null) return inTreasuryMonth;
+    }
+    return _safeValue(() => b.totalAllocated);
+  }
+
+  /// Filters [kFinanceTools] to only the capabilities wired in this build so
+  /// finance-only web sessions never advertise mobile-only health tools.
+  List<AiTool> _availableAdvisorTools() {
+    if (_toolExecutor == null) return const <AiTool>[];
+    final hasAnyHealth = _fasting != null ||
+        _nutrition != null ||
+        _quests != null ||
+        _activity != null;
+    return kFinanceTools.where((tool) {
+      switch (tool.name) {
+        case 'queryHealthStatus':
+          return hasAnyHealth;
+        case 'startFast':
+        case 'stopFast':
+          return _fasting != null;
+        case 'logWeight':
+          return _nutrition != null;
+        default:
+          return true;
+      }
+    }).toList(growable: false);
+  }
 
   String? _buildTodayMealsSummary() {
     return _safeNonEmptyString(() {

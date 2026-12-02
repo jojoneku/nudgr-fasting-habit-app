@@ -825,12 +825,12 @@ class AiCoachContext {
     }
 
     if (monthBudget != null && monthSpent != null) {
-      final monthTag = selectedMonth != null && selectedMonth!.trim().isNotEmpty
-          ? ' (${selectedMonth!.trim()})'
-          : '';
-      buf.writeln('=== Finance$monthTag ===\n'
+      buf.writeln('=== Finance (current month) ===\n'
           'Budget: ${_peso(monthBudget!)} | '
           'Spent: ${_peso(monthSpent!)}');
+    }
+    if (selectedMonth != null && selectedMonth!.trim().isNotEmpty) {
+      buf.writeln('Viewing month in UI: ${selectedMonth!.trim()}');
     }
 
     return buf.toString().trim();

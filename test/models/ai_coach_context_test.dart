@@ -184,8 +184,9 @@ void main() {
       expect(summary, contains('Estimated TDEE: 2400 kcal'));
       expect(
           summary, contains('Meals today: Tinolang manok + rice (540 kcal)'));
-      expect(summary, contains('=== Finance (2026-11) ==='));
+      expect(summary, contains('=== Finance (current month) ==='));
       expect(summary, contains('Budget: ₱25,000 | Spent: ₱12,400'));
+      expect(summary, contains('Viewing month in UI: 2026-11'));
     });
   });
 

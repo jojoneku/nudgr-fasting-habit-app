@@ -84,7 +84,7 @@ class _NutritionBody extends StatelessWidget {
           if (aiCoachPresenter != null)
             IconButton(
               icon: Icon(Icons.auto_awesome, color: cs.primary, size: 22),
-              tooltip: 'Ask Coach',
+              tooltip: 'Ask Nudgy',
               constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
               onPressed: () => AiChatSheet.show(
                 context,

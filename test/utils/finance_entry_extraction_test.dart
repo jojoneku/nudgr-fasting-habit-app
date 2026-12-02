@@ -227,6 +227,50 @@ void main() {
       expect(e.txn.categoryId, isNull);
       expect(e.missing, containsAll([EntryField.account, EntryField.category]));
     });
+
+    test('archived accounts are ignored so active twins win and dead ones fail',
+        () {
+      final archivedBpi = FinancialAccount(
+        id: 'bpi_archived',
+        name: 'BPI Old Payroll',
+        category: AccountCategory.bank,
+        balance: 0,
+        colorHex: '#FFFFFF',
+        icon: 'bank',
+        isActive: false,
+      );
+      final activeBpi = _acc('BPI Savings');
+      final res = parseFinanceExtractionResponse(
+        text: wrap([
+          entry(account: '"BPI"'),
+          entry(account: '"BPI Old Payroll"'),
+        ]),
+        accounts: [archivedBpi, activeBpi, gcash],
+        categories: categories,
+        now: now,
+      )!;
+      expect(res.entries[0].txn.accountId, activeBpi.id);
+      expect(res.entries[1].txn.accountId, isNull);
+      expect(res.entries[1].missing, contains(EntryField.account));
+    });
+
+    test('short 3-char names do not match inside unrelated longer words', () {
+      final carCategory = _cat('Car', CategoryType.expense);
+      final artCategory = _cat('Art', CategoryType.expense);
+      final res = parseFinanceExtractionResponse(
+        text: wrap([
+          entry(category: '"Personal Care"'),
+          entry(category: '"Smart"'),
+        ]),
+        accounts: accounts,
+        categories: [...categories, carCategory, artCategory],
+        now: now,
+      )!;
+      expect(res.entries[0].txn.categoryId, isNull);
+      expect(res.entries[0].missing, contains(EntryField.category));
+      expect(res.entries[1].txn.categoryId, isNull);
+      expect(res.entries[1].missing, contains(EntryField.category));
+    });
   });
 
   group('type and category agreement', () {

@@ -48,6 +48,7 @@ String buildFinanceExtractionPrompt({
   required String Function(String categoryId) categoryNameFor,
 }) {
   final accountsJson = jsonEncode(accounts
+      .where((a) => a.isActive)
       .map((a) => {
             'name': a.name,
             'kind': a.category.name,
@@ -301,9 +302,11 @@ ExtractedEntry? _bindEntry({
   );
 }
 
-String? _accountIdByName(String? name, List<FinancialAccount> accounts) =>
-    _matchUnambiguousByName<FinancialAccount>(name, accounts, (a) => a.name)
-        ?.id;
+String? _accountIdByName(String? name, List<FinancialAccount> accounts) {
+  final active = accounts.where((a) => a.isActive).toList(growable: false);
+  return _matchUnambiguousByName<FinancialAccount>(name, active, (a) => a.name)
+      ?.id;
+}
 
 FinanceCategory? _categoryByName(
         String? name, List<FinanceCategory> categories) =>
@@ -312,8 +315,9 @@ FinanceCategory? _categoryByName(
 /// Tiered, unambiguous entity name lookup — never guesses on ties:
 /// 1. Exact case-insensitive match (`norm == q`).
 /// 2. Unique prefix match (`q.length >= 3` and `norm.startsWith(q)`).
-/// 3. Unique substring match (`q.length >= 3`, `norm.length >= 3`, and
-///    `norm.contains(q) || q.contains(norm)`).
+/// 3. Unique substring match: either `norm` contains `q` (`q.length >= 4`, or
+///    `q` appears as a whole word when `q.length == 3`), or `q` contains `norm`
+///    as a whole word/phrase (`norm.length >= 3`).
 T? _matchUnambiguousByName<T>(
   String? query,
   List<T> items,
@@ -346,8 +350,19 @@ T? _matchUnambiguousByName<T>(
   return null;
 }
 
-bool _matchesSubstringTier(String norm, String q) =>
-    norm.length >= 3 && (norm.contains(q) || q.contains(norm));
+bool _matchesSubstringTier(String norm, String q) {
+  if (norm.length < 3) return false;
+  if (q.length >= 4 ? norm.contains(q) : _containsWholePhrase(norm, q)) {
+    return true;
+  }
+  return _containsWholePhrase(q, norm);
+}
+
+bool _containsWholePhrase(String haystack, String needle) {
+  final pattern =
+      needle.trim().split(RegExp(r'\s+')).map(RegExp.escape).join(r'\s+');
+  return RegExp('(?<![a-z0-9])$pattern(?![a-z0-9])').hasMatch(haystack);
+}
 
 /// Reads a `YYYY-MM-DD` date. Returns null when absent or unparseable, which
 /// the commit path already treats as "stamp now".

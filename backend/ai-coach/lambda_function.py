@@ -1301,9 +1301,8 @@ def _respond(payload):
             fin_parts.append(f"spent {_fmt_peso(ctx['monthSpent'])}")
         if ctx.get("monthBudget") is not None:
             fin_parts.append(f"budget {_fmt_peso(ctx['monthBudget'])}")
-        month_tag = f" ({ctx['selectedMonth']})" if ctx.get("selectedMonth") else ""
-        system_lines.append(f"Finance{month_tag}: {', '.join(fin_parts)}.")
-    elif ctx.get("selectedMonth"):
+        system_lines.append(f"Finance (current month): {', '.join(fin_parts)}.")
+    if ctx.get("selectedMonth"):
         system_lines.append(f"Viewing month in UI: {ctx['selectedMonth']}.")
 
     if is_thinking:

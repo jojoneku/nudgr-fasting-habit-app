@@ -428,13 +428,26 @@ void main() {
       expect(executor.pending!.title, 'Log weight: 72.5 kg');
       expect(executor.pending!.confirmLabel, 'Log Weight');
       expect(executor.pending!.tier, ProposalTier.create);
+      expect(
+        executor.pending!.editable,
+        containsPair(ProposalField.amount, 'weightKg'),
+      );
+      expect(
+        executor.pending!.editable,
+        containsPair(ProposalField.date, 'date'),
+      );
+      expect(
+        executor.editAction('w4', {'weightKg': 71.8}),
+        isNull,
+      );
+      expect(executor.pending!.title, 'Log weight: 71.8 kg');
       expect(bridge.loggedWeights, isEmpty);
 
       await executor.confirm();
       final res = await pending;
       expect(res.ok, isTrue);
       expect(bridge.loggedWeights, hasLength(1));
-      expect(bridge.loggedWeights.single.weightKg, 72.5);
+      expect(bridge.loggedWeights.single.weightKg, 71.8);
       expect(bridge.loggedWeights.single.date, isNull);
       expect(bridge.loggedWeights.single.note, 'Morning weigh-in');
     });

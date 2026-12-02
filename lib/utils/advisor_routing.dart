@@ -80,8 +80,11 @@ final _creditPayVerb = RegExp(
   caseSensitive: false,
 );
 
-final _creditCardCue = RegExp(
-  r'\b(cards?|cc|credit|statements?)\b',
+/// Explicit credit-liability phrases (never bare `card`, which matches
+/// ordinary expenses like "birthday card", "gift card", "sim card", or a bank
+/// debit card).
+final _explicitCreditLiabilityCue = RegExp(
+  r'\b(credit\s+cards?|cc|credit\s+lines?|statements?)\b',
   caseSensitive: false,
 );
 
@@ -138,6 +141,7 @@ bool shouldRouteToAdvisorTools(
   Iterable<String> outstandingReceivableNames = const [],
   Iterable<String> creditAccountNames = const [],
   Iterable<String> liquidAccountNames = const [],
+  bool? hasCreditAccounts,
 }) {
   final lower = text.trim().toLowerCase();
   if (lower.isEmpty) return false;
@@ -145,9 +149,15 @@ bool shouldRouteToAdvisorTools(
 
   // Credit-card / liability payments without an explicit `from <account>`
   // liquid funding leg route to Nudgy so `payCredit` handles them cleanly.
-  final isCreditPayment = _creditPayVerb.hasMatch(lower) &&
-      (_creditCardCue.hasMatch(lower) ||
-          _mentionsNamedEntity(lower, creditAccountNames));
+  // When the caller explicitly reports `hasCreditAccounts == false`, only an
+  // unmistakable credit-liability phrase ("credit card", "cc", "statement")
+  // routes to Nudgy — never a generic `<bank> card` expense.
+  final mentionsNamedCredit = _mentionsNamedEntity(lower, creditAccountNames);
+  final explicitCreditPhrase = _explicitCreditLiabilityCue.hasMatch(lower);
+  final canBeCreditPayment = hasCreditAccounts == false
+      ? explicitCreditPhrase
+      : (explicitCreditPhrase || mentionsNamedCredit);
+  final isCreditPayment = _creditPayVerb.hasMatch(lower) && canBeCreditPayment;
   final hasFromFundingLeg =
       isCreditPayment && _hasExplicitFromFundingLeg(lower, liquidAccountNames);
   if (isCreditPayment && !hasFromFundingLeg) {
@@ -165,7 +175,7 @@ bool shouldRouteToAdvisorTools(
     final billsToCheck = hasFromFundingLeg
         ? upcomingBillNames.where((name) {
             final norm = name.trim().toLowerCase();
-            return !_creditCardCue.hasMatch(norm) &&
+            return !_explicitCreditLiabilityCue.hasMatch(norm) &&
                 !_mentionsNamedEntity(norm, creditAccountNames);
           })
         : upcomingBillNames;

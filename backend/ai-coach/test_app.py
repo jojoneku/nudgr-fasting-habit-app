@@ -786,7 +786,8 @@ class TestRespondOp:
             "2/3 daily quests done",
             "Today's steps: 8420",
             "Protein intake hits 90%+",
-            "Finance (2026-08): spent ₱18,250, budget ₱30,000",
+            "Finance (current month): spent ₱18,250, budget ₱30,000",
+            "Viewing month in UI: 2026-08",
         ):
             assert expected in sys_prompt
 

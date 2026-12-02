@@ -282,6 +282,10 @@ void main() {
         'can you add 175 maribank food?',
         'coffee 120',
         'grab 245',
+        'paid 200 birthday card gcash',
+        'paid 500 gift card',
+        'paid 300 sim card',
+        'paid 250 debit card',
       ]) {
         expect(
           shouldRouteToAdvisorTools(
@@ -295,6 +299,17 @@ void main() {
           reason: text,
         );
       }
+
+      // When a user has zero credit accounts (`hasCreditAccounts: false`),
+      // generic `<bank> card` phrasing stays on the ledger quick-log path.
+      expect(
+        shouldRouteToAdvisorTools(
+          'paid 5000 bpi card',
+          liquidAccountNames: const ['BPI'],
+          hasCreditAccounts: false,
+        ),
+        isFalse,
+      );
     });
   });
 }

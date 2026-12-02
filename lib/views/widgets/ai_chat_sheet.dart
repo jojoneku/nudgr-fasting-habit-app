@@ -614,31 +614,32 @@ class _AiChatBodyState extends State<AiChatBody> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              ListenableBuilder(
-                listenable: _presenter,
-                builder: (_, __) {
-                  final images = _presenter.pendingImages;
-                  if (images.isEmpty) return const SizedBox.shrink();
-                  final canAct = _presenter.isModelAvailable &&
-                      !_presenter.isInitializing &&
-                      !_presenter.isResponding;
-                  return Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      StagedImagesRow(
-                        images: images,
-                        onRemove: _presenter.removeAttachment,
-                      ),
-                      _StagedImageQuickIntents(
-                        enabled: canAct,
-                        intents: _presenter.imageIntentPrompts,
-                        onSelectIntent: _sendWithCaption,
-                      ),
-                    ],
-                  );
-                },
-              ),
+              if (_advisorMode)
+                ListenableBuilder(
+                  listenable: _presenter,
+                  builder: (_, __) {
+                    final images = _presenter.pendingImages;
+                    if (images.isEmpty) return const SizedBox.shrink();
+                    final canAct = _presenter.isModelAvailable &&
+                        !_presenter.isInitializing &&
+                        !_presenter.isResponding;
+                    return Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        StagedImagesRow(
+                          images: images,
+                          onRemove: _presenter.removeAttachment,
+                        ),
+                        _StagedImageQuickIntents(
+                          enabled: canAct,
+                          intents: _presenter.imageIntentPrompts,
+                          onSelectIntent: _sendWithCaption,
+                        ),
+                      ],
+                    );
+                  },
+                ),
               if (widget.aboveInput != null) widget.aboveInput!,
               ListenableBuilder(
                 listenable: _presenter,

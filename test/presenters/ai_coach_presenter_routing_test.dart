@@ -402,6 +402,85 @@ void main() {
       budget.dispose();
     });
 
+    test('nextBillDueSoon respects bill.month across year/month rollovers', () {
+      when(treasury.upcomingBills).thenReturn([
+        Bill(
+          id: 'b_feb',
+          name: 'Far Future Bill',
+          billType: BillType.utility,
+          amount: 1200,
+          dueDay: 2,
+          month: '2027-02',
+          categoryId: 'bills',
+        ),
+        Bill(
+          id: 'b_jan',
+          name: 'January Internet',
+          billType: BillType.utility,
+          amount: 1699,
+          dueDay: 2,
+          month: '2027-01',
+          categoryId: 'bills',
+        ),
+      ]);
+
+      // Dec 28, 2026: Jan 2, 2027 is 5 days away (due soon); Feb 2 is 36 days away.
+      final dec28 = AiCoachPresenter(
+        stats: stats,
+        treasury: treasury,
+        service: advisor,
+        clock: () => DateTime(2026, 12, 28),
+      )..openSession(AiCoachEntryPoint.financeAdvisor);
+      expect(dec28.starterPrompts.first, 'Mark January Internet as paid');
+      dec28.dispose();
+
+      // Dec 1, 2026: Jan 2, 2027 is 32 days away -> not due soon.
+      final dec1 = AiCoachPresenter(
+        stats: stats,
+        treasury: treasury,
+        service: advisor,
+        clock: () => DateTime(2026, 12, 1),
+      )..openSession(AiCoachEntryPoint.financeAdvisor);
+      expect(dec1.starterPrompts.first, 'What can I safely spend today?');
+      dec1.dispose();
+    });
+
+    test('omits health tools when no health presenters are wired (Web build)',
+        () async {
+      List<AiTool>? capturedTools;
+      when(advisor.adviseFinance(
+        messages: anyNamed('messages'),
+        context: anyNamed('context'),
+        profile: anyNamed('profile'),
+        historical: anyNamed('historical'),
+        tools: anyNamed('tools'),
+        route: anyNamed('route'),
+      )).thenAnswer((inv) {
+        capturedTools = inv.namedArguments[#tools] as List<AiTool>?;
+        return advisorStreamOf(const AdvisorReply(text: 'Checked.'));
+      });
+
+      final webCoach = AiCoachPresenter(
+        stats: stats,
+        treasury: treasury,
+        service: advisor,
+        toolExecutor: _ImmediateExecutor(),
+      )..openSession(AiCoachEntryPoint.financeAdvisor);
+      await webCoach.send('How am I doing?');
+      final webToolNames = capturedTools!.map((t) => t.name).toSet();
+      expect(webToolNames, contains('saveAdvisorMemory'));
+      expect(
+        webToolNames.intersection({
+          'queryHealthStatus',
+          'startFast',
+          'stopFast',
+          'logWeight',
+        }),
+        isEmpty,
+      );
+      webCoach.dispose();
+    });
+
     test('adapts starterPrompts across fasting, nutrition, stats, general', () {
       final p = AiCoachPresenter(
         stats: stats,
