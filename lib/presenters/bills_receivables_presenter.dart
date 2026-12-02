@@ -3137,6 +3137,18 @@ class BillsReceivablesPresenter extends ChangeNotifier with SafeNotifier {
       return (rewritten: <Bill>[], removedIds: removable.toList());
     }
 
+    final covered = later.map((b) => b.month).toSet();
+    final toSeed = [
+      for (final month in seededFutureBillMonths(bill.month))
+        if (!covered.contains(month)) month,
+    ];
+    // A future month that only held a one-off bill has not carried last month's
+    // recurring series in yet; seed siblings before adding [bill] there so the
+    // new recurring row doesn't mark that month as already seeded on its own.
+    for (final month in toSeed) {
+      _seedRecurringBillsInMemory(month, excludeSeriesId: bill.seriesId);
+    }
+
     final targetIds = later.where(_billIsOpen).map((b) => b.id).toSet();
     final touched = <Bill>[];
     final next = <Bill>[];
@@ -3150,9 +3162,7 @@ class BillsReceivablesPresenter extends ChangeNotifier with SafeNotifier {
       next.add(updated);
     }
 
-    final covered = later.map((b) => b.month).toSet();
-    for (final month in seededFutureBillMonths(bill.month)) {
-      if (covered.contains(month)) continue;
+    for (final month in toSeed) {
       final seed = _billForMonth(bill, month);
       touched.add(seed);
       next.add(seed);
@@ -3172,16 +3182,24 @@ class BillsReceivablesPresenter extends ChangeNotifier with SafeNotifier {
       return;
     }
 
+    final covered = later.map((r) => r.month).toSet();
+    final toSeed = [
+      for (final month in seededFutureReceivableMonths(receivable.month))
+        if (!covered.contains(month)) month,
+    ];
+    for (final month in toSeed) {
+      _seedRecurringReceivablesInMemory(
+        month,
+        excludeSeriesId: receivable.seriesId,
+      );
+    }
+
     final targetIds = later.where(_receivableIsOpen).map((r) => r.id).toSet();
     final next = [
       for (final r in _allReceivables)
         targetIds.contains(r.id) ? _rewriteReceivableFrom(r, receivable) : r,
+      for (final month in toSeed) _receivableForMonth(receivable, month),
     ];
-    final covered = later.map((r) => r.month).toSet();
-    for (final month in seededFutureReceivableMonths(receivable.month)) {
-      if (covered.contains(month)) continue;
-      next.add(_receivableForMonth(receivable, month));
-    }
     _allReceivables = next;
   }
 
@@ -3196,16 +3214,21 @@ class BillsReceivablesPresenter extends ChangeNotifier with SafeNotifier {
       return;
     }
 
+    final covered = later.map((e) => e.month).toSet();
+    final toSeed = [
+      for (final month in seededFutureExpenseMonths(expense.month))
+        if (!covered.contains(month)) month,
+    ];
+    for (final month in toSeed) {
+      _seedRecurringExpensesInMemory(month, excludeSeriesId: expense.seriesId);
+    }
+
     final targetIds = later.where(_expenseIsOpen).map((e) => e.id).toSet();
     final next = [
       for (final e in _allExpenses)
         targetIds.contains(e.id) ? _rewriteExpenseFrom(e, expense) : e,
+      for (final month in toSeed) _expenseForMonth(expense, month),
     ];
-    final covered = later.map((e) => e.month).toSet();
-    for (final month in seededFutureExpenseMonths(expense.month)) {
-      if (covered.contains(month)) continue;
-      next.add(_expenseForMonth(expense, month));
-    }
     _allExpenses = next;
   }
 
@@ -3342,28 +3365,24 @@ class BillsReceivablesPresenter extends ChangeNotifier with SafeNotifier {
         createdAt: _clock(),
       );
 
-  /// Later months that have already been seeded with recurring items. One-off
-  /// entries placed into a future month do not count as seeded — they don't
-  /// block [_autoGenerateRecurringBills] from running when that month opens.
+  /// Later months that already hold user entries, so an "all months" save of a
+  /// recurring item can seed itself into them right away.
   List<String> seededFutureBillMonths(String month) => _allBills
-      .where((b) =>
-          b.isRecurring &&
-          !_isAutoStatement(b) &&
-          _isLaterMonth(b.month, month))
+      .where((b) => !_isAutoStatement(b) && _isLaterMonth(b.month, month))
       .map((b) => b.month)
       .toSet()
       .toList()
     ..sort();
 
   List<String> seededFutureReceivableMonths(String month) => _allReceivables
-      .where((r) => r.isRecurring && _isLaterMonth(r.month, month))
+      .where((r) => _isLaterMonth(r.month, month))
       .map((r) => r.month)
       .toSet()
       .toList()
     ..sort();
 
   List<String> seededFutureExpenseMonths(String month) => _allExpenses
-      .where((e) => e.isRecurring && _isLaterMonth(e.month, month))
+      .where((e) => _isLaterMonth(e.month, month))
       .map((e) => e.month)
       .toSet()
       .toList()
