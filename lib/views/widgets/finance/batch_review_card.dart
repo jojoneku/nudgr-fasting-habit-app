@@ -371,7 +371,7 @@ class _ActionRow extends StatelessWidget {
                   for (final e in action.editable.entries)
                     ReviewFieldChip(
                       icon: _icon(e.key),
-                      label: _label(e.key),
+                      label: _label(e.key, action.call.name),
                       needed: false,
                       onTap: busy
                           ? null
@@ -402,9 +402,11 @@ class _ActionRow extends StatelessWidget {
         ProposalField.day => Icons.calendar_today_outlined,
       };
 
-  static String _label(ProposalField f) => switch (f) {
-        ProposalField.name => 'Rename',
-        ProposalField.amount => 'Change amount',
+  static String _label(ProposalField f, String tool) => switch (f) {
+        ProposalField.name =>
+          tool == 'saveAdvisorMemory' ? 'Edit text' : 'Rename',
+        ProposalField.amount =>
+          tool == 'logWeight' ? 'Change weight' : 'Change amount',
         ProposalField.account => 'Change account',
         ProposalField.category => 'Change category',
         ProposalField.date => 'Change date',
@@ -413,6 +415,7 @@ class _ActionRow extends StatelessWidget {
 
   Future<void> _editField(
       BuildContext context, ProposalField field, String key) async {
+    final tool = action.call.name;
     // Every use of [context] happens before the one await.
     final Future<Object?> asked = switch (field) {
       ProposalField.amount => showDialog<double>(
@@ -432,10 +435,15 @@ class _ActionRow extends StatelessWidget {
           for (final c in ledger.categories)
             (id: c.name, label: c.name, icon: Icons.label_outline),
         ]),
-      ProposalField.date => _pickDate(context),
+      ProposalField.date => _pickDate(
+          context,
+          allowFuture: tool != 'logWeight' && tool != 'addInstallment',
+        ),
       ProposalField.name => showDialog<String>(
           context: context,
-          builder: (_) => const _TextDialog(title: 'Name'),
+          builder: (_) => _TextDialog(
+            title: tool == 'saveAdvisorMemory' ? 'Memory' : 'Name',
+          ),
         ),
       ProposalField.day => showDialog<String>(
           context: context,
@@ -456,13 +464,17 @@ class _ActionRow extends StatelessWidget {
         builder: (_) => ReviewPickerSheet(title: title, options: options),
       );
 
-  static Future<String?> _pickDate(BuildContext context) async {
+  static Future<String?> _pickDate(
+    BuildContext context, {
+    bool allowFuture = true,
+  }) async {
     final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
     final chosen = await showDatePicker(
       context: context,
-      initialDate: now,
+      initialDate: today,
       firstDate: DateTime(now.year - 3),
-      lastDate: DateTime(now.year + 1, 12, 31),
+      lastDate: allowFuture ? DateTime(now.year + 1, 12, 31) : today,
     );
     return chosen == null ? null : DateFormat('yyyy-MM-dd').format(chosen);
   }

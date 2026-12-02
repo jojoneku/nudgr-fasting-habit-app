@@ -167,21 +167,6 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       aiCoach: _onDeviceAi,
       cloudAi: _cloudAi,
     );
-    _aiCoachPresenter = AiCoachPresenter(
-      stats: _statsPresenter,
-      fasting: _fastingPresenter,
-      nutrition: _nutritionPresenter,
-      service: _onDeviceAi,
-      treasury: _treasuryPresenter,
-      budget: _budgetPresenter,
-      installments: _installmentPresenter,
-      history: _historyPresenter,
-      ledger: _ledgerPresenter,
-      storage: _storage,
-      cloudFallback: _cloudAi,
-      toolExecutor: _treasury.financeActions,
-      telemetry: _cloudAi,
-    );
     _insightsPresenter = InsightsPresenter(
       storage: _storage,
       fasting: _fastingPresenter,
@@ -193,6 +178,24 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       activity: _activityPresenter,
       onDeviceAi: _onDeviceAi,
       cloudAi: _cloudAi,
+    );
+    _aiCoachPresenter = AiCoachPresenter(
+      stats: _statsPresenter,
+      fasting: _fastingPresenter,
+      nutrition: _nutritionPresenter,
+      quests: _questPresenter,
+      activity: _activityPresenter,
+      insights: _insightsPresenter,
+      service: _onDeviceAi,
+      treasury: _treasuryPresenter,
+      budget: _budgetPresenter,
+      installments: _installmentPresenter,
+      history: _historyPresenter,
+      ledger: _ledgerPresenter,
+      storage: _storage,
+      cloudFallback: _cloudAi,
+      toolExecutor: _treasury.financeActions,
+      telemetry: _cloudAi,
     );
     _authPresenter = AuthPresenter(
       _authService,

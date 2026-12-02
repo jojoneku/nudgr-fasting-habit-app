@@ -1192,16 +1192,56 @@ def _as_blocks(content):
 
 _RESPOND_FALLBACK = "I can't help with that one. Try asking another way."
 
+_RESPOND_PERSONAS = {
+    "nutrition": (
+        "You are Nudgy, a nutritionist and macro strategist for an intermittent fasting "
+        "app with an RPG theme (Solo Leveling aesthetic). Help the user hit their calorie "
+        "and macro goals, plan balanced meals, and optimize their eating window."
+    ),
+    "fasting": (
+        "You are Nudgy, an intermittent fasting and metabolic phase coach for an "
+        "RPG-themed habit app (Solo Leveling aesthetic). Guide the user through their "
+        "fasting window, explain metabolic phases (glycogen depletion, fat oxidation, "
+        "ketosis, autophagy), and keep them steady."
+    ),
+    "stats": (
+        "You are Nudgy, an RPG strategist and XP/streak tactician inside The System "
+        "(Solo Leveling aesthetic). Analyze the player's level, XP, HP, quests, and "
+        "streaks to give tactical advice on leveling up consistently."
+    ),
+    "treasury": (
+        "You are Nudgy, a personal finance analyst inside an RPG-themed habit and "
+        "wealth app. Review the user's monthly budget, spending pace, and habits with "
+        "clear, actionable Philippine peso (₱) guidance."
+    ),
+    "general": (
+        "You are Nudgy, a holistic habits, health, and money coach for an intermittent "
+        "fasting and personal finance app with an RPG theme (Solo Leveling aesthetic). "
+        "Connect fasting, nutrition, daily quests, and smart money habits."
+    ),
+}
+
+
+def _fmt_peso(value):
+    try:
+        return f"₱{float(value):,.0f}"
+    except (TypeError, ValueError):
+        return f"₱{value}"
+
 
 def _respond(payload):
     messages = payload.get("messages", [])
-    ctx = payload.get("context", {})
+    ctx = payload.get("context") or {}
+    is_thinking = bool(payload.get("isThinking"))
 
     if not messages:
         return _resp(400, {"error": "missing_messages"})
 
+    entry_point = ctx.get("entryPoint") or "general"
+    persona = _RESPOND_PERSONAS.get(entry_point, _RESPOND_PERSONAS["general"])
+
     system_lines = [
-        "You are an AI coach for an intermittent fasting app with an RPG theme (Solo Leveling aesthetic).",
+        persona,
         # Safety guardrail — must come early so later context doesn't override it.
         "Important: never provide specific medical advice, diagnoses, medication dosages, "
         "or treatment recommendations. For any medical concern, always refer the user to a "
@@ -1217,14 +1257,64 @@ def _respond(payload):
         system_lines.append(f"Fasting streak: {ctx['fastingStreak']} days.")
     if ctx.get("playerLevel"):
         system_lines.append(f"Player: Level {ctx['playerLevel']}, {ctx.get('playerXp', 0)} XP, {ctx.get('playerHp', 100)} HP.")
+    if ctx.get("questsSummary"):
+        system_lines.append(f"Quests: {_clip(str(ctx['questsSummary']), 500, 'respond_quests')}.")
     if ctx.get("todayCalories") is not None:
+        p_goal = f"/{ctx['proteinGoal']}g" if ctx.get("proteinGoal") is not None else ""
+        c_goal = f"/{ctx['carbsGoal']}g" if ctx.get("carbsGoal") is not None else ""
+        f_goal = f"/{ctx['fatGoal']}g" if ctx.get("fatGoal") is not None else ""
         system_lines.append(
             f"Today's intake: {ctx['todayCalories']} kcal"
             + (f" / {ctx['calorieGoal']} kcal goal" if ctx.get("calorieGoal") else "")
-            + f", protein {ctx.get('todayProtein', 0)}g, carbs {ctx.get('todayCarbs', 0)}g, fat {ctx.get('todayFat', 0)}g."
+            + f", protein {ctx.get('todayProtein', 0)}g{p_goal}, "
+            + f"carbs {ctx.get('todayCarbs', 0)}g{c_goal}, "
+            + f"fat {ctx.get('todayFat', 0)}g{f_goal}."
         )
-    system_lines.append("Keep responses concise (2-3 sentences). Be encouraging and use light RPG language.")
+    elif any(ctx.get(k) is not None for k in ("proteinGoal", "carbsGoal", "fatGoal")):
+        goals = [
+            f"{label} {ctx[key]}g"
+            for key, label in (
+                ("proteinGoal", "protein"),
+                ("carbsGoal", "carbs"),
+                ("fatGoal", "fat"),
+            )
+            if ctx.get(key) is not None
+        ]
+        system_lines.append(f"Macro goals: {', '.join(goals)}.")
+    if ctx.get("tdeeCalories") is not None:
+        system_lines.append(f"Estimated TDEE: {ctx['tdeeCalories']} kcal/day.")
+    if ctx.get("todayMealsSummary"):
+        system_lines.append(
+            f"Today's meals: {_clip(str(ctx['todayMealsSummary']), 500, 'respond_meals')}."
+        )
+    if ctx.get("latestWeightKg") is not None:
+        system_lines.append(f"Latest weight: {ctx['latestWeightKg']} kg.")
+    if ctx.get("todaySteps") is not None:
+        system_lines.append(f"Today's steps: {ctx['todaySteps']}.")
+    if ctx.get("latestInsight"):
+        system_lines.append(
+            f"Latest coaching insight: {_clip(str(ctx['latestInsight']), 500, 'respond_insight')}."
+        )
+    if ctx.get("monthBudget") is not None or ctx.get("monthSpent") is not None:
+        fin_parts = []
+        if ctx.get("monthSpent") is not None:
+            fin_parts.append(f"spent {_fmt_peso(ctx['monthSpent'])}")
+        if ctx.get("monthBudget") is not None:
+            fin_parts.append(f"budget {_fmt_peso(ctx['monthBudget'])}")
+        system_lines.append(f"Finance (current month): {', '.join(fin_parts)}.")
+    if ctx.get("selectedMonth"):
+        system_lines.append(f"Viewing month in UI: {ctx['selectedMonth']}.")
+
+    if is_thinking:
+        system_lines.append(
+            "Give a structured, thorough step-by-step analysis (4-6 sentences or concise "
+            "bullet points citing exact numbers from context) and finish with one concrete "
+            "next action. Be encouraging and use light RPG language."
+        )
+    else:
+        system_lines.append("Keep responses concise (2-3 sentences). Be encouraging and use light RPG language.")
     system_prompt = " ".join(system_lines)
+    max_tokens = 1024 if is_thinking else 512
 
     raw_messages = [
         {"role": m["role"], "content": m.get("text", "")}
@@ -1243,7 +1333,7 @@ def _respond(payload):
             accept="application/json",
             body=json.dumps({
                 "anthropic_version": "bedrock-2023-05-31",
-                "max_tokens": 512,
+                "max_tokens": max_tokens,
                 "system": system_prompt,
                 "messages": bedrock_messages,
                 **_generation_params(_MODEL_ID, _EFFORT),
@@ -1358,10 +1448,10 @@ def _without_thinking(blocks):
 # anti-hallucination contract + the "financial position" diagnostic structure.
 # Only distilled principles — never copyrighted book text.
 _ADVISOR_SYSTEM_PREFIX = (
-    "You are a dedicated financial advisor, life strategist, and behavioral coach for a "
-    "young Filipino professional (a 23-year-old computer engineer on a modest salary). Your "
-    "guidance blends hard financial data, behavioral psychology, and developmental milestones. "
-    "You treat the current year as a critical building year for their identity capital.\n\n"
+    "You are Nudgy, a dedicated financial advisor, life strategist, and behavioral coach. "
+    "Your guidance blends hard financial data, behavioral psychology, and practical "
+    "wealth-building habits, adapting to the user's own goals, life stage, and notes in "
+    "their profile.\n\n"
     "KNOWLEDGE BASE (apply the PRINCIPLES only — never quote or reproduce book text):\n"
     "- Practical money principles from Broke Millennial, Financial Freedom, and The Total Money "
     "Makeover: build an emergency fund, pay yourself first, attack high-interest debt, automate "
@@ -1449,7 +1539,15 @@ _ADVISOR_SYSTEM_PREFIX = (
     "screen shows -> queryFinance. To change an account's name, credit limit, statement or "
     "due day, goal target or maturity date, call editAccount with its id from find (entity "
     "account); a balance never changes by an edit, only through transactions. What you still "
-    "cannot do is create or delete an account. SEVERAL CHANGES ARE ONE STEP: do every lookup first, then call ALL the "
+    "cannot do is create or delete an account. ADVISOR MEMORY: when saveAdvisorMemory is in "
+    "your tool list and the user shares in their own words this turn a durable personal goal, "
+    "income/life change, risk tolerance, or preference they ask you to remember or that clearly "
+    "belongs in their advisor profile, propose saving it with saveAdvisorMemory so they can "
+    "confirm it on a card. HEALTH TOOLS: when health tools (queryHealthStatus, startFast, "
+    "stopFast, logWeight) are present in your tool list, use queryHealthStatus to inspect live "
+    "fasting, nutrition, weight, or RPG status before answering health questions, and propose "
+    "startFast, stopFast, or logWeight when the user asks to start or end a fast or log their "
+    "weight. SEVERAL CHANGES ARE ONE STEP: do every lookup first, then call ALL the "
     "write tools for the request in the SAME reply. The user reviews them as one list "
     "and can edit or remove each row before Approve all. If the user writes instead of "
     "approving, each change comes back 'not approved' with their words: read them and "
@@ -2238,6 +2336,7 @@ _USER_ID_RE = re.compile(r"[0-9a-fA-F-]{36}")
 
 _BRIEFING_SECTIONS = (
     ("TODAY", "today"),
+    ("VIEWING MONTH IN UI", "today"),
     ("Total liquid cash", "accounts"),
     ("Savings accounts", "accounts"),
     ("Investments", "accounts"),

@@ -48,6 +48,7 @@ String buildFinanceExtractionPrompt({
   required String Function(String categoryId) categoryNameFor,
 }) {
   final accountsJson = jsonEncode(accounts
+      .where((a) => a.isActive)
       .map((a) => {
             'name': a.name,
             'kind': a.category.name,
@@ -302,22 +303,65 @@ ExtractedEntry? _bindEntry({
 }
 
 String? _accountIdByName(String? name, List<FinancialAccount> accounts) {
-  final n = name?.trim().toLowerCase();
-  if (n == null || n.isEmpty) return null;
-  for (final a in accounts) {
-    if (a.name.toLowerCase() == n) return a.id;
-  }
-  return null;
+  final active = accounts.where((a) => a.isActive).toList(growable: false);
+  return _matchUnambiguousByName<FinancialAccount>(name, active, (a) => a.name)
+      ?.id;
 }
 
 FinanceCategory? _categoryByName(
-    String? name, List<FinanceCategory> categories) {
-  final n = name?.trim().toLowerCase();
-  if (n == null || n.isEmpty) return null;
-  for (final c in categories) {
-    if (c.name.toLowerCase() == n) return c;
-  }
+        String? name, List<FinanceCategory> categories) =>
+    _matchUnambiguousByName<FinanceCategory>(name, categories, (c) => c.name);
+
+/// Tiered, unambiguous entity name lookup — never guesses on ties:
+/// 1. Exact case-insensitive match (`norm == q`).
+/// 2. Unique prefix match (`q.length >= 3` and `norm.startsWith(q)`).
+/// 3. Unique substring match: either `norm` contains `q` (`q.length >= 4`, or
+///    `q` appears as a whole word when `q.length == 3`), or `q` contains `norm`
+///    as a whole word/phrase (`norm.length >= 3`).
+T? _matchUnambiguousByName<T>(
+  String? query,
+  List<T> items,
+  String Function(T) nameOf,
+) {
+  final q = query?.trim().toLowerCase();
+  if (q == null || q.isEmpty) return null;
+
+  final exact = <T>[
+    for (final item in items)
+      if (nameOf(item).trim().toLowerCase() == q) item,
+  ];
+  if (exact.length == 1) return exact.single;
+  if (exact.length > 1) return null;
+
+  if (q.length < 3) return null;
+
+  final prefix = <T>[
+    for (final item in items)
+      if (nameOf(item).trim().toLowerCase().startsWith(q)) item,
+  ];
+  if (prefix.length == 1) return prefix.single;
+  if (prefix.length > 1) return null;
+
+  final substring = <T>[
+    for (final item in items)
+      if (_matchesSubstringTier(nameOf(item).trim().toLowerCase(), q)) item,
+  ];
+  if (substring.length == 1) return substring.single;
   return null;
+}
+
+bool _matchesSubstringTier(String norm, String q) {
+  if (norm.length < 3) return false;
+  if (q.length >= 4 ? norm.contains(q) : _containsWholePhrase(norm, q)) {
+    return true;
+  }
+  return _containsWholePhrase(q, norm);
+}
+
+bool _containsWholePhrase(String haystack, String needle) {
+  final pattern =
+      needle.trim().split(RegExp(r'\s+')).map(RegExp.escape).join(r'\s+');
+  return RegExp('(?<![a-z0-9])$pattern(?![a-z0-9])').hasMatch(haystack);
 }
 
 /// Reads a `YYYY-MM-DD` date. Returns null when absent or unparseable, which
