@@ -7,7 +7,10 @@ import 'package:intermittent_fasting/models/finance/budgeted_expense.dart';
 import 'package:intermittent_fasting/models/finance/finance_category.dart';
 import 'package:intermittent_fasting/models/finance/financial_account.dart';
 import 'package:intermittent_fasting/presenters/bills_receivables_presenter.dart';
+import 'package:intermittent_fasting/utils/finance_format.dart';
+import 'package:intermittent_fasting/views/treasury/bills/saved_elsewhere_toast.dart';
 import 'package:intermittent_fasting/views/treasury/shared/category_chips.dart';
+import 'package:intermittent_fasting/views/treasury/shared/month_year_picker.dart';
 import 'package:intermittent_fasting/views/treasury/shared/recurring_scope_field.dart';
 import 'package:intermittent_fasting/views/treasury/shared/sheet_fields.dart';
 import 'package:intermittent_fasting/views/widgets/system/system.dart';
@@ -46,6 +49,7 @@ class _AddBudgetedExpenseSheetState extends State<AddBudgetedExpenseSheet> {
   final _noteController = TextEditingController();
 
   SetAsideType _budgetedType = SetAsideType.other;
+  late String _month;
   String? _selectedCategoryId;
   String? _selectedAccountId;
   String? _selectedDestinationId;
@@ -57,13 +61,15 @@ class _AddBudgetedExpenseSheetState extends State<AddBudgetedExpenseSheet> {
   /// carrying forward.
   RecurringScope _scope = RecurringScope.thisAndFuture;
 
-  /// Later months the scope switch would touch, snapshotted once (Rule 1).
-  late final int _futureMonthCount;
+  /// Later months the scope switch would touch, recounted only when [_month]
+  /// changes (Rule 1).
+  int _futureMonthCount = 0;
 
   @override
   void initState() {
     super.initState();
     final e = widget.existing;
+    _month = e?.month ?? widget.presenter.selectedMonth;
     if (e != null) {
       _nameController.text = e.name;
       _amountController.text = e.allocatedAmount.toStringAsFixed(2);
@@ -76,7 +82,7 @@ class _AddBudgetedExpenseSheetState extends State<AddBudgetedExpenseSheet> {
       _recurrenceType = e.recurrenceType ?? RecurrenceType.monthly;
     }
     _futureMonthCount = widget.presenter.futureExpenseReach(
-      month: e?.month ?? widget.presenter.selectedMonth,
+      month: _month,
       existing: e,
     );
   }
@@ -87,8 +93,11 @@ class _AddBudgetedExpenseSheetState extends State<AddBudgetedExpenseSheet> {
 
   bool get _dropsFutureMonths => !_isRecurring && _wasRecurring;
 
+  bool get _moved =>
+      widget.existing != null && widget.existing!.month != _month;
+
   bool get _showScopeField =>
-      (_isRecurring || _wasRecurring) && _futureMonthCount > 0;
+      !_moved && (_isRecurring || _wasRecurring) && _futureMonthCount > 0;
 
   /// The "More options" fold opens on its own when a field inside has a
   /// value, so editing a set-aside never hides its category or note.
@@ -116,6 +125,19 @@ class _AddBudgetedExpenseSheetState extends State<AddBudgetedExpenseSheet> {
     super.dispose();
   }
 
+  Future<void> _pickMonth() async {
+    final picked = await showMonthYearPicker(context, monthKey: _month);
+    if (picked != null) {
+      setState(() {
+        _month = picked;
+        _futureMonthCount = widget.presenter.futureExpenseReach(
+          month: picked,
+          existing: widget.existing,
+        );
+      });
+    }
+  }
+
   Future<void> _submit() async {
     if (!_formKey.currentState!.validate()) return;
     setState(() => _isSubmitting = true);
@@ -128,7 +150,7 @@ class _AddBudgetedExpenseSheetState extends State<AddBudgetedExpenseSheet> {
         id: id,
         name: _nameController.text.trim(),
         budgetedType: _budgetedType,
-        month: e?.month ?? widget.presenter.selectedMonth,
+        month: _month,
         allocatedAmount: amount,
         categoryId: _selectedCategoryId ?? '',
         note: _noteController.text.trim().isEmpty
@@ -158,7 +180,10 @@ class _AddBudgetedExpenseSheetState extends State<AddBudgetedExpenseSheet> {
         await widget.presenter
             .addBudgetedExpense(expense, applyToFuture: applyToFuture);
       }
-      if (mounted) Navigator.pop(context);
+      if (!mounted) return;
+      showSavedElsewhereToast(context,
+          presenter: widget.presenter, month: _month, noun: 'Set-aside');
+      Navigator.pop(context);
     } finally {
       if (mounted) setState(() => _isSubmitting = false);
     }
@@ -242,21 +267,48 @@ class _AddBudgetedExpenseSheetState extends State<AddBudgetedExpenseSheet> {
             ),
           ),
           const SizedBox(height: 12),
-          SheetLabeledField(
-            label: 'Allocated Amount',
-            child: TextFormField(
-              controller: _amountController,
-              decoration: sheetFieldDecoration(context,
-                  prefixText: '₱ ', emphasize: true),
-              keyboardType:
-                  const TextInputType.numberWithOptions(decimal: true),
-              textInputAction: TextInputAction.next,
-              validator: (v) {
-                final p = double.tryParse(v ?? '');
-                if (p == null || p <= 0) return 'Must be > 0';
-                return null;
-              },
-            ),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: SheetLabeledField(
+                  label: 'Allocated Amount',
+                  child: TextFormField(
+                    controller: _amountController,
+                    decoration: sheetFieldDecoration(context,
+                        prefixText: '₱ ', emphasize: true),
+                    keyboardType:
+                        const TextInputType.numberWithOptions(decimal: true),
+                    textInputAction: TextInputAction.next,
+                    validator: (v) {
+                      final p = double.tryParse(v ?? '');
+                      if (p == null || p <= 0) return 'Must be > 0';
+                      return null;
+                    },
+                  ),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: SheetLabeledField(
+                  label: 'Month',
+                  child: SheetPickerBox(
+                    key: const ValueKey('setAside.month'),
+                    onTap: _pickMonth,
+                    trailingIcon: Icons.calendar_today_outlined,
+                    child: Text(
+                      monthLabel(_month),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: Theme.of(context).colorScheme.onSurface,
+                        fontSize: 14,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
           ),
           const SizedBox(height: 12),
           SheetLabeledField(
@@ -373,7 +425,7 @@ class _AddBudgetedExpenseSheetState extends State<AddBudgetedExpenseSheet> {
             const SizedBox(height: 12),
             RecurringScopeField(
               futureMonthCount: _futureMonthCount,
-              month: widget.existing?.month ?? widget.presenter.selectedMonth,
+              month: _month,
               value: _scope,
               noun: 'allocation',
               removesFutureMonths: _dropsFutureMonths,
