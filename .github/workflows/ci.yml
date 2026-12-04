@@ -197,7 +197,7 @@ jobs:
         if: steps.changes.outputs.changed == 'true'
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: '21'
           cache: gradle
 
       - uses: subosito/flutter-action@v2
@@ -344,7 +344,7 @@ jobs:
         if: steps.changes.outputs.changed == 'true'
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: '21'
           # Cache ~/.gradle (keyed on gradle files) so release APK builds reuse
           # downloaded deps and the build cache instead of starting cold.
           cache: gradle
