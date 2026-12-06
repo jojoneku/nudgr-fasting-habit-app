@@ -2941,8 +2941,9 @@ class FinanceActionsExecutor extends ChangeNotifier
           totalAmount: p.amount,
           monthlyAmount: double.parse(monthly.toStringAsFixed(2)),
           totalMonths: p.months,
+          // A plan on a sub-limit starts on its card's cycle.
           startMonth: calculateInstallmentStartMonth(
-            p.account,
+            billingAccountOf(p.account, ledger.accounts),
             p.date,
             deferralMonths: 0,
           ),

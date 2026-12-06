@@ -111,6 +111,13 @@ class Bill {
   bool get isAutoStatement =>
       billType == BillType.creditCard && paymentNote == autoStatementNote;
 
+  /// The id a generated statement for [accountId] due in [month] gets. Fixed
+  /// per card and month, so two devices that both generate it write the SAME
+  /// row instead of two rows that de-duplication then has to choose between
+  /// (and, choosing differently on each device, deleted both).
+  static String autoStatementIdFor(String accountId, String month) =>
+      'autostmt_${accountId}_$month';
+
   factory Bill.fromJson(Map<String, dynamic> json) {
     return Bill(
       // Null-tolerant: a corrupt cloud row (missing amount/dueDay/etc.) loads

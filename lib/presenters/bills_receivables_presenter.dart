@@ -1629,8 +1629,10 @@ class BillsReceivablesPresenter extends ChangeNotifier with SafeNotifier {
   /// with the paid check while the statement holding it was still open, which
   /// read as the same debt twice: once "paid" here, once owed there.
   InstallmentStatementStatus? installmentStatementStatus(Installment inst) {
-    final account =
-        _ledger.accounts.where((a) => a.id == inst.accountId).firstOrNull;
+    final accounts = _ledger.accounts;
+    final own = accounts.where((a) => a.id == inst.accountId).firstOrNull;
+    // A plan on a sub-limit is billed on its card's statement.
+    final account = own == null ? null : billingAccountOf(own, accounts);
     if (account == null || !account.hasBillingCycle) return null;
     final billed = inst.paidCount(_ledger.allTransactions);
     final total = inst.totalMonths;
@@ -3590,9 +3592,11 @@ class BillsReceivablesPresenter extends ChangeNotifier with SafeNotifier {
   ///
   ///   - Current month: billed once today has reached the close.
   ///   - Past months (from just after the oldest stored statement, and always
-  ///     the previous month): billed only while the payment is not yet past
-  ///     due. A past-due cycle's unpaid balance is carried into the newer
-  ///     statement, so billing it as well would count the same debt twice.
+  ///     the previous month): billed while the payment is not yet past due,
+  ///     or while a past-due cycle is still the card's latest closed one —
+  ///     see [_pastCycleBillable]. Once a newer statement exists, a past-due
+  ///     cycle's unpaid balance rides on it, so billing the old cycle as well
+  ///     would count the same debt twice.
   ///
   /// This used to backfill past months with a ₱0 "review me" placeholder
   /// whenever the card owed something TODAY. Today's balance says nothing about
@@ -3608,12 +3612,20 @@ class BillsReceivablesPresenter extends ChangeNotifier with SafeNotifier {
     // ── Sweep the ₱0 placeholders the old backfill left behind. An unpaid,
     // untransacted auto-statement for nothing is never a record the user acted
     // on; it only made the card read as "due".
+    //
+    // Also any open, untransacted auto-statement of a SUB-LIMIT: it has no
+    // statement of its own (its months bill on the card's), so one generated
+    // before the account became a sub-limit is a duplicate of the card's.
+    final subLimitIds = {
+      for (final a in _ledger.accounts)
+        if (a.isSubLimit) a.id,
+    };
     final beforeSweep = _allBills.length;
     _allBills = _allBills
         .where((b) => !(_isAutoStatement(b) &&
             !b.isPaid &&
             b.transactionId == null &&
-            b.amount <= 0))
+            (b.amount <= 0 || subLimitIds.contains(b.accountId))))
         .toList();
     if (_allBills.length != beforeSweep) changed = true;
 
@@ -3648,9 +3660,14 @@ class BillsReceivablesPresenter extends ChangeNotifier with SafeNotifier {
         covered.add(key);
       }
     }
+    // Pick the keeper the same way on every device: the deterministic id
+    // first, then the lowest id. Walking the list in storage order let two
+    // devices each keep their OWN copy and tombstone the other's, so a sync
+    // deleted the statement on both (BPI Madness, Dec 2026).
+    final removable = _allBills.where(isRemovableAuto).toList()
+      ..sort(_compareStatementKeepers);
     final duplicateIds = <String>{};
-    for (final b in _allBills) {
-      if (!isRemovableAuto(b)) continue;
+    for (final b in removable) {
       final key = billKey(b);
       if (key == null) continue;
       if (covered.contains(key)) {
@@ -3714,30 +3731,22 @@ class BillsReceivablesPresenter extends ChangeNotifier with SafeNotifier {
         // older cycles are never revisited, and a statement already settled
         // is left exactly as the user paid it.
         final closed = !(isCurrentMonth && today.isBefore(cycle.close));
-        final pastDue = !isCurrentMonth && cycle.due.isBefore(today);
-        if (closed &&
-            !pastDue &&
-            !_cycleSettled(a.id, dueMonth,
-                legacyMonth:
-                    !isCurrentMonth && dueMonth != month ? month : null)) {
+        final billable =
+            closed && (isCurrentMonth || _pastCycleBillable(a, cycle, today));
+        if (billable && !_cycleSettled(a.id, dueMonth)) {
           await _billInstallmentCharges(a, cycle);
         }
 
         // If the user deleted/dismissed this statement, do not regenerate it.
         if (_dismissedAutoStatementKeys.contains('${a.id}|$dueMonth')) continue;
 
-        // Legacy guard (pre due-month fix): a shifted card's past cycle may
-        // still carry its settled statement under the cycle month itself.
-        // Recognise it so backfill doesn't bill a cycle the user already
-        // handled a second time.
-        if (!isCurrentMonth && dueMonth != month) {
-          final legacyCovers = _allBills.any((b) =>
-              _isAutoStatement(b) &&
-              b.accountId == a.id &&
-              b.month == month &&
-              (b.isPaid || b.transactionId != null));
-          if (legacyCovers) continue;
-        }
+        // (A "legacy" guard used to sit here: it skipped a shifted card's past
+        // cycle when a settled auto-statement was filed under the cycle month.
+        // But the PREVIOUS cycle's statement is filed under that month by
+        // design — closes Oct 15, due Nov 4, month 2026-11 — so once it was
+        // paid, the Nov 15 cycle was never billed after Dec 1. Statements
+        // filed the old way all predate July 2026 and lie far outside the
+        // window that can still be billed, so the guard is gone.)
 
         // The user already tracks this card's statement for the due month (a
         // hand-keyed statement, or a recurring credit-card bill). Generating on
@@ -3759,11 +3768,9 @@ class BillsReceivablesPresenter extends ChangeNotifier with SafeNotifier {
             b.month == dueMonth);
         if (userBillCoversCard) continue;
 
-        // Current month: the statement does not exist until it closes.
-        if (isCurrentMonth && today.isBefore(cycle.close)) continue;
-        // Past months: a cycle already past due is not backfilled — whatever
-        // it left unpaid rides on the newer statement.
-        if (!isCurrentMonth && cycle.due.isBefore(today)) continue;
+        // Current month: the statement does not exist until it closes. Past
+        // months: see [_pastCycleBillable].
+        if (!billable) continue;
 
         // Bill the balance as of the cycle's CLOSE date. Installment months
         // due this cycle are already in it — charged onto the card above —
@@ -3797,7 +3804,7 @@ class BillsReceivablesPresenter extends ChangeNotifier with SafeNotifier {
         _allBills = [
           ..._allBills,
           Bill(
-            id: _generateId(),
+            id: Bill.autoStatementIdFor(a.id, dueMonth),
             name: '${a.name} statement',
             billType: BillType.creditCard,
             amount: amount,
@@ -3822,19 +3829,55 @@ class BillsReceivablesPresenter extends ChangeNotifier with SafeNotifier {
 
   /// True when the statement for [accountId]'s cycle due in [dueMonth] was
   /// already settled — paid, or paid through a linked entry — by an
-  /// auto-statement or a hand-keyed credit-card bill, or (for a past shifted
-  /// cycle, as in the generator's legacy guard) by an auto-statement filed
-  /// under the cycle's own [legacyMonth]. Such a cycle gets no installment
-  /// charges posted after the fact: the user paid it as it stood.
-  bool _cycleSettled(String accountId, String dueMonth,
-          {String? legacyMonth}) =>
-      _allBills.any((b) =>
-          b.accountId == accountId &&
-          (b.isPaid || b.transactionId != null) &&
-          ((b.billType == BillType.creditCard && b.month == dueMonth) ||
-              (legacyMonth != null &&
-                  _isAutoStatement(b) &&
-                  b.month == legacyMonth)));
+  /// auto-statement or a hand-keyed credit-card bill. Such a cycle gets no
+  /// installment charges posted after the fact: the user paid it as it stood.
+  bool _cycleSettled(String accountId, String dueMonth) => _allBills.any((b) =>
+      b.accountId == accountId &&
+      (b.isPaid || b.transactionId != null) &&
+      b.billType == BillType.creditCard &&
+      b.month == dueMonth);
+
+  /// Whether a cycle that closed in a PAST month can still be billed:
+  ///
+  ///   - its payment is not yet past due, or
+  ///   - it is past due but still the card's LATEST closed cycle — the next
+  ///     one has not closed yet — and the card was billed before.
+  ///
+  /// A past-due cycle used to be skipped outright, on the grounds that what
+  /// it left unpaid rides on the newer statement. That only holds once a newer
+  /// statement exists. Until the next close there is none, so a statement
+  /// that failed to generate in time (a sync conflict deleted it, or the app
+  /// was not opened between close and due) stayed missing — and with it the
+  /// installment months due that cycle — while the bank's bill was real and
+  /// overdue. Now it comes back, late, until the next close takes over.
+  ///
+  /// "Billed before" (an older statement for the card on file) keeps a first
+  /// run quiet: a card added today has no record of what it owed at a close
+  /// weeks ago, and an overdue statement made up from today's balance would be
+  /// a guess.
+  bool _pastCycleBillable(
+      FinancialAccount a, CreditCycle cycle, DateTime today) {
+    if (!cycle.due.isBefore(today)) return true;
+    final next = a.cycleClosingIn(cycle.close.year, cycle.close.month + 1);
+    if (next == null || !today.isBefore(next.close)) return false;
+    final dueMonth = cycle.dueMonthKey;
+    return _allBills.any((b) =>
+        b.accountId == a.id &&
+        b.billType == BillType.creditCard &&
+        b.month.compareTo(dueMonth) < 0);
+  }
+
+  /// Orders duplicate auto-statements so the one to KEEP comes first, the
+  /// same on every device: the deterministic [Bill.autoStatementIdFor] wins,
+  /// then the lowest id.
+  static int _compareStatementKeepers(Bill x, Bill y) {
+    final xd = x.accountId != null &&
+        x.id == Bill.autoStatementIdFor(x.accountId!, x.month);
+    final yd = y.accountId != null &&
+        y.id == Bill.autoStatementIdFor(y.accountId!, y.month);
+    if (xd != yd) return xd ? -1 : 1;
+    return x.id.compareTo(y.id);
+  }
 
   /// Set when a generator run had to skip installment charges because the
   /// ledger was still loading; the ledger's next notify re-runs it.
@@ -3869,10 +3912,18 @@ class BillsReceivablesPresenter extends ChangeNotifier with SafeNotifier {
     // A purchase record that lost its flag counts as a billed month and would
     // stop its plan from being billed; put the flag back before counting.
     await _ledger.repairInstallmentPurchaseFlags(plans);
+    // The card's own plans, and those of its sub-limits: a sub-limit holds
+    // its plans' unbilled months against its own limit, but each month is
+    // billed here, on the card's statement.
+    final billedHere = {
+      account.id,
+      for (final a in _ledger.accounts)
+        if (a.isSubLimit && a.billedWithAccountId == account.id) a.id,
+    };
     final onCard = plans
         .where((i) =>
             i.isActive &&
-            i.accountId == account.id &&
+            billedHere.contains(i.accountId) &&
             installmentChargesDueAt(account, i, cycle) > 0)
         .toList();
     if (onCard.isEmpty) return;
@@ -3903,6 +3954,7 @@ class BillsReceivablesPresenter extends ChangeNotifier with SafeNotifier {
         charges.add(plan.chargeRecord(
           recordId: id,
           number: number,
+          accountId: account.id,
           date: close,
           month: toMonthKey(close),
           categoryId: plan.categoryId ?? kInstallmentCategoryId,
@@ -3981,6 +4033,14 @@ class BillsReceivablesPresenter extends ChangeNotifier with SafeNotifier {
       if (u >= 0.5) parts.add('${(u * 100).round()} % used');
       parts.add('${formatPeso((card.availableCredit ?? 0).clamp(0, limit))} '
           'of ${formatPeso(limit)} available');
+    }
+    if (card.isSubLimit) {
+      // No statement of its own: its months appear on the card's.
+      final billing = billingAccountOf(card, _ledger.accounts);
+      parts.add(billing.id == card.id
+          ? 'card not found'
+          : 'billed with ${billing.name}');
+      return parts.join(' · ');
     }
     if (card.statementDay != null) {
       parts.add('statement ${ordinalDay(card.statementDay!)}');

@@ -164,6 +164,14 @@ class FinancialAccount {
   final double? financeChargeRate; // monthly NOMINAL rate, e.g. 0.03 = 3%
   final String? creditBrand; // preset key, e.g. 'bpi_rewards'; null = manual
 
+  /// Credit only: makes this account a SUB-LIMIT of the card with this id — a
+  /// second limit on the same physical card, such as BPI's installment-only
+  /// "Madness" limit. Its installment plans hold their unbilled months against
+  /// THIS account's [creditLimit], but each month is billed on the card's
+  /// statement, so it has no billing cycle or statement of its own (see
+  /// [hasBillingCycle]). Null for an ordinary account.
+  final String? billedWithAccountId;
+
   /// What this account's installment plans will still bill: remaining months
   /// × monthly amount, summed over its active plans — add-on interest
   /// included, since that is what issuers hold against the limit.
@@ -202,6 +210,7 @@ class FinancialAccount {
     this.minimumFixedAmount,
     this.financeChargeRate,
     this.creditBrand,
+    this.billedWithAccountId,
     this.unbilledInstallments = 0.0,
     DateTime? updatedAt,
   }) : updatedAt = updatedAt ?? DateTime.fromMillisecondsSinceEpoch(0);
@@ -232,10 +241,18 @@ class FinancialAccount {
       category == AccountCategory.creditLine ||
       category == AccountCategory.bnpl;
 
+  /// A second limit on another card, billed on that card's statement — see
+  /// [billedWithAccountId].
+  bool get isSubLimit => isLiability && billedWithAccountId != null;
+
   /// True when the account can be billed: it knows when the statement closes
   /// and when payment falls due (a fixed day or a days-after-close offset).
+  ///
+  /// Never for a [isSubLimit]: it has no statement of its own. Its plans run
+  /// on the card's cycle — resolve that card with `billingAccountOf`.
   bool get hasBillingCycle =>
       isLiability &&
+      !isSubLimit &&
       statementDay != null &&
       (paymentDueDay != null || dueDaysAfterStatement != null);
 
@@ -344,6 +361,7 @@ class FinancialAccount {
       minimumFixedAmount: (json['minimumFixedAmount'] as num?)?.toDouble(),
       financeChargeRate: (json['financeChargeRate'] as num?)?.toDouble(),
       creditBrand: json['creditBrand'] as String?,
+      billedWithAccountId: json['billedWithAccountId'] as String?,
       // `unbilledInstallments` is derived from the live plans, never read
       // back: older builds stored it, one write behind the plans, and trusting
       // that copy double-counted on a cold start.
@@ -377,6 +395,8 @@ class FinancialAccount {
         'minimumFixedAmount': minimumFixedAmount,
         'financeChargeRate': financeChargeRate,
         'creditBrand': creditBrand,
+        if (billedWithAccountId != null)
+          'billedWithAccountId': billedWithAccountId,
         // No `unbilledInstallments`: derived, see the field.
         'updatedAt': updatedAt.toIso8601String(),
       };
@@ -409,6 +429,8 @@ class FinancialAccount {
     Object? minimumFixedAmount = _kUnset,
     double? financeChargeRate,
     String? creditBrand,
+    // Sentinel-guarded: turning a sub-limit back into its own card clears it.
+    Object? billedWithAccountId = _kUnset,
     double? unbilledInstallments,
     DateTime? updatedAt,
   }) {
@@ -449,6 +471,9 @@ class FinancialAccount {
           : minimumFixedAmount as double?,
       financeChargeRate: financeChargeRate ?? this.financeChargeRate,
       creditBrand: creditBrand ?? this.creditBrand,
+      billedWithAccountId: identical(billedWithAccountId, _kUnset)
+          ? this.billedWithAccountId
+          : billedWithAccountId as String?,
       unbilledInstallments: unbilledInstallments ?? this.unbilledInstallments,
       updatedAt: updatedAt ?? this.updatedAt,
     );
