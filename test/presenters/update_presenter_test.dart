@@ -1,5 +1,7 @@
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:intermittent_fasting/presenters/update_presenter.dart';
 import 'package:intermittent_fasting/services/local_storage_service.dart';
@@ -230,6 +232,46 @@ void main() {
       // without a hash. Throwing here would break the version-check banner for
       // a user who cannot self-update anyway.
       expect(UpdateManifest.fromJson(json(sha: null)).apkSha256, isNull);
+    });
+  });
+
+  group('UpdateService.installApkFile (session installer channel)', () {
+    const channel = MethodChannel('com.nudgr.app/ota_installer');
+
+    tearDown(() {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, null);
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    test('commits APK through native session installer on Android', () async {
+      TestWidgetsFlutterBinding.ensureInitialized();
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      String? installedPath;
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (call) async {
+        if (call.method == 'installApk') {
+          installedPath = (call.arguments as Map)['path'] as String?;
+          return null;
+        }
+        return null;
+      });
+
+      final err = await UpdateService.installApkFile('/updates/nudgr.apk');
+      expect(err, isNull);
+      expect(installedPath, '/updates/nudgr.apk');
+    });
+
+    test('surfaces native session installer error message', () async {
+      TestWidgetsFlutterBinding.ensureInitialized();
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (call) async {
+        return "Allow 'Install unknown apps' for Nudgr, then tap Install again.";
+      });
+
+      final err = await UpdateService.installApkFile('/updates/nudgr.apk');
+      expect(err, contains('Install unknown apps'));
     });
   });
 }

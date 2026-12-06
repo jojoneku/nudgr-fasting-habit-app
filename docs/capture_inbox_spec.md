@@ -136,17 +136,28 @@ first-log-of-the-day XP applies once. Approve and Decline award nothing.
   30 days so a re-post does not return; approved rows are kept 7 days for
   Undo and history.
 - A failed persist on drain pushes the raw captures back to the native queue.
-- Android 13+ marks notification access for a sideloaded app as a restricted
-  setting; the disclosure sheet explains the extra step.
-- The listener dies with the process. A swipe from Recents on MIUI is a
-  force-stop, after which the system does not bind the listener again on its
-  own — captures stop until access is toggled or the phone restarts. The
-  listener keeps an in-process `connected` flag (false in a fresh process
-  until the system binds it); `refreshAccess` reads it on load and on every
-  resume and, when access is granted and capture is on but the flag is off,
-  asks for a rebind itself (`requestRebind`, plus the component off/on flip
-  OEMs need) and re-reads the flag after `rebindSettle`. The flag still off,
-  or `lastConnectedAt` older than 24 h, shows *Reconnect* in Settings.
+- Android 13+ marks notification access for a non-session sideloaded app as a
+  restricted setting; the disclosure sheet explains the extra step. OTA
+  self-updates install via `PackageInstaller.Session` (`ApkSessionInstaller.kt`
+  + `UPDATE_PACKAGES_WITHOUT_USER_ACTION`) rather than legacy `ACTION_VIEW`
+  file intents, preserving installer provenance so updates do not re-trigger
+  *Restricted settings* or reset Notification access.
+- The listener dies with the process (OTA package replacement, reboot, or an
+  OEM task-killer force-stop). Three layers recover it:
+  1. `CaptureRecoveryReceiver` listens for `MY_PACKAGE_REPLACED` and
+     `BOOT_COMPLETED`, waits for package registration to settle, and invokes
+     `CaptureRebinder.ensureBound` so the listener reconnects in the background
+     without waiting for the user to open Nudgr.
+  2. `CaptureRebinder` tries a clean `NotificationListenerService.requestRebind`
+     first and falls back to a settled component disable/enable toggle only if
+     still unbound, avoiding unnecessary `PackageManager` churn on Android 14+.
+  3. `onListenerConnected` scans `activeNotifications` so any allowlisted
+     pushes still in the status bar shade from the brief disconnect window are
+     queued immediately (deduped by the fingerprint ring), and `refreshAndDrain`
+     awaits rebind before draining on resume.
+- If Notification access is ever revoked or `listenerLooksAsleep` is true,
+  `CaptureInboxPresenter.needsAttention` highlights the Ledger `Inbox` pill
+  with an alert badge and `CaptureInboxView` offers *Reconnect* directly.
 - Two accounts on one phone: the device queue is drained into the signed-in
   user's scoped inbox; rows sync so a sign-out wipe does not lose them.
 

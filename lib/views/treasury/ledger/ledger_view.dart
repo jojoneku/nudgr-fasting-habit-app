@@ -963,6 +963,8 @@ class _LedgerControlsRow extends StatelessWidget {
 
 /// `Inbox · n` — the Capture Inbox entry (Plan 070). Hidden while capture is
 /// off and nothing is pending, so a user who never turned it on never sees it.
+/// Shows an attention state when capture is on and Notification access is off
+/// or the listener is disconnected.
 class _InboxPill extends StatelessWidget {
   final CaptureInboxPresenter presenter;
   const _InboxPill({required this.presenter});
@@ -974,12 +976,14 @@ class _InboxPill extends StatelessWidget {
       listenable: presenter,
       builder: (context, _) {
         if (!presenter.hasPresence) return const SizedBox.shrink();
+        final attention = presenter.needsAttention;
+        final active = presenter.hasPending;
         final count = presenter.pendingCount;
-        final active = count > 0;
-        final accent = cs.primary;
+        final accent = attention ? cs.error : cs.primary;
+        final highlighted = attention || active;
         return Semantics(
           button: true,
-          label: 'Capture inbox, $count waiting',
+          label: presenter.inboxSemanticsLabel,
           child: GestureDetector(
             onTap: () {
               HapticFeedback.selectionClick();
@@ -991,24 +995,31 @@ class _InboxPill extends StatelessWidget {
               height: kControlPillHeight,
               padding: const EdgeInsets.symmetric(horizontal: 12),
               decoration: BoxDecoration(
-                color: active
+                color: highlighted
                     ? accent.withValues(alpha: 0.15)
                     : cs.surfaceContainerLow,
                 borderRadius: BorderRadius.circular(999),
-                border: Border.all(color: active ? accent : cs.outlineVariant),
+                border: Border.all(
+                  color: highlighted ? accent : cs.outlineVariant,
+                ),
               ),
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Icon(Icons.move_to_inbox_outlined,
-                      size: 15, color: active ? accent : cs.onSurfaceVariant),
+                  Icon(
+                    attention
+                        ? Icons.notification_important_outlined
+                        : Icons.move_to_inbox_outlined,
+                    size: 15,
+                    color: highlighted ? accent : cs.onSurfaceVariant,
+                  ),
                   const SizedBox(width: 6),
                   Text(
                     'Inbox',
                     style: TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.w700,
-                      color: active ? accent : cs.onSurfaceVariant,
+                      color: highlighted ? accent : cs.onSurfaceVariant,
                     ),
                   ),
                   if (active) ...[
@@ -1025,8 +1036,18 @@ class _InboxPill extends StatelessWidget {
                         style: TextStyle(
                           fontSize: 10.5,
                           fontWeight: FontWeight.w800,
-                          color: cs.onPrimary,
+                          color: attention ? cs.onError : cs.onPrimary,
                         ),
+                      ),
+                    ),
+                  ] else if (attention) ...[
+                    const SizedBox(width: 6),
+                    Container(
+                      width: 7,
+                      height: 7,
+                      decoration: BoxDecoration(
+                        color: cs.error,
+                        shape: BoxShape.circle,
                       ),
                     ),
                   ],

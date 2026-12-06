@@ -6,7 +6,6 @@ import 'package:flutter/services.dart'
     show MethodChannel, MissingPluginException, PlatformException;
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_timezone/flutter_timezone.dart';
-import 'package:open_filex/open_filex.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:timezone/timezone.dart' as tz;
 import 'package:timezone/data/latest_all.dart' as tz;
@@ -14,6 +13,7 @@ import 'package:intl/intl.dart';
 import '../models/alarm_notification.dart';
 import '../models/quest.dart';
 import 'storage_service.dart';
+import 'update_service.dart';
 
 @pragma('vm:entry-point')
 void notificationTapBackground(NotificationResponse notificationResponse) {
@@ -36,9 +36,8 @@ bool _handleInstallApkPayload(String? payload) {
   }
   final path =
       payload.substring(NotificationService.installApkPayloadPrefix.length);
-  OpenFilex.open(path).then((result) {
-    debugPrint(
-        'NotificationService: install tap → ${result.type} ${result.message}');
+  UpdateService.installApkFile(path).then((error) {
+    debugPrint('NotificationService: install tap → ${error ?? "ok"}');
   }).catchError((e) {
     debugPrint('NotificationService: install tap failed: $e');
   });

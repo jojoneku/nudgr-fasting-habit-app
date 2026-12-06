@@ -28,8 +28,35 @@ class TransactionNotificationListener : NotificationListenerService() {
         try {
             CaptureQueue.init(this)
             CaptureQueue.lastConnectedAt = System.currentTimeMillis()
+            backfillActiveNotifications()
         } catch (e: Throwable) {
             Log.w(TAG, "onListenerConnected failed: ${e.javaClass.simpleName}")
+        }
+    }
+
+    /**
+     * Scans notifications currently sitting in the status bar shade when the
+     * listener (re)connects. Covers the brief window during an OTA update or a
+     * recovered battery kill: any allowlisted transaction notification still in
+     * the shade enters [CaptureQueue], while anything already captured is
+     * skipped by the fingerprint ring.
+     */
+    private fun backfillActiveNotifications() {
+        if (CaptureQueue.allowlist().isEmpty()) return
+        val active = try {
+            activeNotifications
+        } catch (e: Throwable) {
+            Log.w(TAG, "activeNotifications unavailable: ${e.javaClass.simpleName}")
+            return
+        } ?: return
+        active.sortedBy { it?.postTime ?: 0L }.forEach { sbn ->
+            if (sbn != null) {
+                try {
+                    handle(sbn)
+                } catch (e: Throwable) {
+                    Log.w(TAG, "backfill skipped for ${sbn.packageName}: ${e.javaClass.simpleName}")
+                }
+            }
         }
     }
 
@@ -58,6 +85,7 @@ class TransactionNotificationListener : NotificationListenerService() {
         if (pkg == packageName) return
         val now = System.currentTimeMillis()
         CaptureQueue.init(this)
+        CaptureQueue.lastConnectedAt = now
 
         // Every posting app is remembered by label so the user can pick it as a
         // source later. Nothing else about it is stored.
@@ -80,6 +108,10 @@ class TransactionNotificationListener : NotificationListenerService() {
         val text = extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()
             ?.takeIf { it.isNotBlank() }
             ?: extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()
+                ?.takeIf { it.isNotBlank() }
+            ?: extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)
+                ?.mapNotNull { it?.toString()?.trim()?.takeIf(String::isNotEmpty) }
+                ?.joinToString(" ")
             ?: ""
         if (text.isBlank()) return
 

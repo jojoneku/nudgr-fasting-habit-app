@@ -26,7 +26,10 @@ const _gcash = 'com.globe.gcash.android';
 class _Bridge implements CaptureBridgeService {
   bool supported = true;
   bool granted = true;
+  bool connected = true;
+  DateTime? connectedAt;
   List<RawCapture> queue = [];
+  List<RawCapture> shadeOnConnect = [];
   @override
   bool get isSupported => supported;
   @override
@@ -34,9 +37,17 @@ class _Bridge implements CaptureBridgeService {
   @override
   Future<void> openAccessSettings() async {}
   @override
-  Future<bool> isConnected() async => true;
+  Future<bool> isConnected() async => connected;
   @override
-  Future<void> requestRebind() async {}
+  Future<void> requestRebind() async {
+    connected = true;
+    connectedAt = DateTime.now();
+    if (shadeOnConnect.isNotEmpty) {
+      queue = [...queue, ...shadeOnConnect];
+      shadeOnConnect = [];
+    }
+  }
+
   @override
   Future<void> setAllowlist(
     Set<String> packages, {
@@ -54,7 +65,7 @@ class _Bridge implements CaptureBridgeService {
   @override
   Future<List<RecentApp>> recentApps() async => const [];
   @override
-  Future<DateTime?> lastConnectedAt() async => null;
+  Future<DateTime?> lastConnectedAt() async => connectedAt;
 }
 
 RawCapture _raw(String text) => RawCapture(
@@ -159,6 +170,26 @@ void main() {
   testWidgets('nothing pending shows the quiet empty state', (tester) async {
     await pump(tester);
     expect(find.text('Nothing to review'), findsOneWidget);
+  });
+
+  testWidgets('asleep listener shows Reconnect and drains backfilled rows',
+      (tester) async {
+    bridge.connectedAt = DateTime.now().subtract(const Duration(hours: 30));
+    final (_, presenter) = await pump(tester);
+
+    expect(find.text('Listener looks asleep'), findsOneWidget);
+    expect(find.text('Reconnect'), findsOneWidget);
+
+    bridge.shadeOnConnect = [_raw('You have paid PHP 120.00 to FOOD HUB.')];
+    await tester.runAsync(() async {
+      await tester.tap(find.text('Reconnect'));
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    });
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(presenter.listenerLooksAsleep, isFalse);
+    expect(find.text('FOOD HUB'), findsOneWidget);
   });
 
   testWidgets('a row missing a category disables Approve and names it',
