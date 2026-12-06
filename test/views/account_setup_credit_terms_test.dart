@@ -196,6 +196,9 @@ void main() {
     // gets through and used to be saved as "no limit" with no warning.
     await tester.ensureVisible(creditLimitField());
     await tester.enterText(creditLimitField(), '.');
+    // Let the field's own scroll-to-caret finish, or it scrolls back over
+    // the Save button after tapVisible brought it into view.
+    await tester.pumpAndSettle();
     await tapVisible(tester, find.text('Save'));
 
     expect(find.text('Enter a valid number'), findsOneWidget);
@@ -222,5 +225,40 @@ void main() {
 
     expect(find.text(accountDeleteMessage(card)), findsOneWidget);
     expect(find.textContaining('cannot be undone'), findsNothing);
+  });
+
+  testWidgets(
+      'Bills with makes a sub-limit: the card terms hide and it is saved',
+      (tester) async {
+    await pumpForm(tester, line);
+    expect(find.text('PAYMENT DUE'), findsOneWidget);
+
+    await tapVisible(tester, find.byKey(const ValueKey('account.billedWith')));
+    await tester.tap(find.text('Rewards Card').last);
+    await tester.pumpAndSettle();
+
+    // Statement, due date, minimum and rate are the card's now.
+    expect(find.text('PAYMENT DUE'), findsNothing);
+    expect(find.text('MINIMUM PAYMENT'), findsNothing);
+
+    await tapVisible(tester, find.text('Save'));
+
+    final saved = lastSaved('cl1');
+    expect(saved.billedWithAccountId, 'cc1');
+    expect(saved.isSubLimit, isTrue);
+    expect(saved.hasBillingCycle, isFalse);
+  });
+
+  testWidgets('a card with a sub-limit is not offered Bills with itself',
+      (tester) async {
+    when(mockStorage.loadAccounts()).thenAnswer((_) async => [
+          card,
+          line.copyWith(billedWithAccountId: 'cc1'),
+        ]);
+    await pumpForm(tester, card);
+
+    // Rewards Card already carries a sub-limit, so it cannot become one.
+    expect(find.byKey(const ValueKey('account.billedWith')), findsNothing);
+    expect(find.text('PAYMENT DUE'), findsOneWidget);
   });
 }

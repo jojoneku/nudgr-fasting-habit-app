@@ -65,6 +65,13 @@ class _AccountSetupViewState extends State<AccountSetupView> {
 
   /// Plan 072: the lender posts charges when an order is received.
   bool _postsOnReceipt = false;
+
+  /// The card this account is a sub-limit of, or null for its own statement.
+  String? _billedWithAccountId;
+
+  /// The cards it can be a sub-limit of, read once when the form opens.
+  late final List<FinancialAccount> _billedWithOptions =
+      widget.presenter.billedWithOptions(accountId: widget.existing?.id);
   bool _isSubmitting = false;
 
   /// The parent this account belongs to. When editing an existing sub-account
@@ -132,6 +139,10 @@ class _AccountSetupViewState extends State<AccountSetupView> {
         _creditLimitController.text = existing.creditLimit!.toStringAsFixed(2);
       }
       _postsOnReceipt = existing.postsOnReceipt;
+      // Only a card still offered: the picker cannot show one that is not.
+      final billedWith = existing.billedWithAccountId;
+      _billedWithAccountId =
+          _billedWithOptions.any((a) => a.id == billedWith) ? billedWith : null;
       if (existing.financeChargeRate != null) {
         // Stored as a fraction (0.03); edited as a percent (3).
         _financeRateController.text =
@@ -258,6 +269,7 @@ class _AccountSetupViewState extends State<AccountSetupView> {
                 : null,
         creditBrand: _isCredit ? _creditBrand : null,
         postsOnReceipt: _isCredit && _postsOnReceipt,
+        billedWithAccountId: _isCredit ? _billedWithAccountId : null,
       );
 
       if (widget.existing != null) {
@@ -421,6 +433,10 @@ class _AccountSetupViewState extends State<AccountSetupView> {
             onBrandChanged: _applyBrand,
             postsOnReceipt: _postsOnReceipt,
             onPostsOnReceiptChanged: (v) => setState(() => _postsOnReceipt = v),
+            billedWithOptions: _billedWithOptions,
+            billedWithAccountId: _billedWithAccountId,
+            onBilledWithChanged: (id) =>
+                setState(() => _billedWithAccountId = id),
             isGoal: _isGoal,
             isTimeDeposit: _isTimeDeposit,
             isCustodian: _isCustodian,
@@ -479,6 +495,9 @@ class _AccountSetupForm extends StatelessWidget {
   final ValueChanged<String?> onBrandChanged;
   final bool postsOnReceipt;
   final ValueChanged<bool> onPostsOnReceiptChanged;
+  final List<FinancialAccount> billedWithOptions;
+  final String? billedWithAccountId;
+  final ValueChanged<String?> onBilledWithChanged;
   final bool isGoal;
   final bool isTimeDeposit;
   final bool isCustodian;
@@ -535,6 +554,9 @@ class _AccountSetupForm extends StatelessWidget {
     required this.onBrandChanged,
     required this.postsOnReceipt,
     required this.onPostsOnReceiptChanged,
+    required this.billedWithOptions,
+    required this.billedWithAccountId,
+    required this.onBilledWithChanged,
     required this.isGoal,
     required this.isTimeDeposit,
     required this.isCustodian,
@@ -711,6 +733,9 @@ class _AccountSetupForm extends StatelessWidget {
                 onBrandChanged: onBrandChanged,
                 postsOnReceipt: postsOnReceipt,
                 onPostsOnReceiptChanged: onPostsOnReceiptChanged,
+                billedWithOptions: billedWithOptions,
+                billedWithAccountId: billedWithAccountId,
+                onBilledWithChanged: onBilledWithChanged,
               ),
               const SizedBox(height: 12),
             ],
@@ -1005,6 +1030,9 @@ class _CreditDetailsCard extends StatelessWidget {
   final ValueChanged<String?> onBrandChanged;
   final bool postsOnReceipt;
   final ValueChanged<bool> onPostsOnReceiptChanged;
+  final List<FinancialAccount> billedWithOptions;
+  final String? billedWithAccountId;
+  final ValueChanged<String?> onBilledWithChanged;
 
   const _CreditDetailsCard({
     required this.creditLimitController,
@@ -1025,7 +1053,12 @@ class _CreditDetailsCard extends StatelessWidget {
     required this.onBrandChanged,
     required this.postsOnReceipt,
     required this.onPostsOnReceiptChanged,
+    required this.billedWithOptions,
+    required this.billedWithAccountId,
+    required this.onBilledWithChanged,
   });
+
+  bool get _isSubLimit => billedWithAccountId != null;
 
   @override
   Widget build(BuildContext context) {
@@ -1081,114 +1114,148 @@ class _CreditDetailsCard extends StatelessWidget {
               ),
             ),
           ),
-          const SizedBox(height: 12),
-          SheetLabeledField(
-            label: 'Payment due',
-            child: _FullWidthSegments<bool>(
-              selected: dueAfterStatement,
-              onChanged: onDueModeChanged,
-              segments: _dueModeSegments,
-            ),
-          ),
-          const SizedBox(height: 12),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(
-                child: _DayNumberDropdown(
-                  label: 'Statement day',
-                  value: statementDay,
-                  onChanged: onStatementDayChanged,
-                ),
+          if (billedWithOptions.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            // A second limit on the same card, e.g. BPI's installment-only
+            // "Madness" limit: no statement of its own.
+            SheetLabeledField(
+              label: 'Bills with (optional)',
+              child: DropdownButtonFormField<String?>(
+                key: const ValueKey('account.billedWith'),
+                initialValue: billedWithAccountId,
+                isExpanded: true,
+                decoration: sheetFieldDecoration(
+                  context,
+                  helperText: _billedWithHelp,
+                ).copyWith(helperMaxLines: 3),
+                items: [
+                  DropdownMenuItem<String?>(
+                    value: null,
+                    child: Text('— Its own statement —',
+                        style: TextStyle(color: cs.onSurfaceVariant)),
+                  ),
+                  ...billedWithOptions.map(
+                    (a) => DropdownMenuItem<String?>(
+                        value: a.id,
+                        child: Text(a.name, overflow: TextOverflow.ellipsis)),
+                  ),
+                ],
+                onChanged: onBilledWithChanged,
               ),
-              const SizedBox(width: 12),
-              Expanded(
-                // Keyed per mode: the two pickers hold different numbers, and
-                // a shared FormField state would carry one into the other.
-                child: dueAfterStatement
-                    ? _DayNumberDropdown(
-                        key: const ValueKey('due-days-after'),
-                        label: 'Due after',
-                        value: dueDaysAfterStatement,
-                        max: kMaxDueDaysAfterStatement,
-                        itemLabel: _daysAfterLabel,
-                        onChanged: onDueDaysAfterStatementChanged,
-                      )
-                    : _DayNumberDropdown(
-                        key: const ValueKey('due-day-of-month'),
-                        label: 'Due day',
-                        value: paymentDueDay,
-                        onChanged: onPaymentDueDayChanged,
-                      ),
-              ),
-            ],
-          ),
-          if (dueAfterStatement) ...[
-            const SizedBox(height: 6),
-            Text(
-              _dueAfterStatementHelp,
-              style: theme.textTheme.bodySmall
-                  ?.copyWith(color: cs.onSurfaceVariant),
             ),
           ],
-          const SizedBox(height: 12),
-          SheetLabeledField(
-            label: 'Minimum payment',
-            child: _FullWidthSegments<CreditMinimumRule>(
-              selected: minimumRule,
-              onChanged: onMinimumRuleChanged,
-              segments: _minimumRuleSegments,
-            ),
-          ),
-          if (isFixedMinimum) ...[
+          // A sub-limit's statement, due date, minimum and rate are the
+          // card's, so there is nothing to set here.
+          if (!_isSubLimit) ...[
             const SizedBox(height: 12),
             SheetLabeledField(
-              label: 'Minimum amount',
+              label: 'Payment due',
+              child: _FullWidthSegments<bool>(
+                selected: dueAfterStatement,
+                onChanged: onDueModeChanged,
+                segments: _dueModeSegments,
+              ),
+            ),
+            const SizedBox(height: 12),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  child: _DayNumberDropdown(
+                    label: 'Statement day',
+                    value: statementDay,
+                    onChanged: onStatementDayChanged,
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  // Keyed per mode: the two pickers hold different numbers, and
+                  // a shared FormField state would carry one into the other.
+                  child: dueAfterStatement
+                      ? _DayNumberDropdown(
+                          key: const ValueKey('due-days-after'),
+                          label: 'Due after',
+                          value: dueDaysAfterStatement,
+                          max: kMaxDueDaysAfterStatement,
+                          itemLabel: _daysAfterLabel,
+                          onChanged: onDueDaysAfterStatementChanged,
+                        )
+                      : _DayNumberDropdown(
+                          key: const ValueKey('due-day-of-month'),
+                          label: 'Due day',
+                          value: paymentDueDay,
+                          onChanged: onPaymentDueDayChanged,
+                        ),
+                ),
+              ],
+            ),
+            if (dueAfterStatement) ...[
+              const SizedBox(height: 6),
+              Text(
+                _dueAfterStatementHelp,
+                style: theme.textTheme.bodySmall
+                    ?.copyWith(color: cs.onSurfaceVariant),
+              ),
+            ],
+            const SizedBox(height: 12),
+            SheetLabeledField(
+              label: 'Minimum payment',
+              child: _FullWidthSegments<CreditMinimumRule>(
+                selected: minimumRule,
+                onChanged: onMinimumRuleChanged,
+                segments: _minimumRuleSegments,
+              ),
+            ),
+            if (isFixedMinimum) ...[
+              const SizedBox(height: 12),
+              SheetLabeledField(
+                label: 'Minimum amount',
+                child: TextFormField(
+                  controller: minimumFixedController,
+                  keyboardType:
+                      const TextInputType.numberWithOptions(decimal: true),
+                  inputFormatters: amountInputFormatters,
+                  decoration: sheetFieldDecoration(
+                    context,
+                    prefixText: '₱ ',
+                    helperText: 'e.g. a monthly installment',
+                  ),
+                  validator: positiveAmountValidator,
+                ),
+              ),
+            ],
+            const SizedBox(height: 12),
+            SheetLabeledField(
+              label: 'Monthly finance rate',
               child: TextFormField(
-                controller: minimumFixedController,
+                controller: financeRateController,
                 keyboardType:
                     const TextInputType.numberWithOptions(decimal: true),
                 inputFormatters: amountInputFormatters,
                 decoration: sheetFieldDecoration(
                   context,
-                  prefixText: '₱ ',
-                  helperText: 'e.g. a monthly installment',
+                  suffixText: '% / mo',
+                  helperText: 'Interest on unpaid balance (BSP cap 3%)',
                 ),
-                validator: positiveAmountValidator,
+              ),
+            ),
+            const SizedBox(height: 4),
+            // Plan 072: Shopee PayLater style lenders bill an order when it is
+            // received, so its purchases get a received date.
+            SwitchListTile(
+              key: const ValueKey('account.postsOnReceipt'),
+              contentPadding: EdgeInsets.zero,
+              value: postsOnReceipt,
+              onChanged: onPostsOnReceiptChanged,
+              title: const Text('Charges post when the order is received'),
+              subtitle: Text(
+                'For Shopee PayLater, Lazada PayLater and similar. Lets you '
+                'set a received date so an order lands on the right statement.',
+                style: theme.textTheme.bodySmall
+                    ?.copyWith(color: cs.onSurfaceVariant),
               ),
             ),
           ],
-          const SizedBox(height: 12),
-          SheetLabeledField(
-            label: 'Monthly finance rate',
-            child: TextFormField(
-              controller: financeRateController,
-              keyboardType:
-                  const TextInputType.numberWithOptions(decimal: true),
-              inputFormatters: amountInputFormatters,
-              decoration: sheetFieldDecoration(
-                context,
-                suffixText: '% / mo',
-                helperText: 'Interest on unpaid balance (BSP cap 3%)',
-              ),
-            ),
-          ),
-          const SizedBox(height: 4),
-          // Plan 072: Shopee PayLater style lenders bill an order when it is
-          // received, so its purchases get a received date.
-          SwitchListTile(
-            key: const ValueKey('account.postsOnReceipt'),
-            contentPadding: EdgeInsets.zero,
-            value: postsOnReceipt,
-            onChanged: onPostsOnReceiptChanged,
-            title: const Text('Charges post when the order is received'),
-            subtitle: Text(
-              'For Shopee PayLater, Lazada PayLater and similar. Lets you '
-              'set a received date so an order lands on the right statement.',
-              style: theme.textTheme.bodySmall
-                  ?.copyWith(color: cs.onSurfaceVariant),
-            ),
-          ),
         ],
       ),
     );
@@ -1210,6 +1277,11 @@ const _minimumRuleSegments =
   (value: CreditMinimumRule.fixedAmount, label: 'Fixed amount', icon: null),
   (value: CreditMinimumRule.payInFull, label: 'Pay in full', icon: null),
 ];
+
+const _billedWithHelp =
+    'For a separate limit on the same card, like BPI Madness. Its '
+    'installments use this limit; each month is billed on that card\'s '
+    'statement.';
 
 const _dueAfterStatementHelp =
     'Some issuers count days from the statement, e.g. due 15 days after.';

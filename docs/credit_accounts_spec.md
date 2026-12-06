@@ -365,6 +365,18 @@ mobile, a dialog on web — modelled on the issuer's own bill screen:
 
 ---
 
+### 12.10 Sub-limits (a second limit on the same card)
+
+Some cards carry a second limit, such as BPI's installment-only "Madness" limit: for example ₱75,000 regular and ₱75,000 Madness, with one bill from the bank.
+
+- **Model.** `FinancialAccount.billedWithAccountId` names the card. A sub-limit is a credit account of its own, with its own `creditLimit`. It has no billing cycle (`hasBillingCycle` is false) and so no statements.
+- **Limits stay separate.** A plan on the sub-limit holds its unbilled months against the sub-limit (`unbilledInstallments` on the sub-limit). The card's limit does not see that hold.
+- **One bill.** At the card's close, the generator bills each due month of the sub-limit's plans onto the CARD (`instchg_<plan>_<n>`, `accountId` = the card). The month then sits on the card's balance and on its statement.
+- **Cycle math.** Every "which statement, due when" question for a plan asks `billingAccountOf(account, accounts)`: the card for a sub-limit, else the account. Start months, due dates, the installment row's statement link and the next-month projection all use it.
+- **Clean-up.** An open, untransacted auto-statement on a sub-limit is swept (one from before it became a sub-limit). Paid ones stay as history.
+- **Form.** Mobile: "Bills with (optional)" on the credit details card. It lists active cards with their own statement, not the account itself. A card that already has a sub-limit is not offered the field. When set, the statement, due, minimum and rate fields hide. Web keeps the stored value on save but has no picker yet.
+- **Sync.** `kFinanceDataVersion` 2. An older build that dropped the field would give the sub-limit its own statements again.
+
 ### Sources (verify on implementation)
 - BPI Credit Card Rates and Fees — https://www.bpi.com.ph/personal/cards/credit-cards/rates-and-fees
 - BPI Sample Interest Calculation — https://www.bpi.com.ph/personal/cards/credit-cards/sample-interest-calculation

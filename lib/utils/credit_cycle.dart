@@ -148,6 +148,24 @@ int installmentChargesDueAt(
   return statements < plan.totalMonths ? statements : plan.totalMonths;
 }
 
+/// The account whose statement bills [a]'s charges. For a sub-limit
+/// ([FinancialAccount.isSubLimit]) that is its card, found in [accounts];
+/// for any other account, or a sub-limit whose card is gone, [a] itself.
+///
+/// Anything that asks "which cycle, which statement" for an installment plan
+/// must ask it of this account, not of the plan's own account: a plan on a
+/// sub-limit holds that limit but is billed, and dated, by the card.
+FinancialAccount billingAccountOf(
+  FinancialAccount a,
+  Iterable<FinancialAccount> accounts,
+) {
+  if (!a.isSubLimit) return a;
+  return accounts
+          .where((c) => c.id == a.billedWithAccountId && !c.isSubLimit)
+          .firstOrNull ??
+      a;
+}
+
 /// Account-level conveniences. Null when [a] has no billing cycle configured.
 extension CreditCycleAccount on FinancialAccount {
   /// The cycle closing in [year]/[month] for this account.

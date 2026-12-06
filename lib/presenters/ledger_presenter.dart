@@ -2090,8 +2090,10 @@ class LedgerPresenter extends ChangeNotifier with SafeNotifier {
             totalMonths: months,
             // A received date (Plan 072) decides the statement the plan
             // starts on, as the lender bills it.
-            startMonth:
-                calculateInstallmentStartMonth(account, postedDate ?? date),
+            // A plan on a sub-limit starts on its card's cycle.
+            startMonth: calculateInstallmentStartMonth(
+                account == null ? null : billingAccountOf(account, _accounts),
+                postedDate ?? date),
             purchaseDate: date,
             postedDate: postedDate,
             interestRate: interestRate,
@@ -2329,7 +2331,9 @@ class LedgerPresenter extends ChangeNotifier with SafeNotifier {
       // A month set by hand (or waiting for review) does not follow the
       // purchase date (Plan 068).
       startMonth: scheduleMoved && !_startMonthPinned(plan)
-          ? calculateInstallmentStartMonth(account, after,
+          ? calculateInstallmentStartMonth(
+              account == null ? null : billingAccountOf(account, _accounts),
+              after,
               deferralMonths: plan.deferralMonths)
           : plan.startMonth,
       purchaseDate: date,

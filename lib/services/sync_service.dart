@@ -70,7 +70,10 @@ class _RemoteRow {
 ///
 /// 1 — `TransactionRecord.isInstallment`, `Installment.interestRate` /
 ///     `deferralMonths` / `purchaseDate`, and every finance field before them.
-const int kFinanceDataVersion = 1;
+/// 2 — `FinancialAccount.billedWithAccountId` (credit sub-limits). An older
+///     build that dropped it would turn a sub-limit back into a card with its
+///     own statements.
+const int kFinanceDataVersion = 2;
 
 class SyncService {
   final SupabaseClient _supabase;

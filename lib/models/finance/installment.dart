@@ -165,11 +165,14 @@ class Installment {
     required String month,
     required String categoryId,
     double? amount,
+    // The card the month is billed on, when it is not the plan's own account
+    // (a plan on a sub-limit bills on its card).
+    String? accountId,
   }) =>
       TransactionRecord(
         id: recordId,
         date: date,
-        accountId: accountId,
+        accountId: accountId ?? this.accountId,
         categoryId: categoryId,
         amount: amount ?? monthlyAmount,
         type: TransactionType.outflow,

@@ -1629,8 +1629,10 @@ class BillsReceivablesPresenter extends ChangeNotifier with SafeNotifier {
   /// with the paid check while the statement holding it was still open, which
   /// read as the same debt twice: once "paid" here, once owed there.
   InstallmentStatementStatus? installmentStatementStatus(Installment inst) {
-    final account =
-        _ledger.accounts.where((a) => a.id == inst.accountId).firstOrNull;
+    final accounts = _ledger.accounts;
+    final own = accounts.where((a) => a.id == inst.accountId).firstOrNull;
+    // A plan on a sub-limit is billed on its card's statement.
+    final account = own == null ? null : billingAccountOf(own, accounts);
     if (account == null || !account.hasBillingCycle) return null;
     final billed = inst.paidCount(_ledger.allTransactions);
     final total = inst.totalMonths;
@@ -3610,12 +3612,20 @@ class BillsReceivablesPresenter extends ChangeNotifier with SafeNotifier {
     // ── Sweep the ₱0 placeholders the old backfill left behind. An unpaid,
     // untransacted auto-statement for nothing is never a record the user acted
     // on; it only made the card read as "due".
+    //
+    // Also any open, untransacted auto-statement of a SUB-LIMIT: it has no
+    // statement of its own (its months bill on the card's), so one generated
+    // before the account became a sub-limit is a duplicate of the card's.
+    final subLimitIds = {
+      for (final a in _ledger.accounts)
+        if (a.isSubLimit) a.id,
+    };
     final beforeSweep = _allBills.length;
     _allBills = _allBills
         .where((b) => !(_isAutoStatement(b) &&
             !b.isPaid &&
             b.transactionId == null &&
-            b.amount <= 0))
+            (b.amount <= 0 || subLimitIds.contains(b.accountId))))
         .toList();
     if (_allBills.length != beforeSweep) changed = true;
 
@@ -3902,10 +3912,18 @@ class BillsReceivablesPresenter extends ChangeNotifier with SafeNotifier {
     // A purchase record that lost its flag counts as a billed month and would
     // stop its plan from being billed; put the flag back before counting.
     await _ledger.repairInstallmentPurchaseFlags(plans);
+    // The card's own plans, and those of its sub-limits: a sub-limit holds
+    // its plans' unbilled months against its own limit, but each month is
+    // billed here, on the card's statement.
+    final billedHere = {
+      account.id,
+      for (final a in _ledger.accounts)
+        if (a.isSubLimit && a.billedWithAccountId == account.id) a.id,
+    };
     final onCard = plans
         .where((i) =>
             i.isActive &&
-            i.accountId == account.id &&
+            billedHere.contains(i.accountId) &&
             installmentChargesDueAt(account, i, cycle) > 0)
         .toList();
     if (onCard.isEmpty) return;
@@ -3936,6 +3954,7 @@ class BillsReceivablesPresenter extends ChangeNotifier with SafeNotifier {
         charges.add(plan.chargeRecord(
           recordId: id,
           number: number,
+          accountId: account.id,
           date: close,
           month: toMonthKey(close),
           categoryId: plan.categoryId ?? kInstallmentCategoryId,
@@ -4014,6 +4033,14 @@ class BillsReceivablesPresenter extends ChangeNotifier with SafeNotifier {
       if (u >= 0.5) parts.add('${(u * 100).round()} % used');
       parts.add('${formatPeso((card.availableCredit ?? 0).clamp(0, limit))} '
           'of ${formatPeso(limit)} available');
+    }
+    if (card.isSubLimit) {
+      // No statement of its own: its months appear on the card's.
+      final billing = billingAccountOf(card, _ledger.accounts);
+      parts.add(billing.id == card.id
+          ? 'card not found'
+          : 'billed with ${billing.name}');
+      return parts.join(' · ');
     }
     if (card.statementDay != null) {
       parts.add('statement ${ordinalDay(card.statementDay!)}');
