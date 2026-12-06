@@ -13,6 +13,15 @@ distributed via `manifest.json`.
 
 ## [Unreleased]
 
+## [1.1.131] - 2026-12-06
+
+### Added
+- sub-limits billed on their card's statement (BPI Madness)
+
+### Fixed
+- stop credit statements going missing after a sync or a paid prior cycle
+- preserve notification listener across OTA updates and surface disconnects
+
 ## [1.1.130] - 2026-12-04
 
 ### Added
@@ -1144,7 +1153,7 @@ distributed via `manifest.json`.
 - narrow on-device step SPN match to documented phone prefix
 - merge on-device step labels so Health Connect relabels don't drop data
 
-[Unreleased]: https://github.com/jojoneku/nudgr-fasting-habit-app/compare/v1.1.130...HEAD
+[Unreleased]: https://github.com/jojoneku/nudgr-fasting-habit-app/compare/v1.1.131...HEAD
 [1.1.0]: https://github.com/jojoneku/nudgr-fasting-habit-app/releases/tag/v1.1.0
 [1.1.1]: https://github.com/jojoneku/nudgr-fasting-habit-app/releases/tag/v1.1.1
 [1.1.2]: https://github.com/jojoneku/nudgr-fasting-habit-app/releases/tag/v1.1.2
@@ -1276,3 +1285,4 @@ distributed via `manifest.json`.
 [1.1.128]: https://github.com/jojoneku/nudgr-fasting-habit-app/releases/tag/v1.1.128
 [1.1.129]: https://github.com/jojoneku/nudgr-fasting-habit-app/releases/tag/v1.1.129
 [1.1.130]: https://github.com/jojoneku/nudgr-fasting-habit-app/releases/tag/v1.1.130
+[1.1.131]: https://github.com/jojoneku/nudgr-fasting-habit-app/releases/tag/v1.1.131
