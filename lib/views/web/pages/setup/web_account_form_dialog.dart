@@ -321,6 +321,10 @@ class _WebAccountFormDialogState extends State<WebAccountFormDialog> {
         creditBrand: _isCredit ? _creditBrand : null,
         // The web form has no switch for this yet (Plan 072): keep it.
         postsOnReceipt: _isCredit && (widget.existing?.postsOnReceipt ?? false),
+        // No sub-limit picker on web yet: keep what the phone set, or saving
+        // here would turn a sub-limit back into a card with its own bills.
+        billedWithAccountId:
+            _isCredit ? widget.existing?.billedWithAccountId : null,
       );
 
       if (widget.existing != null) {

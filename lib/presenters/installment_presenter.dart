@@ -244,11 +244,7 @@ class InstallmentPresenter extends ChangeNotifier with SafeNotifier {
   /// the card automatically when its statement closes and paid by paying the
   /// statement — there is nothing to mark paid on the row itself.
   bool billsOnStatement(Installment inst) =>
-      accounts
-          .where((a) => a.id == inst.accountId)
-          .firstOrNull
-          ?.hasBillingCycle ??
-      false;
+      _billingAccountById(inst.accountId)?.hasBillingCycle ?? false;
 
   /// Whether the row offers "Mark paid": only a plan on a card without a
   /// billing cycle (a BNPL with no statement), only once the plan has reached
@@ -394,7 +390,7 @@ class InstallmentPresenter extends ChangeNotifier with SafeNotifier {
   /// [month] reads another month without paging the tab there.
   DateTime? dueDate(Installment inst, {String? month}) {
     final dueMonth = month ?? _selectedMonth;
-    final account = accounts.where((a) => a.id == inst.accountId).firstOrNull;
+    final account = _billingAccountById(inst.accountId);
     if (account == null) return null;
     final parts = dueMonth.split('-');
     if (parts.length != 2) return null;
@@ -444,7 +440,7 @@ class InstallmentPresenter extends ChangeNotifier with SafeNotifier {
     int deferralMonths = 0,
   }) =>
       calculateInstallmentStartMonth(
-        _accountById(accountId),
+        _billingAccountById(accountId),
         purchaseDate,
         deferralMonths: deferralMonths,
       );
@@ -457,7 +453,7 @@ class InstallmentPresenter extends ChangeNotifier with SafeNotifier {
     int deferralMonths = 0,
   }) =>
       installmentCycleExplanation(
-        _accountById(accountId),
+        _billingAccountById(accountId),
         purchaseDate,
         deferralMonths: deferralMonths,
       );
@@ -576,7 +572,7 @@ class InstallmentPresenter extends ChangeNotifier with SafeNotifier {
   /// month; a plan with a billed month is flagged without the button.
   InstallmentReview reviewPlan(Installment input) {
     final draft = _normalized(input);
-    final account = _accountById(draft.accountId);
+    final account = _billingAccountById(draft.accountId);
     final start = DateTime.parse('${draft.startMonth}-01');
     final cycle = account != null && account.hasBillingCycle
         ? _cycleDueIn(account, start.year, start.month)
@@ -635,7 +631,7 @@ class InstallmentPresenter extends ChangeNotifier with SafeNotifier {
   /// The month the card's cycle gives [p], or null when its card has no
   /// cycle or the plan has no purchase date.
   String? _computedStartMonth(Installment p) {
-    final account = _accountById(p.accountId);
+    final account = _billingAccountById(p.accountId);
     // A received date (Plan 072) is when the lender posted the purchase, so
     // the first statement follows it.
     final bought = p.postedDate ?? p.purchaseDate;
@@ -819,7 +815,7 @@ class InstallmentPresenter extends ChangeNotifier with SafeNotifier {
     required int deferralMonths,
     required String startMonth,
   }) {
-    final account = _accountById(accountId);
+    final account = _billingAccountById(accountId);
     if (account == null || !account.hasBillingCycle) return null;
     final computed = calculateInstallmentStartMonth(account, purchaseDate,
         deferralMonths: deferralMonths);
@@ -1075,6 +1071,14 @@ class InstallmentPresenter extends ChangeNotifier with SafeNotifier {
 
   FinancialAccount? _accountById(String? id) =>
       id == null ? null : accounts.where((a) => a.id == id).firstOrNull;
+
+  /// The account whose cycle bills a plan on account [id]: its card, for a
+  /// sub-limit, else the account itself. Every "which statement, due when"
+  /// question goes through here (see [billingAccountOf]).
+  FinancialAccount? _billingAccountById(String? id) {
+    final own = _accountById(id);
+    return own == null ? null : billingAccountOf(own, _ledger.accounts);
+  }
 
   /// The cycle of [account] whose payment falls due in [year]/[month], or
   /// null when none does.

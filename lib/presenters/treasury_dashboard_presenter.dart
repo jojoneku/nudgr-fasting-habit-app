@@ -749,6 +749,20 @@ class TreasuryDashboardPresenter extends ChangeNotifier with SafeNotifier {
   List<FinancialAccount> get liabilityAccounts =>
       _accounts.where((a) => a.isActive && a.isLiability).toList();
 
+  /// The cards a credit account can be a sub-limit of (the account form's
+  /// "Bills with" picker): active credit accounts with a statement of their
+  /// own, other than [accountId] itself. A card that already has a sub-limit
+  /// cannot become one — a limit billed on a limit has no statement to land
+  /// on.
+  List<FinancialAccount> billedWithOptions({String? accountId}) {
+    final hasSubLimits = accountId != null &&
+        _accounts.any((a) => a.billedWithAccountId == accountId);
+    if (hasSubLimits) return const [];
+    return _accounts
+        .where((a) => a.isActive && a.hasBillingCycle && a.id != accountId)
+        .toList();
+  }
+
   /// Credit accounts (cards / lines / BNPL) for the dedicated Credit section.
   /// Same set as [liabilityAccounts] today; named for the section that renders
   /// remaining limit + current payable per row.
@@ -864,6 +878,20 @@ class TreasuryDashboardPresenter extends ChangeNotifier with SafeNotifier {
   /// no bill, and the card's balance had no visible home at all.
   ({String label, bool warning})? creditCycleNote(FinancialAccount a) {
     if (!a.isLiability) return null;
+    if (a.isSubLimit) {
+      // No statement of its own: say where its months are billed instead of
+      // warning that it lacks a statement day.
+      final card = billingAccountOf(a, _accounts);
+      return card.id == a.id
+          ? (
+              label: 'Its card is gone — set the card it bills with',
+              warning: true
+            )
+          : (
+              label: 'Installments billed on the ${card.name} statement',
+              warning: false
+            );
+    }
     final cycle = a.cycleContaining(_clock());
     if (cycle == null) {
       return (
@@ -2370,9 +2398,13 @@ class TreasuryDashboardPresenter extends ChangeNotifier with SafeNotifier {
         for (var k = -1; k <= 1; k++)
           a.cycleClosingIn(current.year, current.month + k)!,
       ].where((c) => today.isBefore(c.close)).toList();
-      final plans = _installmentPlans
-          .where((i) => i.isActive && i.accountId == a.id)
-          .toList();
+      // The card's own plans and those of its sub-limits, which bill here.
+      final plans = _installmentPlans.where((i) {
+        if (!i.isActive) return false;
+        if (i.accountId == a.id) return true;
+        final own = _accounts.where((x) => x.id == i.accountId).firstOrNull;
+        return own != null && billingAccountOf(own, _accounts).id == a.id;
+      }).toList();
       CreditCycle? previous;
       for (final cycle in open) {
         if (cycle.dueMonthKey == nm) {
@@ -2400,8 +2432,8 @@ class TreasuryDashboardPresenter extends ChangeNotifier with SafeNotifier {
 
     for (final plan in _installmentPlans) {
       if (!plan.isDueIn(nm)) continue;
-      final account =
-          _accounts.where((a) => a.id == plan.accountId).firstOrNull;
+      final own = _accounts.where((a) => a.id == plan.accountId).firstOrNull;
+      final account = own == null ? null : billingAccountOf(own, _accounts);
       if (account != null && account.hasBillingCycle) continue;
       if (plan.paidCount(_transactions) < plan.chargesDueBy(nm)) {
         installments += plan.monthlyAmount;
