@@ -391,29 +391,65 @@ void main() {
       )).called(greaterThan(0));
     });
 
-    test('a cycle already past due is not backfilled', () async {
-      // Closes the 10th, due the 25th: the Sep 10 statement was due Sep 25 —
-      // past on Oct 3. Its unpaid balance rides the Oct 10 statement, so
-      // billing it too would count the same debt twice. An older paid
-      // statement stretches the window back to August as well.
-      stubStorage(
-        accounts: [
-          _card('ub', balance: 4000, statementDay: 10, paymentDueDay: 25),
-        ],
-        transactions: [
-          _charge('aug', 'ub', 1500, DateTime(2026, 8, 5)),
-          _charge('sep', 'ub', 2500, DateTime(2026, 9, 5)),
-        ],
-        bills: [
-          _statement(
-              id: 'ub-jul',
-              accountId: 'ub',
-              month: '2026-07',
-              amount: 900,
-              dueDay: 25,
-              isPaid: true),
-        ],
+    // Closes the 10th, due the 25th: the Sep 10 statement was due Sep 25.
+    // An older paid statement shows the card was billed before.
+    void stubUnionBank({bool billedBefore = true}) => stubStorage(
+          accounts: [
+            _card('ub', balance: 4000, statementDay: 10, paymentDueDay: 25),
+          ],
+          transactions: [
+            _charge('aug', 'ub', 1500, DateTime(2026, 8, 5)),
+            _charge('sep', 'ub', 2500, DateTime(2026, 9, 5)),
+          ],
+          bills: [
+            if (billedBefore)
+              _statement(
+                  id: 'ub-jul',
+                  accountId: 'ub',
+                  month: '2026-07',
+                  amount: 900,
+                  dueDay: 25,
+                  isPaid: true),
+          ],
+        );
+
+    test(
+        'a past-due cycle comes back overdue while the next one has not '
+        'closed', () async {
+      // Oct 3: the Sep statement never generated, and the Oct 10 statement
+      // does not exist yet, so nothing else carries what Sep 10 billed. It
+      // used to stay missing until Oct 10 — the bank's bill was real and
+      // overdue, and the app said "No payment due".
+      stubUnionBank();
+      final g = await buildGraph(oct3);
+
+      final open = g.bills.allBills
+          .where((b) => b.accountId == 'ub' && !b.isPaid)
+          .toList();
+      expect(open.map((b) => b.month), ['2026-09']);
+      expect(open.single.dueDay, 25);
+      expect(open.single.amount, closeTo(4000, 0.001));
+    });
+
+    test('a past-due cycle is not backfilled once the next one closed',
+        () async {
+      // Oct 12: the Oct 10 statement exists and its balance already carries
+      // what Sep left unpaid; billing Sep as well would count it twice.
+      stubUnionBank();
+      final g = await buildGraph(DateTime(2026, 10, 12, 10));
+
+      expect(
+        g.bills.allBills
+            .where((b) => b.accountId == 'ub' && !b.isPaid)
+            .map((b) => b.month),
+        ['2026-10'],
       );
+    });
+
+    test('a first run does not make up an overdue statement', () async {
+      // No statement on file for the card: what it owed at a close weeks ago
+      // is unknown, so a past-due cycle stays unbilled.
+      stubUnionBank(billedBefore: false);
       final g = await buildGraph(oct3);
 
       expect(
@@ -422,6 +458,134 @@ void main() {
       );
       expect(g.dashboard.creditDueInfo(accountIn(g.ledger, 'ub'))?.label,
           'No payment due');
+    });
+  });
+
+  group('a shifted card after its previous statement was paid', () {
+    // BPI Madness: closes the 15th, due the 4th of the next month. The Oct 15
+    // statement is filed under its due month, 2026-11, and was paid.
+    void stubMadness() => stubStorage(
+          accounts: [
+            _card('madness', balance: 2000, statementDay: 15, paymentDueDay: 4),
+          ],
+          transactions: [
+            _charge('nov', 'madness', 2000, DateTime(2026, 11, 10)),
+          ],
+          bills: [
+            _statement(
+                id: 'madness-nov',
+                accountId: 'madness',
+                month: '2026-11',
+                amount: 1999.83,
+                dueDay: 4,
+                isPaid: true),
+          ],
+        );
+
+    for (final today in [
+      DateTime(2026, 12, 2, 10),
+      DateTime(2026, 12, 6, 10)
+    ]) {
+      test('still bills the Nov 15 cycle on ${today.day} Dec', () async {
+        // Dec 2: the old legacy guard read the paid Oct 15 statement (month
+        // 2026-11, the Nov 15 cycle's own month) as a mis-filed copy of the
+        // Nov 15 one and skipped it. Dec 6: past the Dec 4 due date, the
+        // past-due cutoff skipped it too.
+        stubMadness();
+        final g = await buildGraph(today);
+
+        final dec = g.bills.allBills
+            .where((b) => b.accountId == 'madness' && b.month == '2026-12')
+            .toList();
+        expect(dec, hasLength(1));
+        expect(dec.single.isAutoStatement, isTrue);
+        expect(dec.single.dueDay, 4);
+        expect(dec.single.amount, closeTo(2000, 0.001));
+      });
+    }
+  });
+
+  group('statement ids are the same on every device', () {
+    test('a generated statement gets the per-card, per-month id', () async {
+      stubStorage(accounts: [
+        _card('bpi', balance: 3000, statementDay: 25, paymentDueDay: 10),
+      ], transactions: [
+        _charge('in-cycle', 'bpi', 3000, DateTime(2026, 9, 15)),
+      ]);
+      final g = await buildGraph(oct3);
+
+      final stmt = g.bills.allBills.singleWhere((b) => b.accountId == 'bpi');
+      expect(stmt.id, Bill.autoStatementIdFor('bpi', '2026-10'));
+      expect(stmt.id, 'autostmt_bpi_2026-10');
+    });
+
+    test('de-duplication keeps the same copy whatever the storage order',
+        () async {
+      // Two devices each generated the Oct statement under a random id, then
+      // synced. Each device used to keep the copy it saw first — its own —
+      // and tombstone the other, so the sync deleted both. (Closes the 1st,
+      // due the 20th: not a shifted card, which an old one-time migration
+      // would re-file.)
+      for (final order in [
+        ['z-device-b', 'a-device-a'],
+        ['a-device-a', 'z-device-b'],
+      ]) {
+        stubStorage(
+          accounts: [
+            _card('bpi', balance: 3000, statementDay: 1, paymentDueDay: 20),
+          ],
+          transactions: [
+            _charge('in-cycle', 'bpi', 3000, DateTime(2026, 9, 15)),
+          ],
+          bills: [
+            for (final id in order)
+              _statement(
+                  id: id,
+                  accountId: 'bpi',
+                  month: '2026-10',
+                  amount: 3000,
+                  dueDay: 20),
+          ],
+        );
+        final g = await buildGraph(oct3);
+
+        expect(
+          g.bills.allBills.where((b) => b.accountId == 'bpi').map((b) => b.id),
+          ['a-device-a'],
+          reason: 'storage order $order',
+        );
+      }
+    });
+
+    test('the per-card id wins over a random-id duplicate', () async {
+      stubStorage(
+        accounts: [
+          _card('bpi', balance: 3000, statementDay: 1, paymentDueDay: 20),
+        ],
+        transactions: [
+          _charge('in-cycle', 'bpi', 3000, DateTime(2026, 9, 15)),
+        ],
+        bills: [
+          _statement(
+              id: '1794707706653599_9631',
+              accountId: 'bpi',
+              month: '2026-10',
+              amount: 3000,
+              dueDay: 20),
+          _statement(
+              id: Bill.autoStatementIdFor('bpi', '2026-10'),
+              accountId: 'bpi',
+              month: '2026-10',
+              amount: 3000,
+              dueDay: 20),
+        ],
+      );
+      final g = await buildGraph(oct3);
+
+      expect(
+        g.bills.allBills.where((b) => b.accountId == 'bpi').map((b) => b.id),
+        ['autostmt_bpi_2026-10'],
+      );
     });
   });
 
