@@ -30,5 +30,7 @@
 -dontwarn com.google.mediapipe.proto.CalculatorProfileProto$CalculatorProfile
 -dontwarn com.google.mediapipe.proto.GraphTemplateProto$CalculatorGraphTemplate
 
-# Plan 070: the notification listener is instantiated by the system by name.
+# Plan 070 + OTA recovery: instantiated by the Android system by class name.
 -keep class com.nudgr.app.TransactionNotificationListener { *; }
+-keep class com.nudgr.app.CaptureRecoveryReceiver { *; }
+-keep class com.nudgr.app.ApkInstallReceiver { *; }

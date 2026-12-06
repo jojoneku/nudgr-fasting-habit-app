@@ -32,6 +32,7 @@ class FakeCaptureBridge implements CaptureBridgeService {
   bool connected = true;
   DateTime? connectedAt;
   List<RawCapture> queue = [];
+  List<RawCapture> shadeOnConnect = [];
   Set<String>? lastAllowlist;
   Map<String, List<String>>? lastTitleFilters;
   int drainCalls = 0;
@@ -50,6 +51,11 @@ class FakeCaptureBridge implements CaptureBridgeService {
   Future<void> requestRebind() async {
     rebinds++;
     connected = true; // the system binds again on request
+    connectedAt = DateTime(2026, 11, 2, 14);
+    if (shadeOnConnect.isNotEmpty) {
+      queue = [...queue, ...shadeOnConnect];
+      shadeOnConnect = [];
+    }
   }
 
   @override
@@ -624,6 +630,69 @@ void main() {
       expect(bridge.rebinds, 0);
       await inbox.setEnabled(true);
       expect(bridge.rebinds, 1);
+    });
+
+    test(
+        'refreshAndDrain awaits rebind first so backfilled shade pushes land '
+        'in the same pass', () async {
+      final (_, inbox) = await build();
+      // Simulate an OTA / battery kill while backgrounded, with a bank push
+      // sitting in the shade waiting for `onListenerConnected` backfill.
+      bridge.connected = false;
+      bridge.shadeOnConnect = [
+        _raw(_gcash, 'You have paid PHP 250.00 to FOOD HUB.'),
+      ];
+
+      await inbox.refreshAndDrain();
+
+      expect(bridge.rebinds, 1);
+      expect(inbox.listenerConnected, isTrue);
+      expect(inbox.pendingCount, 1);
+      expect(inbox.pending.single.draft.amount, 250.0);
+    });
+
+    test('requestRebind refreshes connection state and drains backfilled rows',
+        () async {
+      final (_, inbox) = await build();
+      bridge.connected = false;
+      await inbox.refreshAccess(); // triggers 1 auto-rebind -> connected
+      // Force asleep state via stale connectedAt, then reconnect manually.
+      bridge.connectedAt = now.subtract(const Duration(hours: 30));
+      await inbox.refreshAccess();
+      expect(inbox.listenerLooksAsleep, isTrue);
+      expect(inbox.needsAttention, isTrue);
+
+      bridge.shadeOnConnect = [
+        _raw(_maya, 'You paid PHP 95.00 to FOOD HUB.'),
+      ];
+      await inbox.requestRebind();
+
+      expect(inbox.listenerLooksAsleep, isFalse);
+      expect(inbox.needsAttention, isFalse);
+      expect(inbox.pendingCount, 1);
+      expect(inbox.pending.single.draft.amount, 95.0);
+    });
+
+    test('needsAttention and settingsSummary reflect access and sleep states',
+        () async {
+      bridge.granted = false;
+      final (_, inbox) = await build();
+      expect(inbox.needsAttention, isTrue);
+      expect(inbox.settingsSummary, 'On · notification access needed');
+
+      bridge.granted = true;
+      bridge.connected = true;
+      bridge.connectedAt = now;
+      await inbox.refreshAccess();
+      expect(inbox.needsAttention, isFalse);
+      expect(inbox.settingsSummary, 'On · 2 sources');
+
+      await inbox.setEnabled(false);
+      bridge.granted = false;
+      await inbox.refreshAccess();
+      expect(inbox.needsAttention, isFalse);
+      expect(inbox.settingsSummary,
+          'Read bank and e-wallet notifications into an inbox');
     });
   });
 

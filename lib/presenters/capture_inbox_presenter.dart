@@ -166,8 +166,34 @@ class CaptureInboxPresenter extends ChangeNotifier with SafeNotifier {
     return _clock().difference(at) > const Duration(hours: 24);
   }
 
+  /// True when capture is enabled on Android (after initial load) and either
+  /// system Notification access was turned off or the listener is asleep /
+  /// unbound. Drives the warning state on the Ledger `Inbox` pill so silent
+  /// post-update or battery-saver disconnects never go unnoticed.
+  bool get needsAttention =>
+      _loaded &&
+      _bridge.isSupported &&
+      _settings.enabled &&
+      (!_accessGranted || listenerLooksAsleep);
+
+  /// Subtitle for Settings ▸ Capture transactions.
+  String get settingsSummary {
+    if (!_settings.enabled) {
+      return 'Read bank and e-wallet notifications into an inbox';
+    }
+    if (!_accessGranted) return 'On · notification access needed';
+    if (listenerLooksAsleep) return 'On · listener asleep — tap to reconnect';
+    return 'On · ${_settings.sources.length} sources';
+  }
+
   /// Whether anything about capture should show in the Ledger at all.
   bool get hasPresence => _settings.enabled || _items.any((i) => i.isPending);
+
+  bool get hasPending => pendingCount > 0;
+
+  String get inboxSemanticsLabel => needsAttention
+      ? 'Capture inbox, needs attention, $pendingCount waiting'
+      : 'Capture inbox, $pendingCount waiting';
 
   List<CapturedTransaction> get pending =>
       _items.where((i) => i.isPending).toList()
@@ -324,12 +350,16 @@ class CaptureInboxPresenter extends ChangeNotifier with SafeNotifier {
   /// having to find *Reconnect*; a short wait then re-reads the flag.
   Future<void> refreshAccess() async {
     if (!_bridge.isSupported) return;
-    final granted = await _bridge.isAccessGranted();
+    var granted = await _bridge.isAccessGranted();
     var bound = await _bridge.isConnected();
     if (granted && _settings.enabled && !bound) {
       await _bridge.requestRebind();
-      await Future<void>.delayed(rebindSettle);
       bound = await _bridge.isConnected();
+      if (!bound) {
+        await Future<void>.delayed(rebindSettle);
+        bound = await _bridge.isConnected();
+      }
+      granted = await _bridge.isAccessGranted();
     }
     final connectedAt = await _bridge.lastConnectedAt();
     if (granted != _accessGranted ||
@@ -340,6 +370,15 @@ class CaptureInboxPresenter extends ChangeNotifier with SafeNotifier {
       _lastConnectedAt = connectedAt;
       safeNotify();
     }
+  }
+
+  /// Probes system access (rebinding if needed) and then drains the queue.
+  /// Sequencing ensures any shade notifications backfilled during
+  /// `onListenerConnected` are already queued before [drain] runs.
+  Future<void> refreshAndDrain() async {
+    if (!_bridge.isSupported) return;
+    await refreshAccess();
+    if (_settings.enabled && _accessGranted) await drain();
   }
 
   /// How long a rebind request gets before the connection flag is re-read.
@@ -659,7 +698,23 @@ class CaptureInboxPresenter extends ChangeNotifier with SafeNotifier {
 
   Future<List<RecentApp>> recentApps() => _bridge.recentApps();
   Future<void> openAccessSettings() => _bridge.openAccessSettings();
-  Future<void> requestRebind() => _bridge.requestRebind();
+
+  /// Explicitly asks Android to reconnect the listener, refreshes connection
+  /// state for the UI, and drains anything backfilled on connect.
+  Future<void> requestRebind() async {
+    if (!_bridge.isSupported) return;
+    await _bridge.requestRebind();
+    var bound = await _bridge.isConnected();
+    if (!bound) {
+      await Future<void>.delayed(rebindSettle);
+      bound = await _bridge.isConnected();
+    }
+    _accessGranted = await _bridge.isAccessGranted();
+    _connected = bound;
+    _lastConnectedAt = await _bridge.lastConnectedAt();
+    safeNotify();
+    if (_settings.enabled && _accessGranted) await drain();
+  }
 
   Future<void> _applySettings(CaptureSettings next) async {
     _settings = next;

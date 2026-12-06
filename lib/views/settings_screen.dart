@@ -258,11 +258,7 @@ class SettingsScreen extends StatelessWidget {
           insetGrouped: true,
           leading: const AppIconBadge(icon: Icons.move_to_inbox_outlined),
           title: const Text('Capture transactions'),
-          subtitle: Text(capture.isEnabled
-              ? (capture.accessGranted
-                  ? 'On · ${capture.settings.sources.length} sources'
-                  : 'On · notification access needed')
-              : 'Read bank and e-wallet notifications into an inbox'),
+          subtitle: Text(capture.settingsSummary),
           trailing: const Icon(Icons.chevron_right, size: 18),
           onTap: () => showCaptureSettingsSheet(context, presenter: capture),
         ),

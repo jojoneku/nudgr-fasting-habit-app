@@ -3,14 +3,13 @@ package com.nudgr.app
 import android.app.NotificationManager
 import android.content.ComponentName
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
-import android.service.notification.NotificationListenerService
 import android.view.WindowManager
-import androidx.core.app.NotificationManagerCompat
 import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -21,6 +20,7 @@ class MainActivity : FlutterFragmentActivity() {
     private val systemSettingsChannel = "com.nudgr.app/system_settings"
     private val lockScreenChannel = "com.nudgr.app/lockscreen"
     private val captureChannel = "com.nudgr.app/capture"
+    private val otaInstallerChannel = "com.nudgr.app/ota_installer"
 
     /** True while this launch is allowed to draw over the keyguard. */
     private var showingOverLockScreen = false
@@ -179,14 +179,35 @@ class MainActivity : FlutterFragmentActivity() {
                     else -> result.notImplemented()
                 }
             }
+        // Session-based OTA self-updater: avoids legacy ACTION_VIEW sideload
+        // intents that can re-trigger Android 13–15+ Restricted Settings on
+        // NotificationListenerService across updates.
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, otaInstallerChannel)
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "installApk" -> {
+                        val path = (call.arguments as? Map<*, *>)?.get("path") as? String
+                            ?: call.arguments as? String
+                        if (path.isNullOrBlank()) {
+                            result.success("Update APK path is empty.")
+                        } else {
+                            val mainHandler = Handler(Looper.getMainLooper())
+                            ApkSessionInstaller.installAsync(this, path) { error ->
+                                mainHandler.post { result.success(error) }
+                            }
+                        }
+                    }
+                    else -> result.notImplemented()
+                }
+            }
         // Transaction capture (Plan 070): notification-listener access plus the
         // queue the listener fills. Mirrors CaptureBridgeService on the Dart
-        // side; every method answers synchronously from CaptureQueue.
+        // side; every method answers from CaptureQueue / CaptureRebinder.
         CaptureQueue.init(this)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, captureChannel)
             .setMethodCallHandler { call, result ->
                 when (call.method) {
-                    "isAccessGranted" -> result.success(isCaptureAccessGranted())
+                    "isAccessGranted" -> result.success(CaptureRebinder.isAccessGranted(this))
                     "isConnected" -> result.success(TransactionNotificationListener.connected)
                     "openAccessSettings" -> {
                         try {
@@ -198,8 +219,9 @@ class MainActivity : FlutterFragmentActivity() {
                     }
                     "requestRebind" -> {
                         try {
-                            rebindCaptureListener()
-                            result.success(null)
+                            CaptureRebinder.ensureBound(this) {
+                                result.success(null)
+                            }
                         } catch (e: Exception) {
                             result.error("ERROR", e.message, null)
                         }
@@ -305,52 +327,8 @@ class MainActivity : FlutterFragmentActivity() {
 
     // ── Transaction capture helpers (Plan 070) ───────────────────────────
 
-    private fun captureListenerComponent() =
-        ComponentName(this, TransactionNotificationListener::class.java)
-
-    /**
-     * Asks the system to bind the listener again. After a process kill the
-     * system is meant to rebind on its own, but OEM task killers (a swipe
-     * from Recents on MIUI counts as a force-stop) leave the listener dead
-     * until access is toggled or the phone restarts. [requestRebind] covers
-     * the stock case; flipping the component off and on is the documented
-     * workaround for the OEM case, since the system re-evaluates enabled
-     * listeners on a component change. Both are no-ops without access.
-     */
-    private fun rebindCaptureListener() {
-        val component = captureListenerComponent()
-        if (!TransactionNotificationListener.connected) {
-            val pm = packageManager
-            pm.setComponentEnabledSetting(
-                component,
-                PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
-                PackageManager.DONT_KILL_APP,
-            )
-            pm.setComponentEnabledSetting(
-                component,
-                PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
-                PackageManager.DONT_KILL_APP,
-            )
-        }
-        NotificationListenerService.requestRebind(component)
-    }
-
-    /**
-     * API 27+ asks the NotificationManager directly; the compat path reads the
-     * enabled-listeners secure setting, which is all API 26 offers.
-     */
-    private fun isCaptureAccessGranted(): Boolean {
-        val viaCompat = {
-            NotificationManagerCompat.getEnabledListenerPackages(this).contains(packageName)
-        }
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O_MR1) return viaCompat()
-        val nm = getSystemService(NotificationManager::class.java) ?: return viaCompat()
-        return try {
-            nm.isNotificationListenerAccessGranted(captureListenerComponent())
-        } catch (e: Exception) {
-            viaCompat()
-        }
-    }
+    private fun captureListenerComponent(): ComponentName =
+        CaptureRebinder.listenerComponent(this)
 
     /**
      * Android 11+ can open our listener's own toggle page; anything older (or a

@@ -25,9 +25,11 @@
     <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE"
         android:maxSdkVersion="32" />
-    <!-- OTA self-update: lets the app hand a downloaded APK to the package
-         installer (docs/ota_update_spec.md). -->
+    <!-- OTA self-update: lets the app hand a downloaded APK to the session-based
+         PackageInstaller (docs/ota_update_spec.md) without resetting restricted
+         permissions like Notification access across updates. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
     <application
         android:label="@string/app_name"
         android:name="${applicationName}"
@@ -146,6 +148,23 @@
                 <action android:name="android.service.notification.NotificationListenerService"/>
             </intent-filter>
         </service>
+
+        <!-- Rebinds TransactionNotificationListener after an OTA self-update or
+             device reboot so bank notifications keep flowing before the user
+             next opens the app. -->
+        <receiver android:name=".CaptureRecoveryReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED"/>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED"/>
+                <action android:name="android.intent.action.QUICKBOOT_POWERON"/>
+                <action android:name="com.htc.intent.action.QUICKBOOT_POWERON"/>
+            </intent-filter>
+        </receiver>
+
+        <!-- Receives PackageInstaller.Session status callbacks for OTA self-updates. -->
+        <receiver android:name=".ApkInstallReceiver"
+            android:exported="false" />
 
         <!-- home_widget interactive-action plumbing (inline start/end fast,
              complete quest). The background callback runs in a headless isolate. -->

@@ -30,10 +30,9 @@ class _CaptureInboxViewState extends State<CaptureInboxView> {
   @override
   void initState() {
     super.initState();
-    // Opening the inbox is the moment to pick up whatever the listener
-    // queued since the last foreground.
-    p.refreshAccess();
-    p.drain();
+    // Opening the inbox is the moment to rebind if needed and pick up whatever
+    // the listener queued since the last foreground.
+    p.refreshAndDrain();
   }
 
   Future<void> _turnOn() async {
@@ -179,6 +178,16 @@ class _CaptureInboxViewState extends State<CaptureInboxView> {
 
     final rows = p.pending;
     if (rows.isEmpty) {
+      if (p.listenerLooksAsleep) {
+        return AppEmptyState(
+          icon: Icons.bedtime_outlined,
+          title: 'Listener looks asleep',
+          body: 'Android disconnected the notification listener in the '
+              'background. Tap Reconnect to wake it up.',
+          actionLabel: 'Reconnect',
+          onAction: p.requestRebind,
+        );
+      }
       final last = p.lastCaptureAt;
       return AppEmptyState(
         icon: Icons.inbox_outlined,
@@ -193,7 +202,38 @@ class _CaptureInboxViewState extends State<CaptureInboxView> {
 
     // Day headers, newest first; rows keep their own key so an approve or
     // decline removes exactly that card.
-    final children = <Widget>[];
+    final children = <Widget>[
+      if (p.listenerLooksAsleep)
+        Padding(
+          padding: const EdgeInsets.fromLTRB(
+              AppSpacing.md, AppSpacing.md, AppSpacing.md, 0),
+          child: AppCard(
+            color: cs.surfaceContainerLow,
+            child: Row(
+              children: [
+                AppIconBadge(
+                  icon: Icons.bedtime_outlined,
+                  color: cs.tertiary,
+                  size: 36,
+                  iconSize: 18,
+                ),
+                const SizedBox(width: AppSpacing.sm + 4),
+                Expanded(
+                  child: Text(
+                    'Listener looks asleep — new notifications may pause until reconnected.',
+                    style: theme.textTheme.bodySmall
+                        ?.copyWith(color: cs.onSurfaceVariant),
+                  ),
+                ),
+                TextButton(
+                  onPressed: p.requestRebind,
+                  child: const Text('Reconnect'),
+                ),
+              ],
+            ),
+          ),
+        ),
+    ];
     DateTime? day;
     for (final item in rows) {
       final d = DateTime(

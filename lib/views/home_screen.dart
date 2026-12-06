@@ -532,9 +532,9 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       // then refresh the widgets.
       _widgetBridge?.drainPendingActions();
       // Capture Inbox: the user may be returning from the system notification
-      // access page, and the listener may have queued captures meanwhile.
-      unawaited(_captureInboxPresenter.refreshAccess());
-      unawaited(_captureInboxPresenter.drain());
+      // access page, and a rebind on resume may backfill active shade
+      // notifications before draining.
+      unawaited(_captureInboxPresenter.refreshAndDrain());
     }
   }
 

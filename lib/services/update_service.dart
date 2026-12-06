@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:open_filex/open_filex.dart';
 import 'package:path_provider/path_provider.dart';
@@ -270,9 +271,27 @@ class UpdateService {
     }
   }
 
-  /// Hands the downloaded APK to the Android package installer.
-  /// Returns null on success, or a user-facing error message.
-  Future<String?> openApkInstaller(String apkPath) async {
+  static const MethodChannel _installerChannel =
+      MethodChannel('com.nudgr.app/ota_installer');
+
+  /// Installs [apkPath] through Android's session-based `PackageInstaller`
+  /// (`ApkSessionInstaller.kt`), falling back to `OpenFilex` only if the native
+  /// channel is unavailable (e.g. a headless notification isolate).
+  ///
+  /// Session-based self-updates preserve installer provenance so Android 13–15+
+  /// does not treat every OTA update as an untrusted file-manager sideload and
+  /// reset *Restricted settings* / Notification access.
+  static Future<String?> installApkFile(String apkPath) async {
+    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+      try {
+        return await _installerChannel
+            .invokeMethod<String>('installApk', {'path': apkPath});
+      } on MissingPluginException {
+        // Fall back to OpenFilex when invoked outside the main activity engine.
+      } on PlatformException catch (e) {
+        return e.message ?? 'Installer failed (${e.code})';
+      }
+    }
     try {
       final result = await OpenFilex.open(apkPath);
       if (result.type == ResultType.done) return null;
@@ -281,6 +300,10 @@ class UpdateService {
       return e.toString();
     }
   }
+
+  /// Hands the downloaded APK to the Android package installer.
+  /// Returns null on success, or a user-facing error message.
+  Future<String?> openApkInstaller(String apkPath) => installApkFile(apkPath);
 
   static int _parseVersion(String version) {
     final parts = version.split('.');
