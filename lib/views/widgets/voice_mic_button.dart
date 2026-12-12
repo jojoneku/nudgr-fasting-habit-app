@@ -117,7 +117,7 @@ class _VoiceMicButtonState extends State<VoiceMicButton>
       listenable: widget.presenter,
       builder: (context, _) {
         final listening = widget.presenter.isListening;
-        final initializing = widget.presenter.isInitializing;
+        final initializing = widget.presenter.isBusySpinner;
         final canTap =
             widget.presenter.canInteract(inputEnabled: widget.enabled);
         final tooltip = widget.presenter.buttonTooltip;
