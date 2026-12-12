@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 
 import '../models/ai_tool.dart';
+import '../models/finance/finance_category.dart';
 
 /// A change Nudgy proposed, waiting for the user to say yes or no.
 ///
@@ -18,6 +19,7 @@ class PendingFinanceAction {
     this.ledgerChoice,
     this.tier = ProposalTier.create,
     this.editable = const {},
+    this.categoryType = CategoryType.expense,
     this.option,
   });
 
@@ -54,6 +56,10 @@ class PendingFinanceAction {
   /// row always shows what will be saved.
   final Map<ProposalField, String> editable;
 
+  /// Which category pool [ProposalField.category] picks from on this row
+  /// (Expense for bills, installments and outflows; Income for inflows).
+  final CategoryType categoryType;
+
   /// An extra the row offers as a checkbox, or null.
   final RowOption? option;
 
@@ -89,6 +95,7 @@ class PendingFinanceAction {
         ledgerChoice: ledgerChoice,
         tier: tier,
         editable: editable,
+        categoryType: categoryType,
         option: option,
       );
 }

@@ -1193,6 +1193,97 @@ void main() {
       expect(result.ok, isFalse);
       expect(result.summary, contains('transfer'));
     });
+
+    test(
+        'resolves duplicate Expense/Income category names by transaction '
+        'direction and ignores __transfer__', () async {
+      final storage = MockStorageService();
+      final stats = MockStatsPresenter();
+      when(storage.loadNotificationPreferences())
+          .thenAnswer((_) async => NotificationPreferences.defaults());
+      when(storage.loadAccounts())
+          .thenAnswer((_) async => [_acc('bpi', 'BPI Savings')]);
+      when(storage.loadFinanceCategories()).thenAnswer((_) async => [
+            FinanceCategory.transfer(),
+            FinanceCategory(
+              id: 'user_transfer',
+              name: 'Transfer',
+              type: CategoryType.expense,
+              icon: 'tag',
+              colorHex: '#D2BA89',
+            ),
+            FinanceCategory(
+              id: 'adj_exp',
+              name: 'Adjustment',
+              type: CategoryType.expense,
+              icon: 'tag',
+              colorHex: '#89D2CF',
+            ),
+            FinanceCategory(
+              id: 'adj_inc',
+              name: 'Adjustment',
+              type: CategoryType.income,
+              icon: 'tag',
+              colorHex: '#C5E1A5',
+            ),
+          ]);
+      when(storage.loadTransactions()).thenAnswer((_) async => [
+            TransactionRecord(
+              id: 't_out',
+              date: DateTime(2026, 9, 10),
+              accountId: 'bpi',
+              categoryId: '',
+              amount: 100,
+              type: TransactionType.outflow,
+              description: 'Reconcile down',
+              month: '2026-09',
+            ),
+            TransactionRecord(
+              id: 't_in',
+              date: DateTime(2026, 9, 10),
+              accountId: 'bpi',
+              categoryId: '',
+              amount: 100,
+              type: TransactionType.inflow,
+              description: 'Reconcile up',
+              month: '2026-09',
+            ),
+          ]);
+      when(storage.loadFinanceDictionary()).thenAnswer((_) async => []);
+      when(storage.loadInstallments()).thenAnswer((_) async => []);
+      when(storage.saveTransactions(any)).thenAnswer((_) async {});
+      when(storage.saveAccounts(any)).thenAnswer((_) async {});
+      when(storage.saveFinanceCategories(any)).thenAnswer((_) async {});
+      when(stats.stats).thenReturn(UserStats.initial());
+
+      final ledger = LedgerPresenter(storage, stats);
+      while (ledger.isLoading) {
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
+      final ex = FinanceActionsExecutor(bills: bills, ledger: ledger);
+
+      unawaited(exPropose(
+        ex,
+        call('editTransaction', {'id': 't_in', 'category': 'Adjustment'}),
+      ));
+      await Future<void>.delayed(Duration.zero);
+      await ex.confirm();
+      expect(
+        ledger.allTransactions.firstWhere((t) => t.id == 't_in').categoryId,
+        'adj_inc',
+      );
+
+      unawaited(exPropose(
+        ex,
+        call('editTransaction', {'id': 't_out', 'category': 'Transfer'}),
+      ));
+      await Future<void>.delayed(Duration.zero);
+      await ex.confirm();
+      expect(
+        ledger.allTransactions.firstWhere((t) => t.id == 't_out').categoryId,
+        'user_transfer',
+      );
+    });
   });
 }
 
