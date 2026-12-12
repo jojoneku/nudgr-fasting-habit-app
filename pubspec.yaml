@@ -76,6 +76,7 @@ dependencies:
   # Flutter's own web plugins; listed so the import is a declared dependency.
   web: ^1.1.0
   local_auth: ^3.0.2
+  speech_to_text: ^7.0.0
 
 
 dev_dependencies:
