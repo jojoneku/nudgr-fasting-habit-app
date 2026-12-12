@@ -3,7 +3,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:intermittent_fasting/app_colors.dart';
 import 'package:intermittent_fasting/models/ai_tool.dart';
 import 'package:intermittent_fasting/models/finance/bill.dart';
+import 'package:intermittent_fasting/models/finance/finance_category.dart';
 import 'package:intermittent_fasting/models/finance/financial_account.dart';
+import 'package:intermittent_fasting/models/finance/transaction_record.dart';
 import 'package:intermittent_fasting/models/notification_preferences.dart';
 import 'package:intermittent_fasting/models/user_stats.dart';
 import 'package:intermittent_fasting/presenters/finance_actions_executor.dart';
@@ -283,5 +285,123 @@ void main() {
         greaterThanOrEqualTo(44));
     await tester.tap(find.byType(Checkbox));
     expect(ticks, [true]);
+  });
+
+  testWidgets(
+      'Change category picker scopes to Expense for bills and Income for '
+      'inflow editTransaction, hiding __transfer__', (tester) async {
+    bills = MockBillsReceivablesPresenter();
+    when(bills.selectedMonth).thenReturn('2026-09');
+    when(bills.allBills).thenReturn([]);
+    when(bills.allReceivables).thenReturn([]);
+    when(bills.allBudgetedExpenses).thenReturn([]);
+    final storage = MockStorageService();
+    final stats = MockStatsPresenter();
+    when(storage.loadNotificationPreferences())
+        .thenAnswer((_) async => NotificationPreferences.defaults());
+    when(storage.loadAccounts()).thenAnswer((_) async => [
+          FinancialAccount(
+            id: 'bpi',
+            name: 'BPI Savings',
+            category: AccountCategory.bank,
+            balance: 1000,
+            colorHex: '#FFFFFF',
+            icon: 'wallet',
+          ),
+        ]);
+    when(storage.loadFinanceCategories()).thenAnswer((_) async => [
+          FinanceCategory.transfer(),
+          FinanceCategory(
+            id: 'user_transfer',
+            name: 'Transfer',
+            type: CategoryType.expense,
+            icon: 'tag',
+            colorHex: '#D2BA89',
+          ),
+          FinanceCategory(
+            id: 'adj_exp',
+            name: 'Adjustment',
+            type: CategoryType.expense,
+            icon: 'tag',
+            colorHex: '#89D2CF',
+          ),
+          FinanceCategory(
+            id: 'adj_inc',
+            name: 'Adjustment',
+            type: CategoryType.income,
+            icon: 'tag',
+            colorHex: '#C5E1A5',
+          ),
+          FinanceCategory(
+            id: 'gift',
+            name: 'Gift',
+            type: CategoryType.income,
+            icon: 'tag',
+            colorHex: '#FFFFFF',
+          ),
+        ]);
+    when(storage.loadTransactions()).thenAnswer((_) async => [
+          TransactionRecord(
+            id: 't_in',
+            date: DateTime(2026, 9, 10),
+            accountId: 'bpi',
+            categoryId: 'gift',
+            amount: 500,
+            type: TransactionType.inflow,
+            description: 'Bonus',
+            month: '2026-09',
+          ),
+        ]);
+    when(storage.loadInstallments()).thenAnswer((_) async => []);
+    when(storage.loadFinanceDictionary()).thenAnswer((_) async => []);
+    when(storage.saveTransactions(any)).thenAnswer((_) async {});
+    when(storage.saveAccounts(any)).thenAnswer((_) async {});
+    when(storage.saveFinanceCategories(any)).thenAnswer((_) async {});
+    when(stats.stats).thenReturn(UserStats.initial());
+    await tester.runAsync(() async {
+      ledger = LedgerPresenter(storage, stats);
+      while (ledger.isLoading) {
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
+    });
+    executor = FinanceActionsExecutor(bills: bills, ledger: ledger);
+    answers = [];
+
+    // Bill row: only Expense categories (1 Transfer, 1 Adjustment; no Gift).
+    await open(tester, [three.first]);
+    await tester.tap(find.byTooltip('Edit'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Change category'));
+    await tester.pumpAndSettle();
+
+    expect(find.widgetWithText(ListTile, 'Transfer'), findsOneWidget);
+    expect(find.widgetWithText(ListTile, 'Adjustment'), findsOneWidget);
+    expect(find.widgetWithText(ListTile, 'Gift'), findsNothing);
+    Navigator.of(tester.element(find.widgetWithText(ListTile, 'Adjustment')))
+        .pop();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Not now'));
+    await tester.pumpAndSettle();
+
+    // Inflow editTransaction row: only Income categories, and selecting
+    // Adjustment saves the Income category id ('adj_inc').
+    await open(tester, [
+      _call('e_in', 'editTransaction', {'id': 't_in', 'amount': 550}),
+    ]);
+    await tester.tap(find.byTooltip('Edit'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Change category'));
+    await tester.pumpAndSettle();
+
+    expect(find.widgetWithText(ListTile, 'Adjustment'), findsOneWidget);
+    expect(find.widgetWithText(ListTile, 'Gift'), findsOneWidget);
+    expect(find.widgetWithText(ListTile, 'Transfer'), findsNothing);
+
+    await tester.tap(find.widgetWithText(ListTile, 'Adjustment'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Save Changes'));
+    await tester.pumpAndSettle();
+
+    expect(ledger.allTransactions.single.categoryId, 'adj_inc');
   });
 }

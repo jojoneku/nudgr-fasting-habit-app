@@ -279,4 +279,58 @@ void main() {
     await pump(tester, p, [_entry(amount: 175), _entry(amount: 90)]);
     expect(find.byTooltip('Remove this entry'), findsNWidgets(2));
   });
+
+  testWidgets(
+      'category picker filters by direction and hides __transfer__ so '
+      'Expense/Income twins never show as duplicates', (tester) async {
+    when(storage.loadFinanceCategories()).thenAnswer((_) async => [
+          FinanceCategory.transfer(),
+          _cat('user_transfer', 'Transfer', CategoryType.expense),
+          _cat('adj_exp', 'Adjustment', CategoryType.expense),
+          _cat('adj_inc', 'Adjustment', CategoryType.income),
+          _cat('food', 'Food', CategoryType.expense),
+          _cat('gift', 'Gift', CategoryType.income),
+        ]);
+    final p = await presenter(tester);
+
+    // Outflow entry: shows only Expense categories (1 Transfer, 1 Adjustment,
+    // Food; no Gift, no duplicate Adjustment/Transfer).
+    await pump(tester, p, [_entry()]);
+    await tester.tap(find.text('Food'));
+    await tester.pumpAndSettle();
+
+    expect(find.widgetWithText(ListTile, 'Transfer'), findsOneWidget);
+    expect(find.widgetWithText(ListTile, 'Adjustment'), findsOneWidget);
+    expect(find.widgetWithText(ListTile, 'Gift'), findsNothing);
+
+    await tester.tap(find.widgetWithText(ListTile, 'Adjustment'));
+    await tester.pumpAndSettle();
+    expect(p.chatState.entries.single.txn.categoryId, 'adj_exp');
+    expect(p.chatState.entries.single.txn.type, TransactionType.outflow);
+
+    // Unknown-direction entry: excludes __transfer__ and labels colliding
+    // Expense/Income names clearly.
+    await pump(tester, p, [
+      const ExtractedEntry(
+        txn: ParsedTransaction(
+          amount: 100,
+          type: null,
+          accountId: 'gcash',
+          categoryId: null,
+          description: 'Mystery',
+          descriptionIsClean: true,
+        ),
+        missing: {EntryField.type, EntryField.category},
+        confidence: 0.8,
+      ),
+    ]);
+    await tester.tap(find.text('Add category'));
+    await tester.pumpAndSettle();
+
+    expect(find.widgetWithText(ListTile, 'Transfer'), findsOneWidget);
+    expect(
+        find.widgetWithText(ListTile, 'Adjustment (Expense)'), findsOneWidget);
+    expect(
+        find.widgetWithText(ListTile, 'Adjustment (Income)'), findsOneWidget);
+  });
 }

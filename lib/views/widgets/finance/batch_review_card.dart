@@ -432,7 +432,7 @@ class _ActionRow extends StatelessWidget {
               ),
         ]),
       ProposalField.category => _pick(context, 'Category', [
-          for (final c in ledger.categories)
+          for (final c in ledger.categoriesForType(action.categoryType))
             (id: c.name, label: c.name, icon: Icons.label_outline),
         ]),
       ProposalField.date => _pickDate(

@@ -425,6 +425,49 @@ class LedgerPresenter extends ChangeNotifier with SafeNotifier {
       a.isLiability ? holds[a.id] ?? 0.0 : 0.0;
 
   List<FinanceCategory> get categories => _categories;
+
+  /// User categories matching [type] (never [CategoryType.transfer]).
+  List<FinanceCategory> categoriesForType(CategoryType type) => [
+        for (final c in _categories)
+          if (c.type == type) c,
+      ];
+
+  /// Selectable categories for a review [entry]: scoped to Expense or Income
+  /// once direction is known, or both (with colliding names disambiguated)
+  /// when direction is still missing. System transfer categories are never
+  /// offered.
+  List<({String id, String label})> reviewCategoriesFor(ExtractedEntry entry) {
+    final type = entry.txn.type;
+    if (type == TransactionType.transfer) return const [];
+    if (type != null && !entry.missing.contains(EntryField.type)) {
+      final want = type == TransactionType.inflow
+          ? CategoryType.income
+          : CategoryType.expense;
+      return [
+        for (final c in _categories)
+          if (c.type == want) (id: c.id, label: c.name),
+      ];
+    }
+    final pickable = [
+      for (final c in _categories)
+        if (c.type != CategoryType.transfer) c,
+    ];
+    final counts = <String, int>{};
+    for (final c in pickable) {
+      final key = c.name.trim().toLowerCase();
+      counts[key] = (counts[key] ?? 0) + 1;
+    }
+    return [
+      for (final c in pickable)
+        (
+          id: c.id,
+          label: (counts[c.name.trim().toLowerCase()] ?? 0) > 1
+              ? '${c.name} (${c.type == CategoryType.income ? 'Income' : 'Expense'})'
+              : c.name,
+        ),
+    ];
+  }
+
   List<TransactionRecord> get allTransactions =>
       List.unmodifiable(_allTransactions);
 
