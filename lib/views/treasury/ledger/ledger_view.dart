@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intermittent_fasting/app_colors.dart';
@@ -8,9 +10,12 @@ import 'package:intermittent_fasting/presenters/ai_coach_presenter.dart';
 import 'package:intermittent_fasting/models/finance/transaction_record.dart';
 import 'package:intermittent_fasting/presenters/capture_inbox_presenter.dart';
 import 'package:intermittent_fasting/presenters/ledger_presenter.dart';
+import 'package:intermittent_fasting/presenters/voice_input_presenter.dart';
+import 'package:intermittent_fasting/services/speech_input_service.dart';
 import 'package:intermittent_fasting/views/treasury/capture/capture_inbox_view.dart';
 import 'package:intermittent_fasting/views/widgets/ai_chat_sheet.dart';
 import 'package:intermittent_fasting/views/widgets/finance/entry_review_card.dart';
+import 'package:intermittent_fasting/views/widgets/voice_mic_button.dart';
 import 'package:intermittent_fasting/presenters/nutrition_presenter.dart';
 import 'package:intermittent_fasting/utils/category_colors.dart';
 import 'package:intermittent_fasting/utils/finance_format.dart';
@@ -36,12 +41,16 @@ class LedgerView extends StatefulWidget {
   /// shows an `Inbox · n` pill that opens the review list.
   final CaptureInboxPresenter? captureInbox;
 
+  /// Optional speech recognition service override (for deterministic tests).
+  final SpeechInputService? speechService;
+
   const LedgerView({
     super.key,
     required this.presenter,
     this.nutrition,
     this.aiCoach,
     this.captureInbox,
+    this.speechService,
   });
 
   @override
@@ -195,6 +204,7 @@ class _LedgerViewState extends State<LedgerView> {
                   presenter: presenter,
                   nutrition: widget.nutrition,
                   aiCoach: widget.aiCoach,
+                  speechService: widget.speechService,
                   onOpenForm: _showAddTransactionSheet,
                   onOpenCategories: _showManageCategoriesSheet,
                 ),
@@ -424,6 +434,7 @@ class _LedgerChatInputBar extends StatefulWidget {
   final LedgerPresenter presenter;
   final NutritionPresenter? nutrition;
   final AiCoachPresenter? aiCoach;
+  final SpeechInputService? speechService;
   final void Function({ParsedTransaction? prefill}) onOpenForm;
   final VoidCallback onOpenCategories;
 
@@ -433,6 +444,7 @@ class _LedgerChatInputBar extends StatefulWidget {
     required this.onOpenCategories,
     this.nutrition,
     this.aiCoach,
+    this.speechService,
   });
 
   @override
@@ -442,10 +454,13 @@ class _LedgerChatInputBar extends StatefulWidget {
 class _LedgerChatInputBarState extends State<_LedgerChatInputBar> {
   final _ctrl = TextEditingController();
   final _focus = FocusNode();
+  late final VoiceInputPresenter _voice =
+      VoiceInputPresenter(service: widget.speechService);
   bool _sending = false;
 
   @override
   void dispose() {
+    _voice.dispose();
     _ctrl.dispose();
     _focus.dispose();
     super.dispose();
@@ -456,17 +471,20 @@ class _LedgerChatInputBarState extends State<_LedgerChatInputBar> {
   void _openAdvisor() {
     final coach = widget.aiCoach;
     if (coach == null) return;
+    unawaited(_voice.cancel());
     _focus.unfocus();
     AiChatSheet.show(
       context,
       presenter: coach,
       entryPoint: AiCoachEntryPoint.financeAdvisor,
+      speechService: widget.speechService,
     );
   }
 
   Future<void> _send() async {
     final text = _ctrl.text.trim();
     if (text.isEmpty || _sending) return;
+    unawaited(_voice.cancel());
     setState(() => _sending = true);
     try {
       _ctrl.clear();
@@ -517,11 +535,14 @@ class _LedgerChatInputBarState extends State<_LedgerChatInputBar> {
             // Receipt scanning stamps today, like the typed quick-log, so it's
             // gated to the current day too.
             onPressed: canSend
-                ? () => showPhotoLogSheet(
+                ? () {
+                    unawaited(_voice.cancel());
+                    showPhotoLogSheet(
                       context,
                       ledger: widget.presenter,
                       nutrition: widget.nutrition,
-                    )
+                    );
+                  }
                 : null,
             // Say WHY it's greyed out. A disabled button with an unchanged
             // tooltip reads as broken rather than deliberately unavailable.
@@ -538,7 +559,7 @@ class _LedgerChatInputBarState extends State<_LedgerChatInputBar> {
             child: Container(
               height: 52,
               padding: EdgeInsets.only(
-                  left: widget.aiCoach == null ? 14 : 4, right: 8),
+                  left: widget.aiCoach == null ? 14 : 4, right: 4),
               decoration: BoxDecoration(
                 color: cs.surfaceContainerHigh,
                 borderRadius: BorderRadius.circular(26),
@@ -560,19 +581,27 @@ class _LedgerChatInputBarState extends State<_LedgerChatInputBar> {
                           const BoxConstraints(minWidth: 44, minHeight: 44),
                     ),
                   Expanded(
-                    child: TextField(
-                      controller: _ctrl,
-                      focusNode: _focus,
-                      enabled: canSend,
-                      decoration: InputDecoration(
-                        hintText: _hint(widget.presenter),
-                        border: InputBorder.none,
-                        isDense: true,
-                        contentPadding: EdgeInsets.zero,
+                    child: ListenableBuilder(
+                      listenable: _voice,
+                      builder: (context, _) => TextField(
+                        controller: _ctrl,
+                        focusNode: _focus,
+                        enabled: canSend,
+                        decoration: InputDecoration(
+                          hintText: _voice.hintOr(_hint(widget.presenter)),
+                          border: InputBorder.none,
+                          isDense: true,
+                          contentPadding: EdgeInsets.zero,
+                        ),
+                        textInputAction: TextInputAction.send,
+                        onSubmitted: (_) => _send(),
                       ),
-                      textInputAction: TextInputAction.send,
-                      onSubmitted: (_) => _send(),
                     ),
+                  ),
+                  VoiceMicButton(
+                    presenter: _voice,
+                    controller: _ctrl,
+                    enabled: canSend && !busy,
                   ),
                 ],
               ),

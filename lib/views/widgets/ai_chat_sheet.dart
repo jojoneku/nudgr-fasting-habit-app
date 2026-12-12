@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -7,12 +9,15 @@ import '../../models/ai_chat_message.dart';
 import '../../models/ai_coach_context.dart';
 import '../../presenters/ai_coach_presenter.dart';
 import '../../presenters/ledger_presenter.dart';
+import '../../presenters/voice_input_presenter.dart';
 import '../../services/clipboard_image_paste.dart';
+import '../../services/speech_input_service.dart';
 import '../app_lock/app_lock_exemption.dart';
 import 'advisor_log_card.dart';
 import 'advisor_memory_sheet.dart';
 import 'chat_markdown.dart';
 import 'system/system.dart';
+import 'voice_mic_button.dart';
 
 /// Entry point labels and icons per context.
 const _entryMeta = {
@@ -87,24 +92,31 @@ const _defaultSuggestions = <AiCoachEntryPoint, List<String>>{
 class AiChatSheet extends StatelessWidget {
   final AiCoachPresenter presenter;
   final AiCoachEntryPoint entryPoint;
+  final SpeechInputService? speechService;
 
   const AiChatSheet({
     super.key,
     required this.presenter,
     required this.entryPoint,
+    this.speechService,
   });
 
   static Future<void> show(
     BuildContext context, {
     required AiCoachPresenter presenter,
     AiCoachEntryPoint entryPoint = AiCoachEntryPoint.general,
+    SpeechInputService? speechService,
   }) {
     presenter.openSession(entryPoint);
     return showModalBottomSheet(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (_) => AiChatSheet(presenter: presenter, entryPoint: entryPoint),
+      builder: (_) => AiChatSheet(
+        presenter: presenter,
+        entryPoint: entryPoint,
+        speechService: speechService,
+      ),
     );
   }
 
@@ -124,6 +136,7 @@ class AiChatSheet extends StatelessWidget {
           presenter: presenter,
           entryPoint: entryPoint,
           showDragHandle: true,
+          speechService: speechService,
         ),
       ),
     );
@@ -182,6 +195,9 @@ class AiChatBody extends StatefulWidget {
   /// When null, tapping a chip sends the prompt via [presenter.send].
   final ValueChanged<String>? onSelectSuggestion;
 
+  /// Optional speech recognition service override (for deterministic tests).
+  final SpeechInputService? speechService;
+
   const AiChatBody({
     super.key,
     required this.presenter,
@@ -194,6 +210,7 @@ class AiChatBody extends StatefulWidget {
     this.aboveInput,
     this.suggestions,
     this.onSelectSuggestion,
+    this.speechService,
   });
 
   /// Opens the saved-conversations browser for [presenter]. Public so a host
@@ -212,6 +229,8 @@ class _AiChatBodyState extends State<AiChatBody> {
   final _controller = TextEditingController();
   final _scrollController = ScrollController();
   final _focusNode = FocusNode();
+  late final VoiceInputPresenter _voice =
+      VoiceInputPresenter(service: widget.speechService);
 
   /// Within this many pixels of the end counts as "reading the newest message",
   /// so the list keeps following incoming content. Past it the user is reading
@@ -307,6 +326,7 @@ class _AiChatBodyState extends State<AiChatBody> {
     _presenter.removeListener(_onPresenterContentChanged);
     _scrollController.removeListener(_onScroll);
     _paste?.dispose();
+    _voice.dispose();
     _controller.dispose();
     _scrollController.dispose();
     _focusNode.dispose();
@@ -316,6 +336,7 @@ class _AiChatBodyState extends State<AiChatBody> {
   void _send() {
     final text = _controller.text.trim();
     if (text.isEmpty && !_presenter.hasPendingImages) return;
+    unawaited(_voice.cancel());
     _controller.clear();
     // Dismiss keyboard first so its animation starts before the rebuild.
     FocusScope.of(context).unfocus();
@@ -343,6 +364,7 @@ class _AiChatBodyState extends State<AiChatBody> {
 
   void _sendWithCaption(String prompt) {
     if (_presenter.isResponding || !_presenter.hasPendingImages) return;
+    unawaited(_voice.cancel());
     _controller.clear();
     FocusScope.of(context).unfocus();
     _followTail = true;
@@ -383,6 +405,7 @@ class _AiChatBodyState extends State<AiChatBody> {
   /// The gallery picks several at once, up to the slots left; the camera
   /// takes one.
   Future<void> _attachPhoto() async {
+    unawaited(_voice.cancel());
     final source = await showModalBottomSheet<ImageSource>(
       context: context,
       showDragHandle: true,
@@ -642,18 +665,20 @@ class _AiChatBodyState extends State<AiChatBody> {
                 ),
               if (widget.aboveInput != null) widget.aboveInput!,
               ListenableBuilder(
-                listenable: _presenter,
+                listenable: Listenable.merge([_presenter, _voice]),
                 builder: (_, __) {
                   // Open while Nudgy's batch waits, so a typed reply can
                   // answer it (Plan 065 phase 4).
                   final enabled = _presenter.canType;
+                  final baseHint = enabled
+                      ? (widget.inputHint ?? _presenter.inputHint)
+                      : _presenter.inputHint;
                   return _InputBar(
                     controller: _controller,
                     focusNode: _focusNode,
+                    voice: _voice,
                     enabled: enabled,
-                    hint: enabled
-                        ? (widget.inputHint ?? _presenter.inputHint)
-                        : _presenter.inputHint,
+                    hint: _voice.hintOr(baseHint),
                     onSend: _send,
                     working: _presenter.isWorking,
                     canStop: _presenter.canStop,
@@ -1493,6 +1518,7 @@ class _ThinkingLabelState extends State<_ThinkingLabel>
 class _InputBar extends StatelessWidget {
   final TextEditingController controller;
   final FocusNode focusNode;
+  final VoiceInputPresenter voice;
   final bool enabled;
   final VoidCallback onSend;
 
@@ -1525,6 +1551,7 @@ class _InputBar extends StatelessWidget {
   const _InputBar({
     required this.controller,
     required this.focusNode,
+    required this.voice,
     required this.enabled,
     required this.hint,
     required this.onSend,
@@ -1615,6 +1642,7 @@ class _InputBar extends StatelessWidget {
                 ),
                 decoration: InputDecoration(
                   hintText: hint,
+                  hintMaxLines: 1,
                   hintStyle: TextStyle(
                     color: cs.onSurfaceVariant,
                     fontSize: 14,
@@ -1647,7 +1675,14 @@ class _InputBar extends StatelessWidget {
               ),
             ),
           ),
-          const SizedBox(width: 10),
+          const SizedBox(width: 8),
+          VoiceMicButton(
+            presenter: voice,
+            controller: controller,
+            enabled: enabled,
+            variant: VoiceMicVariant.filledBox,
+          ),
+          const SizedBox(width: 8),
           ValueListenableBuilder<TextEditingValue>(
             valueListenable: controller,
             builder: (_, value, __) => _SendButton(
