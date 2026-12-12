@@ -57,6 +57,7 @@ String buildFinanceExtractionPrompt({
       .toList(growable: false));
 
   final categoriesJson = jsonEncode(categories
+      .where((c) => c.type != CategoryType.transfer)
       .map((c) => {'name': c.name, 'type': c.type.name})
       .toList(growable: false));
 
@@ -243,7 +244,8 @@ ExtractedEntry? _bindEntry({
       missing.add(EntryField.transferTo);
     }
   } else {
-    final cat = _categoryByName(raw['category'] as String?, categories);
+    final cat =
+        _categoryByName(raw['category'] as String?, categories, type: type);
     if (cat == null) {
       missing.add(EntryField.category);
     } else {
@@ -309,8 +311,31 @@ String? _accountIdByName(String? name, List<FinancialAccount> accounts) {
 }
 
 FinanceCategory? _categoryByName(
-        String? name, List<FinanceCategory> categories) =>
-    _matchUnambiguousByName<FinanceCategory>(name, categories, (c) => c.name);
+  String? name,
+  List<FinanceCategory> categories, {
+  TransactionType? type,
+}) {
+  final pickable = categories
+      .where((c) => c.type != CategoryType.transfer)
+      .toList(growable: false);
+  final matched =
+      _matchUnambiguousByName<FinanceCategory>(name, pickable, (c) => c.name);
+  if (matched != null || type == null || type == TransactionType.transfer) {
+    return matched;
+  }
+  // Break ties across Expense/Income pairs that share a name (e.g.
+  // "Adjustment", "Custodian") using the entry's stated direction.
+  final wantType = type == TransactionType.inflow
+      ? CategoryType.income
+      : CategoryType.expense;
+  final directional =
+      pickable.where((c) => c.type == wantType).toList(growable: false);
+  return _matchUnambiguousByName<FinanceCategory>(
+    name,
+    directional,
+    (c) => c.name,
+  );
+}
 
 /// Tiered, unambiguous entity name lookup — never guesses on ties:
 /// 1. Exact case-insensitive match (`norm == q`).

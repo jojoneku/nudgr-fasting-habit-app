@@ -20,6 +20,9 @@
          Store listing isn't restricted to camera-equipped devices. -->
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <!-- Voice prompt dictation (speech_to_text); microphone optional for Play Store. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-feature android:name="android.hardware.microphone" android:required="false" />
     <!-- Photo food logging: gallery picker on Android 13+ (Photo Picker needs no
          permission, but image_picker's legacy path on older OSes does). -->
     <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
@@ -196,5 +199,9 @@
         </intent>
         <!-- Required: let Health Connect query our app -->
         <package android:name="com.google.android.apps.healthdata" />
+        <!-- Required on Android 11+ for speech_to_text to bind RecognitionService -->
+        <intent>
+            <action android:name="android.speech.RecognitionService" />
+        </intent>
     </queries>
 </manifest>

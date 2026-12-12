@@ -8,7 +8,10 @@ import '../../../models/food_entry.dart';
 import '../../../models/food_template.dart';
 import '../../../models/meal_slot.dart';
 import '../../../presenters/nutrition_presenter.dart';
+import '../../../presenters/voice_input_presenter.dart';
+import '../../../services/speech_input_service.dart';
 import '../../widgets/system/system.dart';
+import '../../widgets/voice_mic_button.dart';
 import '../food_photo_sheet.dart';
 
 /// Opens the "Log a meal" composer bottom-sheet (Nudgr nutrition redesign).
@@ -20,21 +23,29 @@ import '../food_photo_sheet.dart';
 /// commits also go through chat-visible paths.
 Future<void> showLogComposerSheet(
   BuildContext context,
-  NutritionPresenter presenter,
-) {
+  NutritionPresenter presenter, {
+  SpeechInputService? speechService,
+}) {
   return showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
     isDismissible: true,
     useSafeArea: true,
     backgroundColor: Colors.transparent,
-    builder: (ctx) => _LogComposerSheet(presenter: presenter),
+    builder: (ctx) => _LogComposerSheet(
+      presenter: presenter,
+      speechService: speechService,
+    ),
   );
 }
 
 class _LogComposerSheet extends StatefulWidget {
   final NutritionPresenter presenter;
-  const _LogComposerSheet({required this.presenter});
+  final SpeechInputService? speechService;
+  const _LogComposerSheet({
+    required this.presenter,
+    this.speechService,
+  });
 
   @override
   State<_LogComposerSheet> createState() => _LogComposerSheetState();
@@ -43,6 +54,8 @@ class _LogComposerSheet extends StatefulWidget {
 class _LogComposerSheetState extends State<_LogComposerSheet> {
   final _ctrl = TextEditingController();
   final _focus = FocusNode();
+  late final VoiceInputPresenter _voice =
+      VoiceInputPresenter(service: widget.speechService);
 
   static final _qtyPrefixRe = RegExp(r'^\d');
   static final _leftWordRe = RegExp(r'\S+$');
@@ -92,6 +105,7 @@ class _LogComposerSheetState extends State<_LogComposerSheet> {
     _focus.removeListener(_onInputChanged);
     // Drop any un-logged estimate if the sheet closes without "Log it".
     widget.presenter.discardPendingChat();
+    _voice.dispose();
     _ctrl.dispose();
     _focus.dispose();
     _editCtrl.dispose();
@@ -219,6 +233,7 @@ class _LogComposerSheetState extends State<_LogComposerSheet> {
   Future<void> _send([String? override]) async {
     final text = (override ?? _ctrl.text).trim();
     if (text.isEmpty || _analyzing || !_canLog) return;
+    unawaited(_voice.cancel());
     FocusScope.of(context).unfocus();
     setState(() {
       _analyzing = true;
@@ -305,6 +320,7 @@ class _LogComposerSheetState extends State<_LogComposerSheet> {
   }
 
   void _openPhotoSheet() {
+    unawaited(_voice.cancel());
     // Pop the composer first, then open the photo sheet. Use the Navigator's own
     // context (which outlives this sheet) rather than the composer's context —
     // after the pop the composer element is deactivated, so its context.mounted
@@ -315,6 +331,7 @@ class _LogComposerSheetState extends State<_LogComposerSheet> {
   }
 
   void _showTemplates() {
+    unawaited(_voice.cancel());
     AppBottomSheet.show(
       context: context,
       title: 'Templates',
@@ -331,6 +348,7 @@ class _LogComposerSheetState extends State<_LogComposerSheet> {
   }
 
   void _showManualAdd() {
+    unawaited(_voice.cancel());
     AppBottomSheet.show(
       context: context,
       title: 'Custom food',
@@ -491,7 +509,7 @@ class _LogComposerSheetState extends State<_LogComposerSheet> {
               children: [
                 Expanded(
                   child: Container(
-                    padding: const EdgeInsets.only(left: 14, right: 6),
+                    padding: const EdgeInsets.only(left: 6, right: 4),
                     decoration: BoxDecoration(
                       color: cs.surfaceContainerHigh,
                       borderRadius: BorderRadius.circular(16),
@@ -513,24 +531,33 @@ class _LogComposerSheetState extends State<_LogComposerSheet> {
                               const BoxConstraints(minWidth: 44, minHeight: 44),
                         ),
                         Expanded(
-                          child: TextField(
-                            controller: _ctrl,
-                            focusNode: _focus,
-                            enabled: _canLog && !_analyzing,
-                            autofocus: true,
-                            style: TextStyle(color: cs.onSurface, fontSize: 14),
-                            decoration: InputDecoration(
-                              hintText: hint,
-                              hintStyle: TextStyle(
-                                  color: cs.onSurfaceVariant, fontSize: 13),
-                              border: InputBorder.none,
-                              isDense: true,
-                              contentPadding:
-                                  const EdgeInsets.symmetric(vertical: 8),
+                          child: ListenableBuilder(
+                            listenable: _voice,
+                            builder: (context, _) => TextField(
+                              controller: _ctrl,
+                              focusNode: _focus,
+                              enabled: _canLog && !_analyzing,
+                              autofocus: true,
+                              style:
+                                  TextStyle(color: cs.onSurface, fontSize: 14),
+                              decoration: InputDecoration(
+                                hintText: _voice.hintOr(hint),
+                                hintStyle: TextStyle(
+                                    color: cs.onSurfaceVariant, fontSize: 13),
+                                border: InputBorder.none,
+                                isDense: true,
+                                contentPadding:
+                                    const EdgeInsets.symmetric(vertical: 8),
+                              ),
+                              textInputAction: TextInputAction.send,
+                              onSubmitted: (_) => _send(),
                             ),
-                            textInputAction: TextInputAction.send,
-                            onSubmitted: (_) => _send(),
                           ),
+                        ),
+                        VoiceMicButton(
+                          presenter: _voice,
+                          controller: _ctrl,
+                          enabled: _canLog && !_analyzing,
                         ),
                       ],
                     ),

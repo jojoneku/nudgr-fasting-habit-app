@@ -292,6 +292,47 @@ void main() {
           .single;
       expect(e.txn.type, TransactionType.inflow);
     });
+
+    test(
+        'same-named Expense and Income categories bind by direction and stay '
+        'missing when direction is omitted', () {
+      final adjExpense =
+          _cat('Adjustment', CategoryType.expense, id: 'adj_exp');
+      final adjIncome = _cat('Adjustment', CategoryType.income, id: 'adj_inc');
+      final userTransfer =
+          _cat('Transfer', CategoryType.expense, id: 'user_transfer');
+      final allCats = [
+        ...categories,
+        FinanceCategory.transfer(),
+        userTransfer,
+        adjExpense,
+        adjIncome,
+      ];
+
+      final res = parseFinanceExtractionResponse(
+        text: wrap([
+          entry(type: 'outflow', category: '"Adjustment"', amount: 120),
+          entry(type: 'inflow', category: '"Adjustment"', amount: 50),
+          entry(type: '', category: '"Adjustment"', amount: 75),
+          entry(type: 'outflow', category: '"Transfer"', amount: 200),
+        ]),
+        accounts: accounts,
+        categories: allCats,
+        now: now,
+      )!;
+
+      expect(res.entries[0].txn.categoryId, 'adj_exp');
+      expect(res.entries[0].missing, isEmpty);
+      expect(res.entries[1].txn.categoryId, 'adj_inc');
+      expect(res.entries[1].missing, isEmpty);
+      expect(res.entries[2].txn.categoryId, isNull);
+      expect(
+        res.entries[2].missing,
+        containsAll([EntryField.category, EntryField.type]),
+      );
+      expect(res.entries[3].txn.categoryId, 'user_transfer');
+      expect(res.entries[3].missing, isEmpty);
+    });
   });
 
   group('transfers', () {
@@ -492,6 +533,18 @@ void main() {
 
     test('escapes quotes in the message', () {
       expect(build(message: 'paid "rent" 5000'), contains("paid 'rent' 5000"));
+    });
+
+    test('omits system transfer category from prompt CATEGORIES', () {
+      final p = buildFinanceExtractionPrompt(
+        message: 'coffee 120 gcash',
+        categories: [...categories, FinanceCategory.transfer()],
+        accounts: accounts,
+        learnedMappings: const {},
+        now: now,
+        categoryNameFor: (_) => '',
+      );
+      expect(p, isNot(contains('"type":"transfer"')));
     });
   });
 }

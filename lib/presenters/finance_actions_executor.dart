@@ -934,6 +934,21 @@ class FinanceActionsExecutor extends ChangeNotifier
     } else {
       _plans.remove(call.id);
     }
+    var editable = _editableFor(call.name);
+    if (call.name == 'editTransaction') {
+      final txn = _ledger?.allTransactions
+          .where((t) => t.id == _str(call.input['id']))
+          .firstOrNull;
+      if (txn?.transferGroupId != null) {
+        editable = {
+          for (final e in editable.entries)
+            if (e.key != ProposalField.amount &&
+                e.key != ProposalField.account &&
+                e.key != ProposalField.category)
+              e.key: e.value,
+        };
+      }
+    }
     return (
       action: described.withReview(
         // A row may ask for more care than its tool does by default: a row
@@ -943,7 +958,7 @@ class FinanceActionsExecutor extends ChangeNotifier
                 described.tier == ProposalTier.destructive
             ? ProposalTier.destructive
             : _tierFor(call.name),
-        editable: _editableFor(call.name),
+        editable: editable,
       ),
       error: null,
     );
@@ -1097,7 +1112,9 @@ class FinanceActionsExecutor extends ChangeNotifier
       final lower = named.toLowerCase();
       if (named.isEmpty ||
           !newCategories.contains(lower) ||
-          _categories.any((c) => c.name.toLowerCase() == lower)) {
+          _categories.any((c) =>
+              c.type != CategoryType.transfer &&
+              c.name.toLowerCase() == lower)) {
         continue;
       }
       return AiToolResult.failed(
@@ -1522,11 +1539,13 @@ class FinanceActionsExecutor extends ChangeNotifier
         final id = _str(i['id']);
         final t = _ledger?.allTransactions.where((t) => t.id == id).firstOrNull;
         final tDesc = t?.description ?? 'Transaction';
+        final catType = _txnCategoryType(t);
         return PendingFinanceAction(
           call: call,
           title: 'Edit transaction: $tDesc',
           isRecurring: false,
           confirmLabel: 'Save Changes',
+          categoryType: catType,
           details: [
             if (_str(i['description']).isNotEmpty)
               (
@@ -1543,7 +1562,8 @@ class FinanceActionsExecutor extends ChangeNotifier
                 label: 'Date',
                 value: '${t != null ? _day(t.date) : ""} → ${_str(i['date'])}'
               ),
-            if (_categoryLabel(_str(i['category'])) case final c?)
+            if (_categoryLabel(_str(i['category']), type: catType)
+                case final c?)
               (
                 label: 'Category',
                 value: '${_categoryName(t?.categoryId)} → $c'
@@ -2709,7 +2729,8 @@ class FinanceActionsExecutor extends ChangeNotifier
             newDateStr.isNotEmpty ? DateTime.tryParse(newDateStr) : null;
         final newCategory = _str(i['category']).isEmpty
             ? null
-            : _savedCategoryId(_str(i['category']));
+            : _savedCategoryId(_str(i['category']),
+                type: _txnCategoryType(txn));
         final newAcc = _str(i['account']).isNotEmpty
             ? _accountFor(_str(i['account']))
             : null;
@@ -3586,10 +3607,12 @@ class FinanceActionsExecutor extends ChangeNotifier
             .where((t) => t.id == _str(i['id']))
             .firstOrNull;
         if (txn?.transferGroupId != null &&
-            (i['amount'] != null || _str(i['account']).isNotEmpty)) {
-          return 'That record is one leg of a transfer; changing its amount or '
-              'account here would break the pair. Ask the user to edit the '
-              'transfer in the Ledger.';
+            (i['amount'] != null ||
+                _str(i['account']).isNotEmpty ||
+                _str(i['category']).isNotEmpty)) {
+          return 'That record is one leg of a transfer; changing its amount, '
+              'account or category here would break the pair. Ask the user to '
+              'edit the transfer in the Ledger.';
         }
         if (txn != null &&
             txn.isInstallment &&
@@ -3598,7 +3621,8 @@ class FinanceActionsExecutor extends ChangeNotifier
           return 'That record is an installment purchase; it can only move to '
               'another credit account. Ask the user to change it in the Ledger.';
         }
-        return check('account', active, 'active') ?? _categoryProblem(i);
+        return check('account', active, 'active') ??
+            _categoryProblem(i, type: _txnCategoryType(txn));
       case 'markBillPaid':
         final bill = _bills.allBills.firstWhere((b) => b.id == _str(i['id']));
         if (bill.isPaid) {
@@ -3865,10 +3889,14 @@ class FinanceActionsExecutor extends ChangeNotifier
   /// Refused rather than saved as "no category": an edit that could not bind
   /// the name used to clear the row's category while the card still showed
   /// the typed name.
-  String? _categoryProblem(Map<String, Object?> i) {
+  String? _categoryProblem(
+    Map<String, Object?> i, {
+    CategoryType type = CategoryType.expense,
+  }) {
     final name = _str(i['category']);
-    if (name.isEmpty || _categoryLabel(name) != null) return null;
-    final names = _categories.map((c) => '"${c.name}"').join(', ');
+    if (name.isEmpty || _categoryLabel(name, type: type) != null) return null;
+    final names =
+        _userCategories(type: type).map((c) => '"${c.name}"').join(', ');
     return 'No category is named "$name". Categories: $names. Use one of '
         'these names, or leave the category out. If the user wants a new '
         'category, call addCategory for it in this same reply, BEFORE the '
@@ -3918,8 +3946,11 @@ class FinanceActionsExecutor extends ChangeNotifier
 
   /// What a row shows for category [name]: the saved category it binds to,
   /// a category an earlier row of the batch adds (marked new), or null.
-  String? _categoryLabel(String name) {
-    if (_categoryFor(name) case final c?) return c.name;
+  String? _categoryLabel(
+    String name, {
+    CategoryType type = CategoryType.expense,
+  }) {
+    if (_categoryFor(name, type: type) case final c?) return c.name;
     if (_newCategories[name.toLowerCase()] case final added?) {
       return '$added$_newMark';
     }
@@ -3930,12 +3961,20 @@ class FinanceActionsExecutor extends ChangeNotifier
   /// names none, rather than saving the row with no category: a name was
   /// checked when its row was shown, so a miss here means a category this
   /// batch added was not saved.
-  String _savedCategoryId(String name) =>
-      _categoryFor(name)?.id ??
+  String _savedCategoryId(
+    String name, {
+    CategoryType type = CategoryType.expense,
+  }) =>
+      _categoryFor(name, type: type)?.id ??
       (throw StateError('Category "$name" is not saved'));
 
   static CategoryType _categoryType(Object? raw) =>
       _str(raw) == 'income' ? CategoryType.income : CategoryType.expense;
+
+  static CategoryType _txnCategoryType(TransactionRecord? t) =>
+      t?.type == TransactionType.inflow
+          ? CategoryType.income
+          : CategoryType.expense;
 
   /// Why settlement [s] cannot be shown: the user would have to record the
   /// money, and no account resolves to record it against.
@@ -3965,10 +4004,17 @@ class FinanceActionsExecutor extends ChangeNotifier
           ?.name ??
       'unknown account';
 
-  FinanceCategory? _categoryFor(String name) {
+  Iterable<FinanceCategory> _userCategories({CategoryType? type}) =>
+      _categories.where((c) =>
+          c.type != CategoryType.transfer && (type == null || c.type == type));
+
+  FinanceCategory? _categoryFor(
+    String name, {
+    CategoryType type = CategoryType.expense,
+  }) {
     if (name.isEmpty) return null;
     final lower = name.toLowerCase();
-    final categories = _categories;
+    final categories = _userCategories(type: type).toList(growable: false);
     for (final c in categories) {
       if (c.name.toLowerCase() == lower) return c;
     }

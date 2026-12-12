@@ -413,8 +413,8 @@ class LedgerReviewRow extends StatelessWidget {
       builder: (_) => ReviewPickerSheet(
         title: 'Category',
         options: [
-          for (final c in ledger.categories)
-            (id: c.id, label: c.name, icon: Icons.label_outline),
+          for (final c in ledger.reviewCategoriesFor(entry))
+            (id: c.id, label: c.label, icon: Icons.label_outline),
         ],
       ),
     );

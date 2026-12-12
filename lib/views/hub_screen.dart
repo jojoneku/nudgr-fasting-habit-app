@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
@@ -27,7 +29,9 @@ import '../presenters/sync_presenter.dart';
 import '../presenters/treasury_dashboard_presenter.dart';
 import '../presenters/treasury_history_presenter.dart';
 import '../presenters/update_presenter.dart';
+import '../presenters/voice_input_presenter.dart';
 import '../services/local_storage_service.dart';
+import '../services/speech_input_service.dart';
 import '../services/widget_bridge_service.dart';
 import 'activity/activity_permission_screen.dart';
 import 'activity/activity_screen.dart';
@@ -57,6 +61,7 @@ import 'nutrition/measurement_log_screen.dart';
 import 'nutrition/weight_log_screen.dart';
 import 'widgets/system/overlays/app_bottom_sheet.dart';
 import 'widgets/system/overlays/app_toast.dart';
+import 'widgets/voice_mic_button.dart';
 import '../utils/app_spacing.dart';
 import '../utils/app_text_styles.dart';
 import '../utils/quick_log_router.dart';
@@ -88,6 +93,7 @@ class HubScreen extends StatefulWidget {
     this.localStorage,
     this.onboardingPresenter,
     this.appLockPresenter,
+    this.speechService,
   });
 
   final HubPresenter hubPresenter;
@@ -121,6 +127,9 @@ class HubScreen extends StatefulWidget {
 
   /// Concrete storage, forwarded to Settings for the cloud-backup restore flow.
   final LocalStorageService? localStorage;
+
+  /// Optional speech recognition service override (for deterministic tests).
+  final SpeechInputService? speechService;
 
   @override
   State<HubScreen> createState() => _HubScreenState();
@@ -267,6 +276,7 @@ class _HubScreenState extends State<HubScreen> {
             ledger: ledger,
             nutrition: nutrition,
             aiCoach: widget.aiCoachPresenter,
+            speechService: widget.speechService,
           )
         : null;
 
@@ -672,6 +682,7 @@ class _QuickLogBar extends StatefulWidget {
     required this.ledger,
     required this.nutrition,
     this.aiCoach,
+    this.speechService,
   });
 
   final LedgerPresenter ledger;
@@ -681,6 +692,7 @@ class _QuickLogBar extends StatefulWidget {
   /// conversational financial advisor over the Hub; the text field keeps
   /// quick-logging inline as before.
   final AiCoachPresenter? aiCoach;
+  final SpeechInputService? speechService;
 
   @override
   State<_QuickLogBar> createState() => _QuickLogBarState();
@@ -689,6 +701,8 @@ class _QuickLogBar extends StatefulWidget {
 class _QuickLogBarState extends State<_QuickLogBar> {
   final _ctrl = TextEditingController();
   final _focus = FocusNode();
+  late final VoiceInputPresenter _voice =
+      VoiceInputPresenter(service: widget.speechService);
   bool _sending = false;
   String? _lastToastSummary;
 
@@ -698,6 +712,7 @@ class _QuickLogBarState extends State<_QuickLogBar> {
 
   /// Snap a photo to log — a receipt (→ ledger expense) or a meal (→ nutrition).
   void _openPhotoLog() {
+    unawaited(_voice.cancel());
     _focus.unfocus();
     showPhotoLogSheet(context, ledger: _ledger, nutrition: _nutrition);
   }
@@ -707,11 +722,13 @@ class _QuickLogBarState extends State<_QuickLogBar> {
   void _openAdvisor() {
     final coach = _aiCoach;
     if (coach == null) return;
+    unawaited(_voice.cancel());
     _focus.unfocus();
     AiChatSheet.show(
       context,
       presenter: coach,
       entryPoint: AiCoachEntryPoint.financeAdvisor,
+      speechService: widget.speechService,
     );
   }
 
@@ -724,6 +741,7 @@ class _QuickLogBarState extends State<_QuickLogBar> {
   @override
   void dispose() {
     _ledger.removeListener(_onLedgerChange);
+    _voice.dispose();
     _ctrl.dispose();
     _focus.dispose();
     super.dispose();
@@ -784,6 +802,7 @@ class _QuickLogBarState extends State<_QuickLogBar> {
   Future<void> _send() async {
     final text = _ctrl.text.trim();
     if (text.isEmpty || _sending) return;
+    unawaited(_voice.cancel());
     setState(() => _sending = true);
     try {
       _ctrl.clear();
@@ -877,7 +896,7 @@ class _QuickLogBarState extends State<_QuickLogBar> {
               AppSpacing.sm,
             ),
             child: ListenableBuilder(
-              listenable: Listenable.merge([_ledger, _nutrition]),
+              listenable: Listenable.merge([_ledger, _nutrition, _voice]),
               builder: (context, _) {
                 final busy = _sending ||
                     _nutrition.isChatParsing ||
@@ -921,7 +940,7 @@ class _QuickLogBarState extends State<_QuickLogBar> {
                             textInputAction: TextInputAction.send,
                             onSubmitted: (_) => _send(),
                             decoration: InputDecoration(
-                              hintText: _hint(),
+                              hintText: _voice.hintOr(_hint()),
                               hintStyle: AppTextStyles.bodyMedium.copyWith(
                                 color: cs.onSurfaceVariant,
                               ),
@@ -938,6 +957,13 @@ class _QuickLogBarState extends State<_QuickLogBar> {
                               ),
                             ),
                           ),
+                        ),
+                        const SizedBox(width: AppSpacing.xs),
+                        VoiceMicButton(
+                          presenter: _voice,
+                          controller: _ctrl,
+                          enabled: !busy,
+                          idleColor: cs.primary,
                         ),
                         const SizedBox(width: AppSpacing.xs),
                         SizedBox(
