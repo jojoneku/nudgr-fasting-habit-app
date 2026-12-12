@@ -1,3 +1,6 @@
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:intermittent_fasting/presenters/voice_input_presenter.dart';
 import 'package:intermittent_fasting/services/speech_input_service.dart';
@@ -197,5 +200,66 @@ void main() {
 
     expect(ranExempt, isTrue);
     expect(presenter.isListening, isTrue);
+  });
+
+  test(
+      'tracks local Whisper loading_model and transcribing states until final result lands',
+      () async {
+    String draft = '';
+
+    await presenter.toggle(
+      currentText: '',
+      onTextChanged: (t) => draft = t,
+    );
+    expect(presenter.isListening, isTrue);
+
+    await presenter.stop();
+    expect(presenter.isListening, isFalse);
+
+    service.emitStatus('loading_model');
+    expect(presenter.isTranscribing, isTrue);
+    expect(presenter.isBusySpinner, isTrue);
+    expect(presenter.hintOr('Ask…'), VoiceInputPresenter.loadingModelHint);
+
+    service.emitStatus('transcribing');
+    expect(presenter.isTranscribing, isTrue);
+    expect(
+        presenter.hintOr('Ask…'), VoiceInputPresenter.transcribingStatusHint);
+
+    service.emitWords('How much did I spend on food?', isFinal: true);
+    service.emitStatus('done');
+
+    expect(draft, 'How much did I spend on food?');
+    expect(presenter.isTranscribing, isFalse);
+    expect(presenter.isBusySpinner, isFalse);
+    expect(presenter.hintOr('Ask…'), 'Ask…');
+  });
+
+  test('tapping toggle while transcribing cancels in-flight Whisper session',
+      () async {
+    await presenter.toggle(currentText: '', onTextChanged: (_) {});
+    await presenter.stop();
+    service.emitStatus('transcribing');
+    expect(presenter.isTranscribing, isTrue);
+
+    await presenter.toggle(currentText: '', onTextChanged: (_) {});
+    expect(presenter.isTranscribing, isFalse);
+    expect(service.cancelCalls, 1);
+  });
+
+  test(
+      'web Whisper worker, audio bridge, and firebase Permissions-Policy exist',
+      () {
+    expect(File('web/whisper_worker.js').existsSync(), isTrue);
+    expect(File('web/whisper_bridge.js').existsSync(), isTrue);
+    expect(File('web/index.html').readAsStringSync(),
+        contains('whisper_bridge.js'));
+
+    final firebaseJson = jsonDecode(File('firebase.json').readAsStringSync())
+        as Map<String, dynamic>;
+    final headers = (firebaseJson['hosting'] as Map<String, dynamic>)['headers']
+        as List<dynamic>;
+    final serialized = jsonEncode(headers);
+    expect(serialized, contains('microphone=(self)'));
   });
 }
