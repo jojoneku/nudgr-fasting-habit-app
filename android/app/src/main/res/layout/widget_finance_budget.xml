@@ -117,15 +117,14 @@
             android:progress="0"
             android:progressDrawable="@drawable/widget_progress_budget" />
 
-        <!-- Top 2 tightest categories -->
+        <!-- Top 2 tightest categories (visible by default for picker preview) -->
         <LinearLayout
             android:id="@+id/budget_cats_row"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
             android:baselineAligned="false"
-            android:orientation="horizontal"
-            android:visibility="gone">
+            android:orientation="horizontal">
 
             <LinearLayout
                 android:id="@+id/budget_cat_1"
@@ -143,6 +142,7 @@
                     android:layout_height="wrap_content"
                     android:ellipsize="end"
                     android:singleLine="true"
+                    android:text="Food &amp; Dining"
                     android:textColor="@color/widget_text_muted"
                     android:textSize="10sp" />
 
@@ -153,6 +153,7 @@
                     android:layout_marginTop="2dp"
                     android:ellipsize="end"
                     android:singleLine="true"
+                    android:text="₱1.2k left"
                     android:textColor="@color/widget_on_surface"
                     android:textSize="12sp"
                     android:textStyle="bold" />
@@ -166,8 +167,7 @@
                 android:layout_weight="1"
                 android:background="@drawable/widget_tile_bg"
                 android:orientation="vertical"
-                android:padding="8dp"
-                android:visibility="gone">
+                android:padding="8dp">
 
                 <TextView
                     android:id="@+id/budget_cat_name_2"
@@ -175,6 +175,7 @@
                     android:layout_height="wrap_content"
                     android:ellipsize="end"
                     android:singleLine="true"
+                    android:text="Transport"
                     android:textColor="@color/widget_text_muted"
                     android:textSize="10sp" />
 
@@ -185,6 +186,7 @@
                     android:layout_marginTop="2dp"
                     android:ellipsize="end"
                     android:singleLine="true"
+                    android:text="₱850 left"
                     android:textColor="@color/widget_on_surface"
                     android:textSize="12sp"
                     android:textStyle="bold" />

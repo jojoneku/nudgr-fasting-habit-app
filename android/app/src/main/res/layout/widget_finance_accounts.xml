@@ -76,7 +76,7 @@
             </FrameLayout>
         </LinearLayout>
 
-        <!-- Empty state -->
+        <!-- Empty state (hidden in picker preview) -->
         <TextView
             android:id="@+id/accounts_empty_text"
             android:layout_width="match_parent"
@@ -84,16 +84,16 @@
             android:layout_marginTop="8dp"
             android:text="Open Nudgr to view accounts"
             android:textColor="@color/widget_text_muted"
-            android:textSize="12sp" />
+            android:textSize="12sp"
+            android:visibility="gone" />
 
-        <!-- 2x2 compact account tiles -->
+        <!-- 2x2 compact account tiles (visible by default for picker preview) -->
         <LinearLayout
             android:id="@+id/accounts_grid"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="6dp"
-            android:orientation="vertical"
-            android:visibility="gone">
+            android:orientation="vertical">
 
             <LinearLayout
                 android:layout_width="match_parent"
@@ -117,6 +117,7 @@
                         android:layout_height="wrap_content"
                         android:ellipsize="end"
                         android:singleLine="true"
+                        android:text="Bank"
                         android:textColor="@color/widget_text_muted"
                         android:textSize="10sp" />
 
@@ -127,6 +128,7 @@
                         android:layout_marginTop="2dp"
                         android:ellipsize="end"
                         android:singleLine="true"
+                        android:text="₱25.0k"
                         android:textColor="@color/widget_on_surface"
                         android:textSize="13sp"
                         android:textStyle="bold" />
@@ -140,8 +142,7 @@
                     android:layout_weight="1"
                     android:background="@drawable/widget_tile_bg"
                     android:orientation="vertical"
-                    android:padding="8dp"
-                    android:visibility="gone">
+                    android:padding="8dp">
 
                     <TextView
                         android:id="@+id/acct_name_2"
@@ -149,6 +150,7 @@
                         android:layout_height="wrap_content"
                         android:ellipsize="end"
                         android:singleLine="true"
+                        android:text="E-Wallet"
                         android:textColor="@color/widget_text_muted"
                         android:textSize="10sp" />
 
@@ -159,6 +161,7 @@
                         android:layout_marginTop="2dp"
                         android:ellipsize="end"
                         android:singleLine="true"
+                        android:text="₱8.5k"
                         android:textColor="@color/widget_on_surface"
                         android:textSize="13sp"
                         android:textStyle="bold" />
