@@ -6,7 +6,9 @@ import 'package:intl/intl.dart';
 import '../models/ai_coach_context.dart';
 import '../models/chat_message.dart';
 import '../models/finance/finance_parse_result.dart';
+import '../models/finance/transaction_record.dart';
 import '../models/quest.dart';
+import '../models/widget/widget_snapshot.dart';
 import '../presenters/app_lock_presenter.dart';
 import '../presenters/activity_presenter.dart';
 import '../presenters/ai_coach_presenter.dart';
@@ -32,7 +34,6 @@ import '../presenters/update_presenter.dart';
 import '../presenters/voice_input_presenter.dart';
 import '../services/local_storage_service.dart';
 import '../services/speech_input_service.dart';
-import '../services/widget_bridge_service.dart';
 import 'activity/activity_permission_screen.dart';
 import 'activity/activity_screen.dart';
 import 'nutrition/nutrition_screen.dart';
@@ -40,6 +41,7 @@ import 'quests/quests_tab.dart';
 import 'settings_screen.dart';
 import 'stats_view.dart';
 import 'tabs/timer_tab.dart';
+import 'treasury/capture/capture_inbox_view.dart';
 import 'treasury/ledger/add_transaction_sheet.dart';
 import 'treasury/shared/photo_log_sheet.dart';
 import 'treasury/treasury_module_view.dart';
@@ -123,7 +125,7 @@ class HubScreen extends StatefulWidget {
 
   /// Set by [AppShell] when a home-screen widget is tapped; the hub consumes it
   /// and navigates to the matching screen.
-  final ValueNotifier<WidgetRoute?>? deepLinkRoute;
+  final ValueNotifier<WidgetLaunchAction?>? deepLinkRoute;
 
   /// Concrete storage, forwarded to Settings for the cloud-backup restore flow.
   final LocalStorageService? localStorage;
@@ -150,29 +152,84 @@ class _HubScreenState extends State<HubScreen> {
     super.dispose();
   }
 
-  /// Navigates to the screen a tapped home-screen widget points to.
+  /// Navigates to the screen or modal a tapped home-screen widget points to.
   void _handleDeepLink() {
     final notifier = widget.deepLinkRoute;
-    final route = notifier?.value;
-    if (route == null || !mounted) return;
+    final action = notifier?.value;
+    if (action == null || !mounted) return;
     notifier!.value = null; // consume so it fires once
-    switch (route) {
-      case WidgetRoute.fasting:
-        _pushTimerTab(context);
+
+    // Return to the Hub root before pushing a new destination so repeated
+    // widget taps while the app is warm don't stack duplicate sheets/screens.
+    Navigator.of(context).popUntil((route) => route.isFirst);
+
+    switch (action.route) {
+      case WidgetRoute.financeDashboard:
+        _pushTreasuryScreen(context, initialTabIndex: 0);
         break;
-      case WidgetRoute.foodLog:
-        _pushNutritionScreen(context);
+      case WidgetRoute.financeBills:
+        _pushTreasuryScreen(context, initialTabIndex: 2);
         break;
-      case WidgetRoute.expenseAdd:
-        _pushTreasuryScreen(context);
+      case WidgetRoute.financeBudget:
+        _pushTreasuryScreen(context, initialTabIndex: 3);
         break;
-      case WidgetRoute.weightLog:
-        _pushWeightLogScreen(context);
+      case WidgetRoute.financeLogExpense:
+        _openQuickLogSheet(context, TransactionType.outflow);
         break;
-      case WidgetRoute.quests:
-        _pushQuestsTab(context);
+      case WidgetRoute.financeLogIncome:
+        _openQuickLogSheet(context, TransactionType.inflow);
+        break;
+      case WidgetRoute.financeLogTransfer:
+        _openQuickLogSheet(context, TransactionType.transfer);
+        break;
+      case WidgetRoute.financeScanReceipt:
+        final ledger = widget.ledgerPresenter;
+        if (ledger != null) {
+          showPhotoLogSheet(context, ledger: ledger);
+        }
+        break;
+      case WidgetRoute.financeCaptureInbox:
+        final inbox = widget.captureInboxPresenter;
+        if (inbox != null) {
+          Navigator.push(
+            context,
+            MaterialPageRoute(
+              builder: (_) => CaptureInboxView(presenter: inbox),
+            ),
+          );
+        }
+        break;
+      case WidgetRoute.financeAi:
+      case WidgetRoute.financeAiPrompt:
+        final coach = widget.aiCoachPresenter;
+        if (coach != null) {
+          AiChatSheet.show(
+            context,
+            presenter: coach,
+            entryPoint: AiCoachEntryPoint.financeAdvisor,
+            initialPrompt: action.prompt,
+          );
+        }
         break;
     }
+  }
+
+  void _openQuickLogSheet(BuildContext context, TransactionType initialType) {
+    final ledger = widget.ledgerPresenter;
+    if (ledger == null) return;
+    final title = switch (initialType) {
+      TransactionType.outflow => 'Log Expense',
+      TransactionType.inflow => 'Log Income',
+      TransactionType.transfer => 'Log Transfer',
+    };
+    AppBottomSheet.show(
+      context: context,
+      title: title,
+      body: AddTransactionSheet(
+        presenter: ledger,
+        initialType: initialType,
+      ),
+    );
   }
 
   String _firstName() {
@@ -568,7 +625,7 @@ class _HubScreenState extends State<HubScreen> {
     );
   }
 
-  void _pushTreasuryScreen(BuildContext context) {
+  void _pushTreasuryScreen(BuildContext context, {int initialTabIndex = 0}) {
     final dash = widget.treasuryPresenter;
     final ledger = widget.ledgerPresenter;
     final bills = widget.billsPresenter;
@@ -600,6 +657,7 @@ class _HubScreenState extends State<HubScreen> {
           nutritionPresenter: widget.nutritionPresenter,
           syncPresenter: widget.syncPresenter,
           aiCoachPresenter: widget.aiCoachPresenter,
+          initialTabIndex: initialTabIndex,
         ),
       ),
     );

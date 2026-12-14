@@ -1,131 +1,332 @@
-/// Immutable, denormalized view of app state that the app pushes to the native
-/// home-screen widgets via `home_widget`'s own (unscoped) prefs.
-///
-/// Why this exists: all app user-data is stored under a `u/$userId/` prefix that
-/// only exists after login. The native widget process (and the headless isolate
-/// that runs inline actions) has no userId, so it can't read the scoped prefs.
-/// The app is therefore the single writer of this flat snapshot; widgets render
-/// from it and never touch the scoped store. See `docs/android_widgets_spec.md`.
-///
-/// Every value is a primitive so it round-trips through
-/// `HomeWidget.saveWidgetData<T>()`. All formatting/calculation happens in Dart
-/// (the bridge); the native side only renders.
-class WidgetSnapshot {
-  final bool signedIn;
+import 'dart:convert';
 
-  /// Local calendar day ('yyyy-MM-dd') the snapshot was built on. Day-scoped
-  /// values (today's calories/quests/spend) go stale once midnight passes
-  /// without the app running; the native providers compare this against the
-  /// device date and blank those values instead of showing yesterday's.
-  final String snapshotDate;
+import 'package:flutter/foundation.dart';
 
-  // Fasting
-  final bool isFasting;
-  final int fastStartMillis; // epoch ms; 0 when not fasting (Chronometer base)
-  final int targetMillis; // epoch ms of goal end; 0 when not fasting
-  final int fastingGoalHours;
-  final int currentStreak;
-  final String fastPhaseLabel;
+/// Route a home-screen widget tap maps to inside the app.
+enum WidgetRoute {
+  financeDashboard,
+  financeBills,
+  financeBudget,
+  financeLogExpense,
+  financeLogIncome,
+  financeLogTransfer,
+  financeScanReceipt,
+  financeCaptureInbox,
+  financeAi,
+  financeAiPrompt,
+}
 
-  // Food
-  final int todayCalories;
-  final int calorieGoal;
-  final int proteinGrams;
-  final int proteinGoal; // -1 when no protein goal set
+/// A parsed widget launch payload delivered from Android's `MainActivity` or
+/// `WidgetOverlayActivity`.
+@immutable
+class WidgetLaunchAction {
+  final WidgetRoute route;
 
-  // Expense (currency-formatted in Dart)
-  final String monthOutflowLabel;
-  final String todayOutflowLabel;
+  /// Optional starter prompt (used by the Gemini-style Ask Nudgy chips).
+  final String? prompt;
 
-  // Weight (unit-aware, formatted in Dart; "" when none logged)
-  final String latestWeightLabel;
-  final String weightDeltaLabel;
-
-  // Quests
-  final int questsDoneToday;
-  final int questsTotalToday;
-  final String nextQuestLabel; // "" when nothing pending
-  final int nextQuestId; // -1 when nothing pending (for inline complete)
-  final bool hasUrgentQuest;
-
-  const WidgetSnapshot({
-    required this.signedIn,
-    this.snapshotDate = '',
-    required this.isFasting,
-    required this.fastStartMillis,
-    required this.targetMillis,
-    required this.fastingGoalHours,
-    required this.currentStreak,
-    required this.fastPhaseLabel,
-    required this.todayCalories,
-    required this.calorieGoal,
-    required this.proteinGrams,
-    required this.proteinGoal,
-    required this.monthOutflowLabel,
-    required this.todayOutflowLabel,
-    required this.latestWeightLabel,
-    required this.weightDeltaLabel,
-    required this.questsDoneToday,
-    required this.questsTotalToday,
-    required this.nextQuestLabel,
-    required this.nextQuestId,
-    required this.hasUrgentQuest,
+  const WidgetLaunchAction({
+    required this.route,
+    this.prompt,
   });
 
-  /// Signed-out / no-data state. Every widget renders its "Sign in" empty view.
-  factory WidgetSnapshot.empty() => const WidgetSnapshot(
+  /// Parses the map payload `{route: String, prompt?: String}` sent over
+  /// `com.nudgr.app/widgets`. Returns null for unknown/empty payloads.
+  static WidgetLaunchAction? fromChannelPayload(Object? raw) {
+    if (raw is! Map) return null;
+    final routeKey = raw['route'] as String?;
+    final route = parseRouteKey(routeKey);
+    if (route == null) return null;
+    final prompt = (raw['prompt'] as String?)?.trim();
+    return WidgetLaunchAction(
+      route: route,
+      prompt: (prompt == null || prompt.isEmpty) ? null : prompt,
+    );
+  }
+
+  /// Maps a Kotlin route constant (see `FinanceWidgetStore.kt`) to [WidgetRoute].
+  static WidgetRoute? parseRouteKey(String? key) {
+    switch (key) {
+      case 'finance_dashboard':
+        return WidgetRoute.financeDashboard;
+      case 'finance_bills':
+        return WidgetRoute.financeBills;
+      case 'finance_budget':
+        return WidgetRoute.financeBudget;
+      case 'finance_log_expense':
+        return WidgetRoute.financeLogExpense;
+      case 'finance_log_income':
+        return WidgetRoute.financeLogIncome;
+      case 'finance_log_transfer':
+        return WidgetRoute.financeLogTransfer;
+      case 'finance_scan_receipt':
+        return WidgetRoute.financeScanReceipt;
+      case 'finance_capture_inbox':
+        return WidgetRoute.financeCaptureInbox;
+      case 'finance_ai':
+        return WidgetRoute.financeAi;
+      case 'finance_ai_prompt':
+        return WidgetRoute.financeAiPrompt;
+      default:
+        return null;
+    }
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is WidgetLaunchAction &&
+      other.route == route &&
+      other.prompt == prompt;
+
+  @override
+  int get hashCode => Object.hash(route, prompt);
+
+  @override
+  String toString() => 'WidgetLaunchAction(route: $route, prompt: $prompt)';
+}
+
+@immutable
+class WidgetBillSnapshot {
+  final String name;
+  final String dueLabel;
+  final String amountLabel;
+  final bool urgent;
+
+  const WidgetBillSnapshot({
+    required this.name,
+    required this.dueLabel,
+    required this.amountLabel,
+    required this.urgent,
+  });
+
+  Map<String, Object?> toJson() => {
+        'name': name,
+        'dueLabel': dueLabel,
+        'amountLabel': amountLabel,
+        'urgent': urgent,
+      };
+
+  @override
+  bool operator ==(Object other) =>
+      other is WidgetBillSnapshot &&
+      other.name == name &&
+      other.dueLabel == dueLabel &&
+      other.amountLabel == amountLabel &&
+      other.urgent == urgent;
+
+  @override
+  int get hashCode => Object.hash(name, dueLabel, amountLabel, urgent);
+}
+
+@immutable
+class WidgetBudgetCategorySnapshot {
+  final String name;
+  final String leftLabel;
+
+  const WidgetBudgetCategorySnapshot({
+    required this.name,
+    required this.leftLabel,
+  });
+
+  Map<String, Object?> toJson() => {
+        'name': name,
+        'leftLabel': leftLabel,
+      };
+
+  @override
+  bool operator ==(Object other) =>
+      other is WidgetBudgetCategorySnapshot &&
+      other.name == name &&
+      other.leftLabel == leftLabel;
+
+  @override
+  int get hashCode => Object.hash(name, leftLabel);
+}
+
+@immutable
+class WidgetAccountSnapshot {
+  final String name;
+  final String balanceLabel;
+
+  const WidgetAccountSnapshot({
+    required this.name,
+    required this.balanceLabel,
+  });
+
+  Map<String, Object?> toJson() => {
+        'name': name,
+        'balanceLabel': balanceLabel,
+      };
+
+  @override
+  bool operator ==(Object other) =>
+      other is WidgetAccountSnapshot &&
+      other.name == name &&
+      other.balanceLabel == balanceLabel;
+
+  @override
+  int get hashCode => Object.hash(name, balanceLabel);
+}
+
+/// Immutable, denormalized finance snapshot pushed to Android home-screen
+/// widgets as a single atomic JSON string over `com.nudgr.app/widgets`.
+@immutable
+class FinanceWidgetSnapshot {
+  final bool signedIn;
+  final String snapshotDate;
+  final String monthLabel;
+  final String heroLabel;
+  final String heroValueLabel;
+  final bool heroIsNegative;
+  final String savingsRateLabel;
+  final String inflowLabel;
+  final String outflowLabel;
+  final int inflowProgress;
+  final int outflowProgress;
+  final String todaySpendLabel;
+  final String liquidLabel;
+  final String nextBillName;
+  final String nextBillDueLabel;
+  final String nextBillAmountLabel;
+  final bool nextBillUrgent;
+  final int upcomingBillsCount;
+  final int pendingCapturesCount;
+
+  // Upcoming Bills widget
+  final String billsTotalDueLabel;
+  final List<WidgetBillSnapshot> upcomingBills;
+
+  // Budget Pulse widget
+  final String budgetRemainingLabel;
+  final String budgetAllocatedLabel;
+  final int budgetUsedPct;
+  final List<WidgetBudgetCategorySnapshot> topBudgetCategories;
+
+  // Accounts widget
+  final List<WidgetAccountSnapshot> topAccounts;
+
+  const FinanceWidgetSnapshot({
+    required this.signedIn,
+    this.snapshotDate = '',
+    this.monthLabel = '',
+    this.heroLabel = 'FORECASTED ENDING',
+    this.heroValueLabel = '₱0',
+    this.heroIsNegative = false,
+    this.savingsRateLabel = '',
+    this.inflowLabel = '₱0',
+    this.outflowLabel = '₱0',
+    this.inflowProgress = 0,
+    this.outflowProgress = 0,
+    this.todaySpendLabel = '',
+    this.liquidLabel = '',
+    this.nextBillName = '',
+    this.nextBillDueLabel = '',
+    this.nextBillAmountLabel = '',
+    this.nextBillUrgent = false,
+    this.upcomingBillsCount = 0,
+    this.pendingCapturesCount = 0,
+    this.billsTotalDueLabel = '',
+    this.upcomingBills = const [],
+    this.budgetRemainingLabel = '',
+    this.budgetAllocatedLabel = '',
+    this.budgetUsedPct = 0,
+    this.topBudgetCategories = const [],
+    this.topAccounts = const [],
+  });
+
+  factory FinanceWidgetSnapshot.empty() => const FinanceWidgetSnapshot(
         signedIn: false,
-        isFasting: false,
-        fastStartMillis: 0,
-        targetMillis: 0,
-        fastingGoalHours: 0,
-        currentStreak: 0,
-        fastPhaseLabel: '',
-        todayCalories: 0,
-        calorieGoal: 0,
-        proteinGrams: 0,
-        proteinGoal: -1,
-        monthOutflowLabel: '',
-        todayOutflowLabel: '',
-        latestWeightLabel: '',
-        weightDeltaLabel: '',
-        questsDoneToday: 0,
-        questsTotalToday: 0,
-        nextQuestLabel: '',
-        nextQuestId: -1,
-        hasUrgentQuest: false,
       );
 
-  /// Flat key→value map written to `home_widget` prefs (one `saveWidgetData`
-  /// call per entry). Keys are mirrored verbatim in the native providers — keep
-  /// them in sync with `*WidgetProvider.kt`.
-  ///
-  /// Numbers are transported as **Strings** on purpose: the home_widget plugin
-  /// stores a Dart `int` via `putInt` and has no `Long` branch, so epoch-millis
-  /// values (which exceed 32-bit range) fail to save and small ints can't be
-  /// read back with `getLong`. Strings sidestep the codec ambiguity entirely;
-  /// the Kotlin providers parse them. Bools round-trip safely as bools.
-  Map<String, Object?> toWidgetData() => {
-        'w_signed_in': signedIn,
-        'w_date': snapshotDate,
-        'w_is_fasting': isFasting,
-        'w_fast_start_millis': '$fastStartMillis',
-        'w_target_millis': '$targetMillis',
-        'w_fast_goal_hours': '$fastingGoalHours',
-        'w_fast_streak': '$currentStreak',
-        'w_fast_phase': fastPhaseLabel,
-        'w_food_cals': '$todayCalories',
-        'w_food_goal': '$calorieGoal',
-        'w_food_protein': '$proteinGrams',
-        'w_food_protein_goal': '$proteinGoal',
-        'w_expense_month': monthOutflowLabel,
-        'w_expense_today': todayOutflowLabel,
-        'w_weight': latestWeightLabel,
-        'w_weight_delta': weightDeltaLabel,
-        'w_quests_done': '$questsDoneToday',
-        'w_quests_total': '$questsTotalToday',
-        'w_next_quest': nextQuestLabel,
-        'w_next_quest_id': '$nextQuestId',
-        'w_has_urgent': hasUrgentQuest,
+  Map<String, Object?> toJson() => {
+        'signedIn': signedIn,
+        'snapshotDate': snapshotDate,
+        'monthLabel': monthLabel,
+        'heroLabel': heroLabel,
+        'heroValueLabel': heroValueLabel,
+        'heroIsNegative': heroIsNegative,
+        'savingsRateLabel': savingsRateLabel,
+        'inflowLabel': inflowLabel,
+        'outflowLabel': outflowLabel,
+        'inflowProgress': inflowProgress,
+        'outflowProgress': outflowProgress,
+        'todaySpendLabel': todaySpendLabel,
+        'liquidLabel': liquidLabel,
+        'nextBillName': nextBillName,
+        'nextBillDueLabel': nextBillDueLabel,
+        'nextBillAmountLabel': nextBillAmountLabel,
+        'nextBillUrgent': nextBillUrgent,
+        'upcomingBillsCount': upcomingBillsCount,
+        'pendingCapturesCount': pendingCapturesCount,
+        'billsTotalDueLabel': billsTotalDueLabel,
+        'upcomingBills': upcomingBills.map((b) => b.toJson()).toList(),
+        'budgetRemainingLabel': budgetRemainingLabel,
+        'budgetAllocatedLabel': budgetAllocatedLabel,
+        'budgetUsedPct': budgetUsedPct,
+        'topBudgetCategories':
+            topBudgetCategories.map((c) => c.toJson()).toList(),
+        'topAccounts': topAccounts.map((a) => a.toJson()).toList(),
       };
+
+  String toJsonString() => jsonEncode(toJson());
+
+  @override
+  bool operator ==(Object other) =>
+      other is FinanceWidgetSnapshot &&
+      other.signedIn == signedIn &&
+      other.snapshotDate == snapshotDate &&
+      other.monthLabel == monthLabel &&
+      other.heroLabel == heroLabel &&
+      other.heroValueLabel == heroValueLabel &&
+      other.heroIsNegative == heroIsNegative &&
+      other.savingsRateLabel == savingsRateLabel &&
+      other.inflowLabel == inflowLabel &&
+      other.outflowLabel == outflowLabel &&
+      other.inflowProgress == inflowProgress &&
+      other.outflowProgress == outflowProgress &&
+      other.todaySpendLabel == todaySpendLabel &&
+      other.liquidLabel == liquidLabel &&
+      other.nextBillName == nextBillName &&
+      other.nextBillDueLabel == nextBillDueLabel &&
+      other.nextBillAmountLabel == nextBillAmountLabel &&
+      other.nextBillUrgent == nextBillUrgent &&
+      other.upcomingBillsCount == upcomingBillsCount &&
+      other.pendingCapturesCount == pendingCapturesCount &&
+      other.billsTotalDueLabel == billsTotalDueLabel &&
+      listEquals(other.upcomingBills, upcomingBills) &&
+      other.budgetRemainingLabel == budgetRemainingLabel &&
+      other.budgetAllocatedLabel == budgetAllocatedLabel &&
+      other.budgetUsedPct == budgetUsedPct &&
+      listEquals(other.topBudgetCategories, topBudgetCategories) &&
+      listEquals(other.topAccounts, topAccounts);
+
+  @override
+  int get hashCode => Object.hashAll([
+        signedIn,
+        snapshotDate,
+        monthLabel,
+        heroLabel,
+        heroValueLabel,
+        heroIsNegative,
+        savingsRateLabel,
+        inflowLabel,
+        outflowLabel,
+        inflowProgress,
+        outflowProgress,
+        todaySpendLabel,
+        liquidLabel,
+        nextBillName,
+        nextBillDueLabel,
+        nextBillAmountLabel,
+        nextBillUrgent,
+        upcomingBillsCount,
+        pendingCapturesCount,
+        billsTotalDueLabel,
+        Object.hashAll(upcomingBills),
+        budgetRemainingLabel,
+        budgetAllocatedLabel,
+        budgetUsedPct,
+        Object.hashAll(topBudgetCategories),
+        Object.hashAll(topAccounts),
+      ]);
 }

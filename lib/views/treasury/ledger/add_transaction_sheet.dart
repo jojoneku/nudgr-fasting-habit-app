@@ -43,6 +43,10 @@ class AddTransactionSheet extends StatefulWidget {
   /// unless the entry is an expense that is not being split.
   final bool initialReimbursable;
 
+  /// Pre-selects the transaction type tab for a NEW entry (e.g. from the
+  /// Android Quick Log home-screen widget). Ignored when editing/duplicating.
+  final TransactionType? initialType;
+
   const AddTransactionSheet({
     super.key,
     required this.presenter,
@@ -52,6 +56,7 @@ class AddTransactionSheet extends StatefulWidget {
     this.duplicateOf,
     this.initialSplit = false,
     this.initialReimbursable = false,
+    this.initialType,
   });
 
   @override
@@ -161,6 +166,7 @@ class _AddTransactionSheetState extends State<AddTransactionSheet> {
     } else if (widget.duplicateOf != null) {
       _initFromDuplicate(widget.duplicateOf!);
     } else {
+      if (widget.initialType != null) _type = widget.initialType!;
       if (widget.initialDate != null) _date = widget.initialDate!;
       final prefill = widget.prefill;
       if (prefill != null) {

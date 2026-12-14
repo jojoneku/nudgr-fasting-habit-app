@@ -10,6 +10,7 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
 import android.view.WindowManager
+import com.nudgr.app.widgets.FinanceWidgetStore
 import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -21,6 +22,10 @@ class MainActivity : FlutterFragmentActivity() {
     private val lockScreenChannel = "com.nudgr.app/lockscreen"
     private val captureChannel = "com.nudgr.app/capture"
     private val otaInstallerChannel = "com.nudgr.app/ota_installer"
+    private val widgetsChannelName = "com.nudgr.app/widgets"
+
+    private var widgetsMethodChannel: MethodChannel? = null
+    private var pendingWidgetLaunch: Map<String, String>? = null
 
     /** True while this launch is allowed to draw over the keyguard. */
     private var showingOverLockScreen = false
@@ -40,14 +45,40 @@ class MainActivity : FlutterFragmentActivity() {
         // first time it is shown — setting them after the activity is already
         // visible makes the lock screen flash before the alarm appears.
         applyLockScreenFlagsFor(intent)
+        captureWidgetLaunch(intent, deliverImmediately = false)
         super.onCreate(savedInstanceState)
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        // launchMode is singleTop, so an alarm arriving while the app is warm
-        // comes through here rather than onCreate.
+        setIntent(intent)
+        // launchMode is singleTop, so an alarm or widget tap arriving while the
+        // app is warm comes through here rather than onCreate.
         applyLockScreenFlagsFor(intent)
+        captureWidgetLaunch(intent, deliverImmediately = true)
+    }
+
+    private fun captureWidgetLaunch(intent: Intent?, deliverImmediately: Boolean) {
+        val route = intent?.getStringExtra(FinanceWidgetStore.EXTRA_WIDGET_ROUTE)
+        if (route.isNullOrBlank()) return
+        val prompt = intent.getStringExtra(FinanceWidgetStore.EXTRA_WIDGET_PROMPT)
+        val payload = buildMap {
+            put("route", route)
+            if (!prompt.isNullOrBlank()) put("prompt", prompt)
+        }
+        // Clear extras so a configuration change or activity recreation does
+        // not replay the same widget tap.
+        intent.removeExtra(FinanceWidgetStore.EXTRA_WIDGET_ROUTE)
+        intent.removeExtra(FinanceWidgetStore.EXTRA_WIDGET_PROMPT)
+
+        val channel = widgetsMethodChannel
+        if (deliverImmediately && channel != null) {
+            Handler(Looper.getMainLooper()).post {
+                channel.invokeMethod("onWidgetLaunch", payload)
+            }
+        } else {
+            pendingWidgetLaunch = payload
+        }
     }
 
     /**
@@ -179,6 +210,41 @@ class MainActivity : FlutterFragmentActivity() {
                     else -> result.notImplemented()
                 }
             }
+        // Android home-screen finance widgets: atomic JSON snapshot push +
+        // race-free deep-link delivery (cold start + warm resume).
+        val wChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, widgetsChannelName)
+        widgetsMethodChannel = wChannel
+        wChannel.setMethodCallHandler { call, result ->
+            when (call.method) {
+                "updateSnapshot" -> {
+                    val json = call.arguments as? String
+                    if (json.isNullOrBlank()) {
+                        result.success(false)
+                    } else {
+                        FinanceWidgetStore.saveJson(this, json)
+                        result.success(true)
+                    }
+                }
+                "clearSnapshot" -> {
+                    FinanceWidgetStore.clear(this)
+                    result.success(true)
+                }
+                "takeInitialLaunch" -> {
+                    val launch = pendingWidgetLaunch
+                    pendingWidgetLaunch = null
+                    result.success(launch)
+                }
+                "isRequestPinSupported" -> {
+                    result.success(FinanceWidgetStore.isRequestPinSupported(this))
+                }
+                "requestPinWidget" -> {
+                    val type = call.arguments as? String ?: ""
+                    result.success(FinanceWidgetStore.requestPinWidget(this, type))
+                }
+                else -> result.notImplemented()
+            }
+        }
+
         // Session-based OTA self-updater: avoids legacy ACTION_VIEW sideload
         // intents that can re-trigger Android 13–15+ Restricted Settings on
         // NotificationListenerService across updates.

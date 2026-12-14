@@ -1,147 +1,223 @@
-import 'package:flutter/services.dart';
+import 'dart:convert';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:intermittent_fasting/models/widget/widget_snapshot.dart';
-import 'package:intermittent_fasting/services/storage_service.dart';
+import 'package:intermittent_fasting/presenters/stats_presenter.dart';
+import 'package:intermittent_fasting/presenters/treasury_presenters.dart';
+import 'package:intermittent_fasting/services/local_storage_service.dart';
 import 'package:intermittent_fasting/services/widget_bridge_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+class _FakeWidgetPlatformBridge implements WidgetPlatformBridge {
+  final List<String> pushedJson = [];
+  int clearCount = 0;
+  WidgetLaunchAction? initialLaunch;
+  void Function(WidgetLaunchAction)? handler;
+
+  @override
+  bool get isSupported => true;
+
+  @override
+  void setLaunchHandler(void Function(WidgetLaunchAction action)? handler) {
+    this.handler = handler;
+  }
+
+  @override
+  Future<WidgetLaunchAction?> takeInitialLaunch() async {
+    final l = initialLaunch;
+    initialLaunch = null;
+    return l;
+  }
+
+  @override
+  Future<bool> updateSnapshot(String json) async {
+    pushedJson.add(json);
+    return true;
+  }
+
+  @override
+  Future<bool> clearSnapshot() async {
+    clearCount++;
+    return true;
+  }
+
+  @override
+  Future<bool> isRequestPinSupported() async => true;
+
+  @override
+  Future<bool> requestPinWidget(String widgetType) async => true;
+}
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  group('WidgetSnapshot mapping', () {
-    test('empty() is signed-out with sentinel values', () {
-      final data = WidgetSnapshot.empty().toWidgetData();
-      // Bools transport as bools; numbers as Strings (home_widget codec safety).
-      expect(data['w_signed_in'], false);
-      // Empty snapshot has no date — providers treat that as fresh.
-      expect(data['w_date'], '');
-      expect(data['w_is_fasting'], false);
-      expect(data['w_food_protein_goal'], '-1');
-      expect(data['w_next_quest_id'], '-1');
+  group('FinanceWidgetSnapshot', () {
+    test('empty() is signed-out with safe defaults', () {
+      final map = FinanceWidgetSnapshot.empty().toJson();
+      expect(map['signedIn'], false);
+      expect(map['snapshotDate'], '');
+      expect(map['pendingCapturesCount'], 0);
+      expect(map['upcomingBillsCount'], 0);
     });
 
-    test('toWidgetData exposes every key the native providers read', () {
-      final keys = WidgetSnapshot.empty().toWidgetData().keys.toSet();
-      expect(
-        keys,
-        containsAll(<String>[
-          'w_signed_in',
-          'w_date',
-          'w_is_fasting',
-          'w_fast_start_millis',
-          'w_target_millis',
-          'w_fast_goal_hours',
-          'w_fast_streak',
-          'w_fast_phase',
-          'w_food_cals',
-          'w_food_goal',
-          'w_food_protein',
-          'w_food_protein_goal',
-          'w_expense_month',
-          'w_expense_today',
-          'w_weight',
-          'w_weight_delta',
-          'w_quests_done',
-          'w_quests_total',
-          'w_next_quest',
-          'w_next_quest_id',
-          'w_has_urgent',
-        ]),
-      );
-    });
-
-    test('carries populated values verbatim', () {
-      const snap = WidgetSnapshot(
+    test('toJsonString round-trips every key read by FinanceWidgetStore.kt',
+        () {
+      const snap = FinanceWidgetSnapshot(
         signedIn: true,
-        snapshotDate: '2026-06-11',
-        isFasting: true,
-        fastStartMillis: 1000,
-        targetMillis: 2000,
-        fastingGoalHours: 16,
-        currentStreak: 5,
-        fastPhaseLabel: 'Ketone Mode',
-        todayCalories: 1200,
-        calorieGoal: 2000,
-        proteinGrams: 80,
-        proteinGoal: 120,
-        monthOutflowLabel: '₱5k',
-        todayOutflowLabel: '₱300.00',
-        latestWeightLabel: '72.0 kg',
-        weightDeltaLabel: '-1.0 kg',
-        questsDoneToday: 2,
-        questsTotalToday: 5,
-        nextQuestLabel: 'Drink water',
-        nextQuestId: 7,
-        hasUrgentQuest: true,
+        snapshotDate: '2026-12-14',
+        monthLabel: 'DEC',
+        heroLabel: 'FORECASTED ENDING',
+        heroValueLabel: '₱42,500.00',
+        heroIsNegative: false,
+        savingsRateLabel: '32% saved',
+        inflowLabel: '₱65k',
+        outflowLabel: '₱22.5k',
+        inflowProgress: 100,
+        outflowProgress: 35,
+        todaySpendLabel: '₱320',
+        liquidLabel: '₱85.2k',
+        nextBillName: 'Meralco',
+        nextBillDueLabel: 'in 2d',
+        nextBillAmountLabel: '₱3.2k',
+        nextBillUrgent: false,
+        upcomingBillsCount: 2,
+        pendingCapturesCount: 3,
       );
-      final d = snap.toWidgetData();
-      expect(d['w_signed_in'], true);
-      expect(d['w_date'], '2026-06-11');
-      expect(d['w_fast_phase'], 'Ketone Mode');
-      expect(d['w_food_cals'], '1200');
-      expect(d['w_next_quest_id'], '7');
-      expect(d['w_has_urgent'], true);
+
+      final decoded = jsonDecode(snap.toJsonString()) as Map<String, dynamic>;
+      expect(decoded['signedIn'], true);
+      expect(decoded['snapshotDate'], '2026-12-14');
+      expect(decoded['monthLabel'], 'DEC');
+      expect(decoded['heroLabel'], 'FORECASTED ENDING');
+      expect(decoded['heroValueLabel'], '₱42,500.00');
+      expect(decoded['heroIsNegative'], false);
+      expect(decoded['savingsRateLabel'], '32% saved');
+      expect(decoded['inflowLabel'], '₱65k');
+      expect(decoded['outflowLabel'], '₱22.5k');
+      expect(decoded['inflowProgress'], 100);
+      expect(decoded['outflowProgress'], 35);
+      expect(decoded['todaySpendLabel'], '₱320');
+      expect(decoded['liquidLabel'], '₱85.2k');
+      expect(decoded['nextBillName'], 'Meralco');
+      expect(decoded['nextBillDueLabel'], 'in 2d');
+      expect(decoded['nextBillAmountLabel'], '₱3.2k');
+      expect(decoded['nextBillUrgent'], false);
+      expect(decoded['upcomingBillsCount'], 2);
+      expect(decoded['pendingCapturesCount'], 3);
     });
   });
 
-  group('parseLaunchUri', () {
-    test('maps known deep-link hosts to routes', () {
-      expect(WidgetBridgeService.parseLaunchUri(Uri.parse('nudgr://fasting')),
-          WidgetRoute.fasting);
-      expect(WidgetBridgeService.parseLaunchUri(Uri.parse('nudgr://food')),
-          WidgetRoute.foodLog);
-      expect(WidgetBridgeService.parseLaunchUri(Uri.parse('nudgr://expense')),
-          WidgetRoute.expenseAdd);
-      expect(WidgetBridgeService.parseLaunchUri(Uri.parse('nudgr://weight')),
-          WidgetRoute.weightLog);
-      expect(WidgetBridgeService.parseLaunchUri(Uri.parse('nudgr://quests')),
-          WidgetRoute.quests);
+  group('WidgetLaunchAction.fromChannelPayload', () {
+    test('maps every finance route constant from FinanceWidgetStore.kt', () {
+      final cases = <String, WidgetRoute>{
+        'finance_dashboard': WidgetRoute.financeDashboard,
+        'finance_bills': WidgetRoute.financeBills,
+        'finance_budget': WidgetRoute.financeBudget,
+        'finance_log_expense': WidgetRoute.financeLogExpense,
+        'finance_log_income': WidgetRoute.financeLogIncome,
+        'finance_log_transfer': WidgetRoute.financeLogTransfer,
+        'finance_scan_receipt': WidgetRoute.financeScanReceipt,
+        'finance_capture_inbox': WidgetRoute.financeCaptureInbox,
+        'finance_ai': WidgetRoute.financeAi,
+        'finance_ai_prompt': WidgetRoute.financeAiPrompt,
+      };
+      for (final entry in cases.entries) {
+        final action =
+            WidgetLaunchAction.fromChannelPayload({'route': entry.key});
+        expect(action?.route, entry.value, reason: 'Failed for ${entry.key}');
+        expect(action?.prompt, isNull);
+      }
     });
 
-    test('returns null for action uris, unknown hosts, and null', () {
-      // Action uris are handled by onInteractiveAction, not routed.
-      expect(WidgetBridgeService.parseLaunchUri(Uri.parse('nudgr://startfast')),
-          isNull);
-      expect(WidgetBridgeService.parseLaunchUri(Uri.parse('nudgr://nope')),
-          isNull);
-      expect(WidgetBridgeService.parseLaunchUri(null), isNull);
+    test('preserves trimmed prompt for finance_ai_prompt', () {
+      final action = WidgetLaunchAction.fromChannelPayload({
+        'route': 'finance_ai_prompt',
+        'prompt': '  How am I tracking this month?  ',
+      });
+      expect(action, isNotNull);
+      expect(action!.route, WidgetRoute.financeAiPrompt);
+      expect(action.prompt, 'How am I tracking this month?');
+    });
+
+    test('returns null for unknown route or malformed payload', () {
+      expect(WidgetLaunchAction.fromChannelPayload(null), isNull);
+      expect(WidgetLaunchAction.fromChannelPayload('finance_ai'), isNull);
+      expect(
+        WidgetLaunchAction.fromChannelPayload({'route': 'unknown_route'}),
+        isNull,
+      );
     });
   });
 
-  group('onInteractiveAction (background safety)', () {
+  group('WidgetBridgeService', () {
+    late LocalStorageService storage;
+    late StatsPresenter stats;
+    late TreasuryPresenters treasury;
+    late _FakeWidgetPlatformBridge platform;
+    late WidgetBridgeService bridge;
+
     setUp(() {
       SharedPreferences.setMockInitialValues({});
-      // home_widget calls go through this channel; accept everything.
-      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-          .setMockMethodCallHandler(
-        const MethodChannel('home_widget'),
-        (call) async => true,
+      storage = LocalStorageService();
+      stats = StatsPresenter(storage);
+      treasury = TreasuryPresenters(storage: storage, stats: stats);
+      platform = _FakeWidgetPlatformBridge();
+      bridge = WidgetBridgeService(
+        storage: storage,
+        treasury: treasury.dashboard,
+        ledger: treasury.ledger,
+        bills: treasury.bills,
+        captureInbox: treasury.captureInbox,
+        platform: platform,
+        clock: () => DateTime(2026, 12, 14, 10, 0),
       );
     });
 
     tearDown(() {
-      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-          .setMockMethodCallHandler(const MethodChannel('home_widget'), null);
+      bridge.detach();
+      treasury.dispose();
+      stats.dispose();
     });
 
-    test('records a tap-time token without touching RPG state', () async {
-      await WidgetBridgeService.onInteractiveAction(
-          Uri.parse('nudgr://startfast'));
-      final prefs = await SharedPreferences.getInstance();
-      final queue =
-          prefs.getStringList(StorageService.kWidgetPendingActions) ?? [];
-      expect(queue.length, 1);
-      expect(queue.first.startsWith('startfast|'), isTrue);
+    test('pushSnapshot writes once and deduplicates identical pushes',
+        () async {
+      await bridge.pushSnapshot();
+      await bridge.pushSnapshot();
+      expect(platform.pushedJson.length, 1);
+
+      final decoded =
+          jsonDecode(platform.pushedJson.first) as Map<String, dynamic>;
+      expect(decoded['signedIn'], true);
+      expect(decoded['snapshotDate'], '2026-12-14');
+      expect(decoded['monthLabel'], 'DEC');
+      expect(decoded['heroLabel'], 'FORECASTED ENDING');
     });
 
-    test('completequest carries the quest id through the queue', () async {
-      await WidgetBridgeService.onInteractiveAction(
-          Uri.parse('nudgr://completequest?id=7'));
-      final prefs = await SharedPreferences.getInstance();
-      final queue =
-          prefs.getStringList(StorageService.kWidgetPendingActions) ?? [];
-      expect(queue.single.startsWith('completequest|'), isTrue);
-      expect(queue.single.endsWith('|7'), isTrue);
+    test('uses NET WORTH hero label in the last 3 days of the month', () {
+      final endOfMonthBridge = WidgetBridgeService(
+        storage: storage,
+        treasury: treasury.dashboard,
+        ledger: treasury.ledger,
+        bills: treasury.bills,
+        captureInbox: treasury.captureInbox,
+        platform: platform,
+        clock: () => DateTime(2026, 12, 30, 10, 0),
+      );
+      final snap = endOfMonthBridge.buildSnapshot();
+      expect(snap.heroLabel, 'NET WORTH');
+    });
+
+    test('clearForSignOut wipes native snapshot and resets dedupe cache',
+        () async {
+      await bridge.pushSnapshot();
+      expect(platform.pushedJson.length, 1);
+
+      await bridge.clearForSignOut();
+      expect(platform.clearCount, 1);
+
+      // Next push after sign-in must not be deduplicated away.
+      await bridge.pushSnapshot();
+      expect(platform.pushedJson.length, 2);
     });
   });
 }
