@@ -1,5 +1,6 @@
 package com.nudgr.app
 
+import android.app.Activity
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
@@ -9,6 +10,7 @@ import android.os.Build
 import android.provider.Settings
 import android.util.Log
 import java.io.File
+import java.lang.ref.WeakReference
 import java.util.concurrent.Executors
 
 /**
@@ -25,6 +27,18 @@ object ApkSessionInstaller {
     private const val TAG = "OtaInstaller"
     private val ioExecutor = Executors.newSingleThreadExecutor()
 
+    @Volatile
+    private var hostActivityRef: WeakReference<Activity>? = null
+
+    fun setHostActivity(activity: Activity?) {
+        hostActivityRef = if (activity != null) WeakReference(activity) else null
+    }
+
+    fun currentActivity(): Activity? {
+        val act = hostActivityRef?.get() ?: return null
+        return if (act.isFinishing || act.isDestroyed) null else act
+    }
+
     /**
      * Streams [apkPath] into a [PackageInstaller.Session] and commits it on a
      * background thread, delivering `null` on success or a user-facing error
@@ -35,6 +49,9 @@ object ApkSessionInstaller {
         apkPath: String,
         callback: (String?) -> Unit,
     ) {
+        if (context is Activity) {
+            setHostActivity(context)
+        }
         val appContext = context.applicationContext
         if (!appContext.packageManager.canRequestPackageInstalls()) {
             openUnknownSourcesSettings(appContext)
