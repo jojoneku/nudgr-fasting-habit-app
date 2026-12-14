@@ -193,10 +193,10 @@ class WidgetBridgeService {
   // ── Snapshot push ──────────────────────────────────────────────────────────
 
   /// Builds the current [FinanceWidgetSnapshot] and pushes it atomically if
-  /// anything changed since the last push.
-  Future<void> pushSnapshot() async {
+  /// anything changed since the last push (or always when [force] is true).
+  Future<void> pushSnapshot({bool force = false}) async {
     final snapshot = buildSnapshot();
-    if (_lastPushed == snapshot) return;
+    if (!force && _lastPushed == snapshot) return;
     try {
       final ok = await _platform.updateSnapshot(snapshot.toJsonString());
       if (ok) _lastPushed = snapshot;
