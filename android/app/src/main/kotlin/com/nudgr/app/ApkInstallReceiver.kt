@@ -5,6 +5,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInstaller
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import android.widget.Toast
 
@@ -32,11 +34,21 @@ class ApkInstallReceiver : BroadcastReceiver() {
                     intent.getParcelableExtra(Intent.EXTRA_INTENT)
                 }
                 if (confirm != null) {
-                    confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    try {
-                        context.startActivity(confirm)
-                    } catch (e: Throwable) {
-                        Log.e(TAG, "failed to launch install confirmation", e)
+                    val host = ApkSessionInstaller.currentActivity()
+                    if (host != null) {
+                        // Launch from the foreground Activity so Android 14/15
+                        // Background Activity Launch (BAL) restrictions never
+                        // silently drop the PackageInstaller confirmation dialog.
+                        Handler(Looper.getMainLooper()).post {
+                            try {
+                                host.startActivity(confirm)
+                            } catch (e: Throwable) {
+                                Log.e(TAG, "host startActivity failed; retrying from context", e)
+                                launchFromContext(context, confirm)
+                            }
+                        }
+                    } else {
+                        launchFromContext(context, confirm)
                     }
                 }
             }
@@ -56,6 +68,20 @@ class ApkInstallReceiver : BroadcastReceiver() {
                     Toast.LENGTH_LONG,
                 ).show()
             }
+        }
+    }
+
+    private fun launchFromContext(context: Context, confirm: Intent) {
+        confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        try {
+            context.startActivity(confirm)
+        } catch (e: Throwable) {
+            Log.e(TAG, "failed to launch install confirmation", e)
+            Toast.makeText(
+                context.applicationContext,
+                "Could not open installer — please install from the downloaded APK.",
+                Toast.LENGTH_LONG,
+            ).show()
         }
     }
 

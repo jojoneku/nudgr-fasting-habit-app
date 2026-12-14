@@ -25,6 +25,7 @@ import 'onboarding/onboarding_flow.dart';
 import 'settings/notification_settings_sheet.dart';
 import 'settings/restore_backup_sheet.dart';
 import 'stats_view.dart';
+import 'widgets/chat_markdown.dart';
 import 'widgets/system/system.dart';
 
 class SettingsScreen extends StatelessWidget {
@@ -729,17 +730,66 @@ class SettingsScreen extends StatelessWidget {
               color: theme.colorScheme.primary,
             ),
             title: Text(
-              'Update available',
-              style: TextStyle(color: theme.colorScheme.primary),
+              up?.readyToInstall == true
+                  ? 'Update ready to install'
+                  : 'Update available',
+              style: TextStyle(
+                color: theme.colorScheme.primary,
+                fontWeight: FontWeight.w600,
+              ),
             ),
-            subtitle: Text(
-              up?.latestManifest?.releaseNotes.isNotEmpty == true
-                  ? up!.latestManifest!.releaseNotes
-                  : 'Tap Update to download the latest APK.',
-            ),
+            subtitle: up?.latestManifest?.releaseNotes.isNotEmpty == true
+                ? Padding(
+                    padding: const EdgeInsets.only(top: 4),
+                    child: ChatMarkdown(
+                      up!.latestManifest!.releaseNotes,
+                      color: theme.colorScheme.onSurfaceVariant,
+                      fontSize: 12.5,
+                      height: 1.4,
+                    ),
+                  )
+                : const Text('Tap to download the latest APK.'),
+            trailing: up?.isDownloading == true
+                ? null
+                : Icon(
+                    Icons.chevron_right,
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+            onTap: up == null || up.isDownloading
+                ? null
+                : () => _triggerUpdateAction(context, up, apkUrl),
           ),
       ],
     );
+  }
+
+  Future<void> _triggerUpdateAction(
+      BuildContext context, UpdatePresenter up, String? apkUrl) async {
+    if (up.state == UpdateFlowState.readyToInstall) {
+      AppToast.show(context, 'Opening installer…');
+      final error = await up.installUpdate();
+      if (!context.mounted) return;
+      if (error != null) {
+        AppToast.error(context, 'Could not open installer: $error');
+      }
+      return;
+    }
+    if (up.canSelfUpdate) {
+      up.downloadUpdate();
+      return;
+    }
+    // Non-Android fallback: open the release URL externally.
+    if (apkUrl == null) return;
+    final ok = await launchUrl(
+      Uri.parse(apkUrl),
+      mode: LaunchMode.externalApplication,
+    );
+    if (!context.mounted) return;
+    if (ok) {
+      AppToast.success(context, 'Opening download in browser…');
+    } else {
+      AppToast.error(context, 'Could not open the update link.');
+    }
   }
 
   /// Trailing action for the Version tile, mirroring the update-flow states:
@@ -761,13 +811,7 @@ class SettingsScreen extends StatelessWidget {
           );
         case UpdateFlowState.readyToInstall:
           return FilledButton.tonal(
-            onPressed: () async {
-              final error = await up.installUpdate();
-              if (!context.mounted) return;
-              if (error != null) {
-                AppToast.error(context, 'Could not open installer: $error');
-              }
-            },
+            onPressed: () => _triggerUpdateAction(context, up, apkUrl),
             child: const Text('Install'),
           );
         case UpdateFlowState.error:
@@ -777,24 +821,7 @@ class SettingsScreen extends StatelessWidget {
           );
         default:
           return FilledButton.tonal(
-            onPressed: () async {
-              if (up.canSelfUpdate) {
-                up.downloadUpdate();
-                return;
-              }
-              // Non-Android fallback: open the release URL externally.
-              if (apkUrl == null) return;
-              final ok = await launchUrl(
-                Uri.parse(apkUrl),
-                mode: LaunchMode.externalApplication,
-              );
-              if (!context.mounted) return;
-              if (ok) {
-                AppToast.success(context, 'Opening download in browser…');
-              } else {
-                AppToast.error(context, 'Could not open the update link.');
-              }
-            },
+            onPressed: () => _triggerUpdateAction(context, up, apkUrl),
             child: const Text('Update'),
           );
       }
