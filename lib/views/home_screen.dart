@@ -1,8 +1,8 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:home_widget/home_widget.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import '../models/widget/widget_snapshot.dart';
 import '../presenters/app_lock_presenter.dart';
 import '../presenters/activity_presenter.dart';
 import '../presenters/ai_coach_presenter.dart';
@@ -103,9 +103,9 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   SnapshotService? _snapshots;
   NutritionPresenter? _nutritionPresenter;
   String? _currentUserId;
+  late final WidgetPlatformBridge _widgetPlatform;
   WidgetBridgeService? _widgetBridge;
-  final ValueNotifier<WidgetRoute?> _deepLinkRoute = ValueNotifier(null);
-  StreamSubscription<Uri?>? _widgetClickSub;
+  final ValueNotifier<WidgetLaunchAction?> _deepLinkRoute = ValueNotifier(null);
 
   @override
   void initState() {
@@ -219,8 +219,21 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       auth: _authPresenter,
     );
     WidgetsBinding.instance.addObserver(this);
+
+    // Register the native widget deep-link listener IMMEDIATELY so warm-resume
+    // taps arriving during startup are never dropped. Cold-start launches are
+    // buffered in MainActivity and claimed right below.
+    _widgetPlatform = MethodChannelWidgetPlatformBridge();
+    _widgetPlatform.setLaunchHandler((action) {
+      if (mounted) _deepLinkRoute.value = action;
+    });
+
     // Run heavy I/O after the first frame so the widget tree renders first.
     WidgetsBinding.instance.addPostFrameCallback((_) async {
+      final initialLaunch = await _widgetPlatform.takeInitialLaunch();
+      if (initialLaunch != null && mounted) {
+        _deepLinkRoute.value = initialLaunch;
+      }
       await _foodDb.init(); // copy asset → documents dir if needed
       await _onDeviceAi.init(); // silently loads Qwen if already installed
       _nutritionPresenter?.initAi(); // notifies UI when AI state changes
@@ -261,18 +274,6 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           await _setupWidgetBridge();
         }
       }
-
-      // Home-screen widget deep-links: a tap on a glance widget routes the app
-      // to the matching screen (both while running and from a cold start).
-      _widgetClickSub = HomeWidget.widgetClicked.listen((uri) {
-        final route = WidgetBridgeService.parseLaunchUri(uri);
-        if (route != null) _deepLinkRoute.value = route;
-      });
-      try {
-        final launchUri = await HomeWidget.initiallyLaunchedFromHomeWidget();
-        final route = WidgetBridgeService.parseLaunchUri(launchUri);
-        if (route != null) _deepLinkRoute.value = route;
-      } catch (_) {}
     });
   }
 
@@ -295,7 +296,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     _syncService?.dispose();
     _syncPresenter?.dispose();
     _widgetBridge?.detach();
-    _widgetClickSub?.cancel();
+    _widgetPlatform.setLaunchHandler(null);
     _deepLinkRoute.dispose();
     super.dispose();
   }
@@ -450,10 +451,13 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   Future<void> _setupWidgetBridge() async {
     _widgetBridge ??= WidgetBridgeService(
       storage: _storage,
-      fasting: _fastingPresenter,
+      treasury: _treasuryPresenter,
       ledger: _ledgerPresenter,
+      bills: _billsPresenter,
+      budget: _budgetPresenter,
+      captureInbox: _captureInboxPresenter,
       quests: _questPresenter,
-      nutrition: _nutritionPresenter,
+      platform: _widgetPlatform,
     );
     _widgetBridge!.attach();
     // A quest notification "Mark as Done" tap enqueues onto the same pending-

@@ -34,3 +34,6 @@
 -keep class com.nudgr.app.TransactionNotificationListener { *; }
 -keep class com.nudgr.app.CaptureRecoveryReceiver { *; }
 -keep class com.nudgr.app.ApkInstallReceiver { *; }
+
+# Android Finance home-screen widgets: instantiated by AppWidgetManager.
+-keep class com.nudgr.app.widgets.** { *; }

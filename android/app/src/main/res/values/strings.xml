@@ -1,11 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Nudgr</string>
-    <!-- Home-screen widget picker labels (Plan 039) -->
-    <string name="widget_fasting_label">Nudgr — Fasting Timer</string>
-    <string name="widget_food_label">Nudgr — Food Log</string>
-    <string name="widget_expense_label">Nudgr — Expenses</string>
-    <string name="widget_weight_label">Nudgr — Weight</string>
-    <string name="widget_quest_label">Nudgr — Quests</string>
+    <!-- Finance home-screen widget picker labels & descriptions -->
+    <string name="widget_finance_dashboard_label">Nudgr — Finance Dashboard</string>
+    <string name="widget_finance_dashboard_desc">Forecasted ending balance, cashflow, and upcoming bills at a glance</string>
+    <string name="widget_finance_logger_label">Nudgr — Quick Log</string>
+    <string name="widget_finance_logger_desc">One-tap expense, income, transfer, and receipt scanner</string>
+    <string name="widget_finance_ai_label">Nudgr — Ask Nudgy AI</string>
+    <string name="widget_finance_ai_desc">Gemini-style AI finance bar with instant prompts and receipt capture</string>
+    <string name="widget_finance_bills_label">Nudgr — Upcoming Bills</string>
+    <string name="widget_finance_bills_desc">Track your next due bills and due dates without opening the app</string>
+    <string name="widget_finance_budget_label">Nudgr — Budget Pulse</string>
+    <string name="widget_finance_budget_desc">See remaining monthly budget and your tightest categories</string>
+    <string name="widget_finance_accounts_label">Nudgr — Accounts</string>
+    <string name="widget_finance_accounts_desc">Liquid cash total, top account balances, and 1-tap transfer</string>
     <!-- Notification-access settings entry for the capture listener (Plan 070) -->
     <string name="capture_listener_label">Nudgr transaction capture</string>
 </resources>
