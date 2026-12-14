@@ -13,6 +13,14 @@ distributed via `manifest.json`.
 
 ## [Unreleased]
 
+## [1.1.133] - 2026-12-14
+
+### Added
+- rebuild Android finance widgets with floating overlay
+
+### Fixed
+- allow same-origin microphone in Firebase Hosting Permissions-Policy
+
 ## [1.1.132] - 2026-12-12
 
 ### Added
@@ -1161,7 +1169,7 @@ distributed via `manifest.json`.
 - narrow on-device step SPN match to documented phone prefix
 - merge on-device step labels so Health Connect relabels don't drop data
 
-[Unreleased]: https://github.com/jojoneku/nudgr-fasting-habit-app/compare/v1.1.132...HEAD
+[Unreleased]: https://github.com/jojoneku/nudgr-fasting-habit-app/compare/v1.1.133...HEAD
 [1.1.0]: https://github.com/jojoneku/nudgr-fasting-habit-app/releases/tag/v1.1.0
 [1.1.1]: https://github.com/jojoneku/nudgr-fasting-habit-app/releases/tag/v1.1.1
 [1.1.2]: https://github.com/jojoneku/nudgr-fasting-habit-app/releases/tag/v1.1.2
@@ -1295,3 +1303,4 @@ distributed via `manifest.json`.
 [1.1.130]: https://github.com/jojoneku/nudgr-fasting-habit-app/releases/tag/v1.1.130
 [1.1.131]: https://github.com/jojoneku/nudgr-fasting-habit-app/releases/tag/v1.1.131
 [1.1.132]: https://github.com/jojoneku/nudgr-fasting-habit-app/releases/tag/v1.1.132
+[1.1.133]: https://github.com/jojoneku/nudgr-fasting-habit-app/releases/tag/v1.1.133
