@@ -352,6 +352,8 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       await _syncService!.init();
       // Pull cloud data first so a fresh install never overwrites cloud data.
       await _syncService!.pullAll();
+      // Force-push the freshly synced finance numbers to all home-screen widgets.
+      await _widgetBridge?.pushSnapshot(force: true);
       // Flush queued offline changes, then do the once-per-device initial push.
       await _syncService!.pushPending();
       await _syncService!.pushAll();
@@ -512,6 +514,8 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     if (state == AppLifecycleState.paused) {
       _ledgerPresenter.notifyAppPaused();
       _writeLocalBackup();
+      // Push latest finance snapshot right as the user leaves to their home screen.
+      unawaited(_widgetBridge?.pushSnapshot(force: true) ?? Future.value());
     }
     if (state == AppLifecycleState.resumed) {
       _ledgerPresenter.notifyAppResumed();
@@ -533,8 +537,10 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       _insightsPresenter.refresh();
       _insightsPresenter.generateDailyBriefIfDue();
       // Apply any widget-tap actions queued while the app was backgrounded,
-      // then refresh the widgets.
+      // then force-refresh all widgets (also hydrates newly-pinned widgets on
+      // launchers like POCO/HyperOS that throttle background APPWIDGET_UPDATE).
       _widgetBridge?.drainPendingActions();
+      unawaited(_widgetBridge?.pushSnapshot(force: true) ?? Future.value());
       // Capture Inbox: the user may be returning from the system notification
       // access page, and a rebind on resume may backfill active shade
       // notifications before draining.

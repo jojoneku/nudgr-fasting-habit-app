@@ -55,7 +55,7 @@
                 android:textStyle="bold" />
         </LinearLayout>
 
-        <!-- Empty / Signed-out state -->
+        <!-- Empty / Signed-out state (hidden in picker preview) -->
         <TextView
             android:id="@+id/bills_empty_text"
             android:layout_width="match_parent"
@@ -63,16 +63,16 @@
             android:layout_marginTop="10dp"
             android:text="No unpaid bills this month"
             android:textColor="@color/widget_text_muted"
-            android:textSize="12sp" />
+            android:textSize="12sp"
+            android:visibility="gone" />
 
-        <!-- Up to 3 upcoming bill rows -->
+        <!-- Up to 3 upcoming bill rows (visible by default for picker preview) -->
         <LinearLayout
             android:id="@+id/bills_list"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
-            android:orientation="vertical"
-            android:visibility="gone">
+            android:orientation="vertical">
 
             <!-- Row 1 -->
             <LinearLayout

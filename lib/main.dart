@@ -2,9 +2,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'services/notification_service.dart';
 import 'views/fasting_app.dart';
+import 'widget_overlay_main.dart';
 
-// Keep the Android home-screen widget overlay entrypoint reachable for AOT.
-export 'widget_overlay_main.dart' show widgetOverlayMain;
+/// Direct root-library entrypoint for Android's translucent
+/// `WidgetOverlayActivity`. Must be declared directly in `main.dart` (not
+/// re-exported) so Flutter's AOT release runtime resolves it cleanly.
+@pragma('vm:entry-point')
+Future<void> widgetOverlayMain() => runWidgetOverlay();
 
 void main() async {
   try {

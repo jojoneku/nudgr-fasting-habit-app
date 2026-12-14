@@ -29,7 +29,7 @@ import 'views/widgets/system/overlays/app_bottom_sheet.dart';
 /// directly over the user's home screen wallpaper — without booting the full
 /// Hub, Health Connect, or Food DB, and without cluttering Recent Apps.
 @pragma('vm:entry-point')
-Future<void> widgetOverlayMain() async {
+Future<void> runWidgetOverlay() async {
   WidgetsFlutterBinding.ensureInitialized();
 
   final storage = LocalStorageService();
