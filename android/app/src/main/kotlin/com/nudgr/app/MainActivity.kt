@@ -49,6 +49,18 @@ class MainActivity : FlutterFragmentActivity() {
         super.onCreate(savedInstanceState)
     }
 
+    override fun onResume() {
+        super.onResume()
+        ApkSessionInstaller.setHostActivity(this)
+    }
+
+    override fun onDestroy() {
+        if (ApkSessionInstaller.currentActivity() === this) {
+            ApkSessionInstaller.setHostActivity(null)
+        }
+        super.onDestroy()
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)

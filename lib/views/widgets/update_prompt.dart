@@ -50,6 +50,7 @@ class _UpdatePromptState extends State<UpdatePrompt> {
   Future<void> _onInstallTap() async {
     if (_busy) return;
     setState(() => _busy = true);
+    AppToast.show(context, 'Opening installer…');
     final error = await _presenter.installUpdate();
     if (!mounted) return;
     setState(() => _busy = false);
