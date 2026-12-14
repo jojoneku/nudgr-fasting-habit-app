@@ -96,48 +96,76 @@
                 android:value=".MainActivity"/>
         </activity>
 
-        <!-- ── Home-screen widgets (Plan 039) ──────────────────────────────
-             Each provider renders a denormalized snapshot the app pushes via
-             home_widget. See docs/android_widgets_spec.md. -->
-        <receiver android:name=".FastingWidgetProvider" android:exported="true"
-            android:label="@string/widget_fasting_label">
+        <!-- Translucent floating overlay for Quick Log & Ask Nudgy AI widgets.
+             Separate taskAffinity + excludeFromRecents keeps the full app closed
+             and leaves the user's home screen visible behind the sheet. -->
+        <activity
+            android:name=".widgets.WidgetOverlayActivity"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:taskAffinity="com.nudgr.app.widget_overlay"
+            android:excludeFromRecents="true"
+            android:theme="@style/WidgetOverlayTheme"
+            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|density|uiMode"
+            android:hardwareAccelerated="true"
+            android:windowSoftInputMode="adjustResize" />
+
+        <!-- ── Finance home-screen widgets (V2) ─────────────────────────────
+             Each provider renders an atomic JSON snapshot pushed over
+             com.nudgr.app/widgets (FinanceWidgetStore.kt). -->
+        <receiver android:name=".widgets.FinanceDashboardWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_finance_dashboard_label">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>
             <meta-data android:name="android.appwidget.provider"
-                android:resource="@xml/widget_fasting_info" />
+                android:resource="@xml/widget_finance_dashboard_info" />
         </receiver>
-        <receiver android:name=".FoodWidgetProvider" android:exported="true"
-            android:label="@string/widget_food_label">
+        <receiver android:name=".widgets.FinanceLoggerWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_finance_logger_label">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>
             <meta-data android:name="android.appwidget.provider"
-                android:resource="@xml/widget_food_info" />
+                android:resource="@xml/widget_finance_logger_info" />
         </receiver>
-        <receiver android:name=".ExpenseWidgetProvider" android:exported="true"
-            android:label="@string/widget_expense_label">
+        <receiver android:name=".widgets.FinanceAiWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_finance_ai_label">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>
             <meta-data android:name="android.appwidget.provider"
-                android:resource="@xml/widget_expense_info" />
+                android:resource="@xml/widget_finance_ai_info" />
         </receiver>
-        <receiver android:name=".WeightWidgetProvider" android:exported="true"
-            android:label="@string/widget_weight_label">
+        <receiver android:name=".widgets.FinanceBillsWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_finance_bills_label">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>
             <meta-data android:name="android.appwidget.provider"
-                android:resource="@xml/widget_weight_info" />
+                android:resource="@xml/widget_finance_bills_info" />
         </receiver>
-        <receiver android:name=".QuestWidgetProvider" android:exported="true"
-            android:label="@string/widget_quest_label">
+        <receiver android:name=".widgets.FinanceBudgetWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_finance_budget_label">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>
             <meta-data android:name="android.appwidget.provider"
-                android:resource="@xml/widget_quest_info" />
+                android:resource="@xml/widget_finance_budget_info" />
+        </receiver>
+        <receiver android:name=".widgets.FinanceAccountsWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_finance_accounts_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider"
+                android:resource="@xml/widget_finance_accounts_info" />
         </receiver>
 
         <!-- Transaction capture (Plan 070): the system binds this listener once
@@ -168,18 +196,6 @@
         <!-- Receives PackageInstaller.Session status callbacks for OTA self-updates. -->
         <receiver android:name=".ApkInstallReceiver"
             android:exported="false" />
-
-        <!-- home_widget interactive-action plumbing (inline start/end fast,
-             complete quest). The background callback runs in a headless isolate. -->
-        <receiver android:name="es.antonborri.home_widget.HomeWidgetBackgroundReceiver"
-            android:exported="true">
-            <intent-filter>
-                <action android:name="es.antonborri.home_widget.action.BACKGROUND" />
-            </intent-filter>
-        </receiver>
-        <service android:name="es.antonborri.home_widget.HomeWidgetBackgroundService"
-            android:permission="android.permission.BIND_JOB_SERVICE"
-            android:exported="true" />
 
         <!-- Don't delete the meta-data below.
              This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->

@@ -1,19 +1,48 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  Home-screen widget palette (Plan 039) — LIGHT mode.
-  RemoteViews cannot read Flutter's Theme.of(context), so these mirror
-  AppColorsLight in lib/app_colors.dart. Keep the two in sync when tokens change.
-  Dark-mode overrides live in res/values-night/widget_colors.xml.
+  Home-screen widget palette — LIGHT mode.
+  Mirrors NudgrLight in lib/design_tokens_nudgr.dart.
+  Each finance widget uses a single accent color:
+    - Dashboard: Blue (widget_accent)
+    - Quick Log: Gold/Yellow (widget_gold)
+    - Ask Nudgy AI: Teal/Cyan (widget_teal)
+    - Upcoming Bills: Orange (widget_bills)
+    - Budget Pulse: Green (widget_budget)
+    - Accounts & Balances: Purple (widget_accounts)
 -->
 <resources>
     <color name="widget_bg">#FFFFFFFF</color>
-    <color name="widget_bg_stroke">#1A000000</color>
-    <color name="widget_on_surface">#FF212121</color>
-    <color name="widget_on_surface_variant">#FF616161</color>
-    <color name="widget_accent">#FF0097A7</color>
-    <color name="widget_accent_on">#FFFFFFFF</color>
-    <color name="widget_purple">#FF7B1FA2</color>
-    <color name="widget_gold">#FFB8860B</color>
-    <color name="widget_urgent">#FFD32F2F</color>
-    <color name="widget_track">#1F000000</color>
+    <color name="widget_surface">#FFF0F0F6</color>
+    <color name="widget_input">#FFE4E4EA</color>
+    <color name="widget_bg_stroke">#FFDCDCE3</color>
+    <color name="widget_on_surface">#FF1A1A1E</color>
+    <color name="widget_on_surface_variant">#FF4A4E58</color>
+    <color name="widget_text_muted">#FF72767F</color>
+    <color name="widget_track">#FFE0E0E6</color>
+
+    <!-- Dashboard accent: Blue -->
+    <color name="widget_accent">#FF2E90FA</color>
+    <color name="widget_accent_muted">#FF7BB6FA</color>
+    <color name="widget_accent_soft">#1A2E90FA</color>
+
+    <!-- Quick Log accent: Gold / Yellow -->
+    <color name="widget_gold">#FFC89000</color>
+    <color name="widget_gold_soft">#1FC89000</color>
+
+    <!-- Ask Nudgy AI accent: Teal / Cyan -->
+    <color name="widget_teal">#FF0AACBF</color>
+    <color name="widget_teal_soft">#1F0AACBF</color>
+    <color name="widget_teal_stroke">#660AACBF</color>
+
+    <!-- Upcoming Bills accent: Orange -->
+    <color name="widget_bills">#FFD06010</color>
+    <color name="widget_bills_soft">#1FD06010</color>
+
+    <!-- Budget Pulse accent: Green -->
+    <color name="widget_budget">#FF2EA055</color>
+    <color name="widget_budget_soft">#1F2EA055</color>
+
+    <!-- Accounts & Balances accent: Purple -->
+    <color name="widget_accounts">#FF6840D8</color>
+    <color name="widget_accounts_soft">#1F6840D8</color>
 </resources>

@@ -106,8 +106,13 @@ class AiChatSheet extends StatelessWidget {
     required AiCoachPresenter presenter,
     AiCoachEntryPoint entryPoint = AiCoachEntryPoint.general,
     SpeechInputService? speechService,
+    String? initialPrompt,
   }) {
     presenter.openSession(entryPoint);
+    final prompt = initialPrompt?.trim();
+    if (prompt != null && prompt.isNotEmpty && !presenter.isResponding) {
+      presenter.send(prompt);
+    }
     return showModalBottomSheet(
       context: context,
       isScrollControlled: true,
