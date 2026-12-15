@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="ask_nudgy_voice"
+        android:enabled="true"
+        android:icon="@drawable/ic_tile_nudgy_voice"
+        android:shortcutShortLabel="@string/shortcut_nudgy_voice_short"
+        android:shortcutLongLabel="@string/shortcut_nudgy_voice_long">
+        <intent
+            android:action="com.nudgr.app.ACTION_VOICE_NUDGY"
+            android:targetPackage="com.nudgr.app"
+            android:targetClass="com.nudgr.app.MainActivity" />
+    </shortcut>
+</shortcuts>

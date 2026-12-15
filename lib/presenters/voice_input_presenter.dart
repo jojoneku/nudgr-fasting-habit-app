@@ -50,10 +50,13 @@ class VoiceInputPresenter extends ChangeNotifier with SafeNotifier {
   /// words into [onTextChanged] live so the user can review/edit before sending.
   /// [runExempt] optionally wraps initialization (e.g. `AppLockExemption.run`)
   /// so an OS microphone permission prompt does not trip the app lock.
+  /// When [onFinalResult] is provided, it is invoked once speech finalizes with
+  /// a non-empty merged transcript (used for hands-free auto-send).
   Future<void> toggle({
     required String currentText,
     required ValueChanged<String> onTextChanged,
     Future<bool> Function(Future<bool> Function() action)? runExempt,
+    ValueChanged<String>? onFinalResult,
   }) async {
     if (_isInitializing) return;
     if (_isListening) {
@@ -96,9 +99,14 @@ class VoiceInputPresenter extends ChangeNotifier with SafeNotifier {
           if (session != _sessionEpoch) return;
           final merged = mergeDraft(_prefixText, words);
           onTextChanged(merged);
-          if (isFinal && _isListening) {
-            _isListening = false;
-            notifyListeners();
+          if (isFinal) {
+            if (_isListening) {
+              _isListening = false;
+              notifyListeners();
+            }
+            if (onFinalResult != null && merged.trim().isNotEmpty) {
+              onFinalResult(merged.trim());
+            }
           }
         },
       );
