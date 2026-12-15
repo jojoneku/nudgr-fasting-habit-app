@@ -41,6 +41,8 @@ import '../presenters/settings_presenter.dart';
 import '../presenters/sync_presenter.dart';
 import '../presenters/hub_presenter.dart';
 import '../presenters/update_presenter.dart';
+import '../presenters/voice_assistant_presenter.dart';
+import '../services/voice_assistant_service.dart';
 import 'auth/login_view.dart';
 import 'hub_screen.dart';
 import 'onboarding/onboarding_flow.dart';
@@ -95,6 +97,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   late final InsightsPresenter _insightsPresenter;
   late final AuthPresenter _authPresenter;
   late final OnboardingPresenter _onboardingPresenter;
+  late final VoiceAssistantPresenter _voiceAssistantPresenter;
   late HubPresenter _hubPresenter;
   SyncService? _syncService;
   SyncPresenter? _syncPresenter;
@@ -218,6 +221,10 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       notifications: NotificationService(),
       auth: _authPresenter,
     );
+    _voiceAssistantPresenter = VoiceAssistantPresenter(
+      service: MethodChannelVoiceAssistantService(),
+      settings: widget.settingsPresenter,
+    );
     WidgetsBinding.instance.addObserver(this);
 
     // Register the native widget deep-link listener IMMEDIATELY so warm-resume
@@ -274,6 +281,10 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           await _setupWidgetBridge();
         }
       }
+
+      // Check Digital Assistant status and any cold-start voice launch
+      // (Power/Home assistant button, Quick Settings tile, or app shortcut).
+      await _voiceAssistantPresenter.init();
     });
   }
 
@@ -291,6 +302,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     _insightsPresenter.dispose();
     _authPresenter.dispose();
     _onboardingPresenter.dispose();
+    _voiceAssistantPresenter.dispose();
     _hubPresenter.dispose();
     unawaited(_realtime?.dispose() ?? Future.value());
     _syncService?.dispose();
@@ -525,6 +537,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       // only refreshed when the Activity screen itself was opened. recheck-
       // Permissions re-verifies the grant, then syncs today (no-op if denied).
       _activityPresenter.recheckPermissions();
+      unawaited(_voiceAssistantPresenter.refreshAssistantStatus());
       // One ordered cycle: pull THEN push, so a stale queued edit can never
       // overwrite a newer record written on another device (see
       // docs/sync_conflict_resolution_spec.md).
@@ -588,6 +601,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           localStorage: _storage,
           onboardingPresenter: _onboardingPresenter,
           appLockPresenter: widget.appLockPresenter,
+          voiceAssistantPresenter: _voiceAssistantPresenter,
         ),
         if (widget.updatePresenter != null)
           Positioned(

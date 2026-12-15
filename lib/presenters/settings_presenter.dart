@@ -11,6 +11,9 @@ class SettingsPresenter extends ChangeNotifier {
   bool _useCloudAi = false;
   bool get useCloudAi => _useCloudAi;
 
+  bool _voiceAutoSend = true;
+  bool get voiceAutoSend => _voiceAutoSend;
+
   /// Hub hero-ring slot configuration. `null` means "not configured" — the Hub
   /// auto-resolves the default (Fast/Food/Move, or macro-split slot 1 for
   /// non-fasters). See [resolveHeroSlots].
@@ -23,6 +26,7 @@ class SettingsPresenter extends ChangeNotifier {
     final saved = await _storage.loadThemeMode();
     _themeMode = _parse(saved);
     _useCloudAi = await _storage.loadUseCloudAi();
+    _voiceAutoSend = await _storage.loadVoiceAutoSend();
     _heroSlots = _parseHeroSlots(await _storage.loadHeroSlots());
     notifyListeners();
   }
@@ -39,6 +43,13 @@ class SettingsPresenter extends ChangeNotifier {
     _useCloudAi = value;
     notifyListeners();
     await _storage.saveUseCloudAi(value);
+  }
+
+  Future<void> setVoiceAutoSend(bool value) async {
+    if (_voiceAutoSend == value) return;
+    _voiceAutoSend = value;
+    notifyListeners();
+    await _storage.saveVoiceAutoSend(value);
   }
 
   /// Sets (or clears, with `null`) the hero-slot configuration. Clearing

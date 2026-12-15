@@ -31,6 +31,7 @@ import '../presenters/sync_presenter.dart';
 import '../presenters/treasury_dashboard_presenter.dart';
 import '../presenters/treasury_history_presenter.dart';
 import '../presenters/update_presenter.dart';
+import '../presenters/voice_assistant_presenter.dart';
 import '../presenters/voice_input_presenter.dart';
 import '../services/local_storage_service.dart';
 import '../services/speech_input_service.dart';
@@ -96,6 +97,7 @@ class HubScreen extends StatefulWidget {
     this.onboardingPresenter,
     this.appLockPresenter,
     this.speechService,
+    this.voiceAssistantPresenter,
   });
 
   final HubPresenter hubPresenter;
@@ -123,6 +125,9 @@ class HubScreen extends StatefulWidget {
   /// The app lock, forwarded to Settings for its Security section.
   final AppLockPresenter? appLockPresenter;
 
+  /// Digital Assistant / Quick Settings / App Shortcut voice launch bridge.
+  final VoiceAssistantPresenter? voiceAssistantPresenter;
+
   /// Set by [AppShell] when a home-screen widget is tapped; the hub consumes it
   /// and navigates to the matching screen.
   final ValueNotifier<WidgetLaunchAction?>? deepLinkRoute;
@@ -138,18 +143,41 @@ class HubScreen extends StatefulWidget {
 }
 
 class _HubScreenState extends State<HubScreen> {
+  int _lastHandledVoiceLaunchSeq = 0;
+
   @override
   void initState() {
     super.initState();
     widget.deepLinkRoute?.addListener(_handleDeepLink);
-    // A deep-link may already be pending from a cold start.
-    WidgetsBinding.instance.addPostFrameCallback((_) => _handleDeepLink());
+    widget.voiceAssistantPresenter?.addListener(_handleVoiceLaunch);
+    // A deep-link or cold-start voice launch may already be pending.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _handleDeepLink();
+      _handleVoiceLaunch();
+    });
   }
 
   @override
   void dispose() {
     widget.deepLinkRoute?.removeListener(_handleDeepLink);
+    widget.voiceAssistantPresenter?.removeListener(_handleVoiceLaunch);
     super.dispose();
+  }
+
+  void _handleVoiceLaunch() {
+    final assistant = widget.voiceAssistantPresenter;
+    final coach = widget.aiCoachPresenter;
+    if (assistant == null || coach == null || !mounted) return;
+    if (assistant.voiceLaunchSeq <= _lastHandledVoiceLaunchSeq) return;
+    _lastHandledVoiceLaunchSeq = assistant.voiceLaunchSeq;
+    AiChatSheet.show(
+      context,
+      presenter: coach,
+      entryPoint: AiCoachEntryPoint.financeAdvisor,
+      speechService: widget.speechService,
+      autoStartVoice: true,
+      voiceAutoSend: widget.settingsPresenter.voiceAutoSend,
+    );
   }
 
   /// Navigates to the screen or modal a tapped home-screen widget points to.
@@ -334,6 +362,7 @@ class _HubScreenState extends State<HubScreen> {
             nutrition: nutrition,
             aiCoach: widget.aiCoachPresenter,
             speechService: widget.speechService,
+            voiceAutoSend: widget.settingsPresenter.voiceAutoSend,
           )
         : null;
 
@@ -702,6 +731,7 @@ class _HubScreenState extends State<HubScreen> {
           onboardingPresenter: widget.onboardingPresenter,
           appLockPresenter: widget.appLockPresenter,
           captureInboxPresenter: widget.captureInboxPresenter,
+          voiceAssistantPresenter: widget.voiceAssistantPresenter,
         ),
       ),
     );
@@ -741,6 +771,7 @@ class _QuickLogBar extends StatefulWidget {
     required this.nutrition,
     this.aiCoach,
     this.speechService,
+    this.voiceAutoSend = true,
   });
 
   final LedgerPresenter ledger;
@@ -751,6 +782,7 @@ class _QuickLogBar extends StatefulWidget {
   /// quick-logging inline as before.
   final AiCoachPresenter? aiCoach;
   final SpeechInputService? speechService;
+  final bool voiceAutoSend;
 
   @override
   State<_QuickLogBar> createState() => _QuickLogBarState();
@@ -777,7 +809,7 @@ class _QuickLogBarState extends State<_QuickLogBar> {
 
   /// Expand the bar into the conversational financial advisor (opens over the
   /// Hub as a draggable sheet; dismissing it returns to the pinned bar).
-  void _openAdvisor() {
+  void _openAdvisor({bool autoStartVoice = false}) {
     final coach = _aiCoach;
     if (coach == null) return;
     unawaited(_voice.cancel());
@@ -787,6 +819,8 @@ class _QuickLogBarState extends State<_QuickLogBar> {
       presenter: coach,
       entryPoint: AiCoachEntryPoint.financeAdvisor,
       speechService: widget.speechService,
+      autoStartVoice: autoStartVoice,
+      voiceAutoSend: widget.voiceAutoSend,
     );
   }
 
@@ -977,14 +1011,22 @@ class _QuickLogBarState extends State<_QuickLogBar> {
                         ),
                         const SizedBox(width: AppSpacing.xs),
                         if (_aiCoach != null) ...[
-                          SizedBox(
-                            width: 44,
-                            height: 44,
-                            child: IconButton(
-                              icon: const Icon(Icons.auto_awesome_outlined),
-                              color: cs.primary,
-                              tooltip: 'Ask Nudgy',
-                              onPressed: busy ? null : _openAdvisor,
+                          GestureDetector(
+                            onLongPress: busy
+                                ? null
+                                : () {
+                                    HapticFeedback.mediumImpact();
+                                    _openAdvisor(autoStartVoice: true);
+                                  },
+                            child: SizedBox(
+                              width: 44,
+                              height: 44,
+                              child: IconButton(
+                                icon: const Icon(Icons.auto_awesome_outlined),
+                                color: cs.primary,
+                                tooltip: 'Ask Nudgy (long-press for voice)',
+                                onPressed: busy ? null : _openAdvisor,
+                              ),
                             ),
                           ),
                           const SizedBox(width: AppSpacing.xs),

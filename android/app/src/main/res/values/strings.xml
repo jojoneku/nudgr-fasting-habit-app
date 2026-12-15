@@ -16,4 +16,8 @@
     <string name="widget_finance_accounts_desc">Liquid cash total, top account balances, and 1-tap transfer</string>
     <!-- Notification-access settings entry for the capture listener (Plan 070) -->
     <string name="capture_listener_label">Nudgr transaction capture</string>
+    <!-- Voice assistant / Quick Settings tile / App Shortcut -->
+    <string name="qs_tile_nudgy_voice_label">Ask Nudgy</string>
+    <string name="shortcut_nudgy_voice_short">Ask Nudgy</string>
+    <string name="shortcut_nudgy_voice_long">Ask Nudgy by voice</string>
 </resources>

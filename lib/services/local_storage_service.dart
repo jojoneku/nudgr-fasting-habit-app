@@ -2068,6 +2068,18 @@ class LocalStorageService extends StorageService {
   }
 
   @override
+  Future<void> saveVoiceAutoSend(bool value) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(StorageService.kVoiceAutoSend, value);
+  }
+
+  @override
+  Future<bool> loadVoiceAutoSend() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getBool(StorageService.kVoiceAutoSend) ?? true;
+  }
+
+  @override
   Future<void> saveAiPromptSkippedAt(int? msSinceEpoch) async {
     final prefs = await SharedPreferences.getInstance();
     if (msSinceEpoch == null) {

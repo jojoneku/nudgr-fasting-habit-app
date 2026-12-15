@@ -4901,6 +4901,13 @@ class MockSettingsPresenter extends _i1.Mock implements _i71.SettingsPresenter {
       ) as bool);
 
   @override
+  bool get voiceAutoSend => (super.noSuchMethod(
+        Invocation.getter(#voiceAutoSend),
+        returnValue: true,
+        returnValueForMissingStub: true,
+      ) as bool);
+
+  @override
   bool get hasListeners => (super.noSuchMethod(
         Invocation.getter(#hasListeners),
         returnValue: false,
@@ -4931,6 +4938,16 @@ class MockSettingsPresenter extends _i1.Mock implements _i71.SettingsPresenter {
   _i17.Future<void> setUseCloudAi(bool? value) => (super.noSuchMethod(
         Invocation.method(
           #setUseCloudAi,
+          [value],
+        ),
+        returnValue: _i17.Future<void>.value(),
+        returnValueForMissingStub: _i17.Future<void>.value(),
+      ) as _i17.Future<void>);
+
+  @override
+  _i17.Future<void> setVoiceAutoSend(bool? value) => (super.noSuchMethod(
+        Invocation.method(
+          #setVoiceAutoSend,
           [value],
         ),
         returnValue: _i17.Future<void>.value(),
