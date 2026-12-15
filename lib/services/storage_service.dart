@@ -105,6 +105,8 @@ abstract class StorageService {
   static const String keyFoodFeedback = 'nutrition.foodFeedback';
   static const String kThemeMode = 'themeMode';
   static const String kUseCloudAi = 'useCloudAi';
+  // Voice input auto-send preference — DEVICE-LEVEL / UNSCOPED.
+  static const String kVoiceAutoSend = 'voice.autoSend';
   // Hub hero-ring slot config — DEVICE-LEVEL / UNSCOPED, like [kThemeMode]
   // (it's a UI layout preference). Empty/absent ⇒ auto-resolved default.
   static const String kHeroSlots = 'hub.heroSlots';
@@ -368,6 +370,8 @@ abstract class StorageService {
   //  Settings flags
   Future<void> saveUseCloudAi(bool value);
   Future<bool> loadUseCloudAi();
+  Future<void> saveVoiceAutoSend(bool value) async {}
+  Future<bool> loadVoiceAutoSend() async => true;
 
   //  First-run AI prompt cool-down (Plan 027 §3.2). Stores the ms-since-epoch
   //  timestamp when the user last skipped; null when they've never skipped.

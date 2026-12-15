@@ -26,6 +26,8 @@ class MainActivity : FlutterFragmentActivity() {
 
     private var widgetsMethodChannel: MethodChannel? = null
     private var pendingWidgetLaunch: Map<String, String>? = null
+    private var voiceAssistantHandler: VoiceAssistantHandler? = null
+    private var pendingColdStartVoiceIntent: Intent? = null
 
     /** True while this launch is allowed to draw over the keyguard. */
     private var showingOverLockScreen = false
@@ -46,6 +48,7 @@ class MainActivity : FlutterFragmentActivity() {
         // visible makes the lock screen flash before the alarm appears.
         applyLockScreenFlagsFor(intent)
         captureWidgetLaunch(intent, deliverImmediately = false)
+        pendingColdStartVoiceIntent = intent
         super.onCreate(savedInstanceState)
     }
 
@@ -68,6 +71,7 @@ class MainActivity : FlutterFragmentActivity() {
         // app is warm comes through here rather than onCreate.
         applyLockScreenFlagsFor(intent)
         captureWidgetLaunch(intent, deliverImmediately = true)
+        voiceAssistantHandler?.handleWarmStartIntent(intent)
     }
 
     private fun captureWidgetLaunch(intent: Intent?, deliverImmediately: Boolean) {
@@ -150,6 +154,19 @@ class MainActivity : FlutterFragmentActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        // Digital Assistant / Quick Settings / App Shortcut voice launch bridge.
+        val voiceAssistantChannel = MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            VoiceAssistantHandler.CHANNEL_NAME,
+        )
+        val assistantHandler = VoiceAssistantHandler(this, voiceAssistantChannel).also {
+            it.recordColdStartIntent(pendingColdStartVoiceIntent)
+            pendingColdStartVoiceIntent = null
+        }
+        voiceAssistantHandler = assistantHandler
+        voiceAssistantChannel.setMethodCallHandler { call, result ->
+            assistantHandler.handleMethodCall(call, result)
+        }
         // Lets the alarm screen hand the keyguard back once it is dismissed,
         // so the app behind it is not left visible on a locked device.
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, lockScreenChannel)

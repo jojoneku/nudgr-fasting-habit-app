@@ -14,6 +14,7 @@ import '../presenters/settings_presenter.dart';
 import '../presenters/stats_presenter.dart';
 import '../presenters/sync_presenter.dart';
 import '../presenters/update_presenter.dart';
+import '../presenters/voice_assistant_presenter.dart';
 import '../services/local_storage_service.dart';
 import '../services/notification_service.dart';
 import '../services/storage_service.dart';
@@ -45,6 +46,7 @@ class SettingsScreen extends StatelessWidget {
     this.onboardingPresenter,
     this.appLockPresenter,
     this.captureInboxPresenter,
+    this.voiceAssistantPresenter,
   });
 
   final FastingPresenter fastingPresenter;
@@ -71,6 +73,9 @@ class SettingsScreen extends StatelessWidget {
   /// Capture Inbox settings entry (Plan 070); hidden off Android.
   final CaptureInboxPresenter? captureInboxPresenter;
 
+  /// Voice assistant settings (Android only).
+  final VoiceAssistantPresenter? voiceAssistantPresenter;
+
   @override
   Widget build(BuildContext context) {
     return AppPageScaffold.large(
@@ -89,12 +94,16 @@ class SettingsScreen extends StatelessWidget {
                 if (nutritionPresenter != null) nutritionPresenter!,
                 if (statsPresenter != null) statsPresenter!,
                 if (updatePresenter != null) updatePresenter!,
+                if (voiceAssistantPresenter != null) voiceAssistantPresenter!,
               ]),
               builder: (context, _) => AppGroupedList(
                 sections: [
                   _accountGroupSection(context),
                   if (appLockPresenter != null) _securitySection(),
                   _hubRingsSection(context),
+                  if (voiceAssistantPresenter != null &&
+                      voiceAssistantPresenter!.isSupported)
+                    _voiceAssistantSection(context),
                   if (authPresenter.isSignedIn) _cloudAiSection(context),
                   if (nutritionPresenter != null) _foodLearningSection(context),
                   _dataSection(context),
@@ -378,6 +387,99 @@ class SettingsScreen extends StatelessWidget {
         HubHeroSlot.macros => 'Macros',
         HubHeroSlot.finance => 'Budget',
       };
+
+  AppGroupedListSection _voiceAssistantSection(BuildContext context) {
+    final theme = Theme.of(context);
+    final assistant = voiceAssistantPresenter!;
+    final isDefault = assistant.isDefaultAssistant;
+    return AppGroupedListSection(
+      title: 'Voice & Assistant',
+      footer: 'Set Nudgr as your default digital assistant to open Nudgy by '
+          'long-pressing the Power or Home button (you can switch back to '
+          'Gemini anytime). To keep Gemini on the Power button, add the '
+          '"Ask Nudgy" Quick Settings tile, long-press the Nudgr app icon, '
+          'or long-press ✨ in the Hub.',
+      children: [
+        AppListTile(
+          insetGrouped: true,
+          leading: AppIconBadge(
+            icon: Icons.assistant_outlined,
+            color: isDefault ? theme.colorScheme.primary : null,
+          ),
+          title: const Text('Default digital assistant'),
+          subtitle: Text(
+            isDefault
+                ? 'Active — long-press Power/Home opens Nudgy'
+                : 'Tap to choose between Nudgr and Gemini',
+          ),
+          trailing: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (isDefault)
+                Padding(
+                  padding: const EdgeInsets.only(right: 4),
+                  child: Icon(
+                    Icons.check_circle,
+                    color: theme.colorScheme.tertiary,
+                    size: 16,
+                  ),
+                ),
+              const Icon(Icons.chevron_right, size: 18),
+            ],
+          ),
+          onTap: () async {
+            final opened = await assistant.openAssistantSettings();
+            if (!opened && context.mounted) {
+              AppToast.show(
+                context,
+                'Open Android Settings → Apps → Default apps → Digital assistant.',
+              );
+            }
+          },
+        ),
+        Padding(
+          padding: const EdgeInsets.symmetric(
+            horizontal: AppSpacing.md,
+            vertical: AppSpacing.sm + 2,
+          ),
+          child: Row(
+            children: [
+              AppIconBadge(
+                icon: Icons.mic_none_rounded,
+                color: settingsPresenter.voiceAutoSend
+                    ? theme.colorScheme.primary
+                    : null,
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Auto-send after speaking',
+                      style: theme.textTheme.bodyLarge,
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      'Send hands-free when you pause. Turn off to edit '
+                      'the transcript in the text box first.',
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Switch(
+                value: settingsPresenter.voiceAutoSend,
+                onChanged: settingsPresenter.setVoiceAutoSend,
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
 
   AppGroupedListSection _cloudAiSection(BuildContext context) {
     final theme = Theme.of(context);

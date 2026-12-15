@@ -1,12 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Finance Mini Dashboard widget (4x2 resizable). -->
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    android:id="@+id/dash_root"
+<!-- Finance Mini Dashboard widget (4x2 resizable, uniform 4dp outer margin). -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@drawable/widget_card_bg"
-    android:orientation="vertical"
-    android:padding="14dp">
+    android:padding="4dp">
+
+    <LinearLayout
+        android:id="@+id/dash_root"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="@drawable/widget_card_bg"
+        android:orientation="vertical"
+        android:padding="14dp">
 
     <!-- Header row: Finance label + month + optional capture badge + quick add -->
     <LinearLayout
@@ -266,12 +271,18 @@
             </LinearLayout>
         </LinearLayout>
 
+        <!-- Flexible spacer so the footer pill anchors cleanly to the bottom -->
+        <FrameLayout
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1" />
+
         <!-- Footer: upcoming bill OR liquid + today spend -->
         <LinearLayout
             android:id="@+id/dash_footer_row"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="10dp"
+            android:layout_marginTop="8dp"
             android:background="@drawable/widget_tile_bg"
             android:gravity="center_vertical"
             android:orientation="horizontal"
@@ -303,4 +314,5 @@
                 android:textStyle="bold" />
         </LinearLayout>
     </LinearLayout>
-</LinearLayout>
+    </LinearLayout>
+</FrameLayout>

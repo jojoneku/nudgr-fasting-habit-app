@@ -82,6 +82,21 @@
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
+            <!-- Optional Digital Assistant role: when the user selects Nudgr as
+                 their Default Digital Assistant in Android Settings, long-pressing
+                 the Power/Home button opens Nudgy straight into voice input. -->
+            <intent-filter>
+                <action android:name="android.intent.action.ASSIST" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+            <!-- Quick Settings Tile & App Shortcut voice entry -->
+            <intent-filter>
+                <action android:name="com.nudgr.app.ACTION_VOICE_NUDGY" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/shortcuts" />
             <!-- Health Connect: rationale route back to main activity -->
             <intent-filter>
                 <action android:name="androidx.health.ACTION_SHOW_PERMISSIONS_RATIONALE"/>
@@ -192,6 +207,19 @@
                 <action android:name="com.htc.intent.action.QUICKBOOT_POWERON"/>
             </intent-filter>
         </receiver>
+
+        <!-- Quick Settings Tile ("Ask Nudgy"): opens Nudgy voice input from
+             anywhere without replacing the device's default assistant. -->
+        <service
+            android:name=".NudgyVoiceTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_tile_nudgy_voice"
+            android:label="@string/qs_tile_nudgy_voice_label"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
 
         <!-- Receives PackageInstaller.Session status callbacks for OTA self-updates. -->
         <receiver android:name=".ApkInstallReceiver"

@@ -93,12 +93,16 @@ class AiChatSheet extends StatelessWidget {
   final AiCoachPresenter presenter;
   final AiCoachEntryPoint entryPoint;
   final SpeechInputService? speechService;
+  final bool autoStartVoice;
+  final bool voiceAutoSend;
 
   const AiChatSheet({
     super.key,
     required this.presenter,
     required this.entryPoint,
     this.speechService,
+    this.autoStartVoice = false,
+    this.voiceAutoSend = true,
   });
 
   static Future<void> show(
@@ -107,6 +111,8 @@ class AiChatSheet extends StatelessWidget {
     AiCoachEntryPoint entryPoint = AiCoachEntryPoint.general,
     SpeechInputService? speechService,
     String? initialPrompt,
+    bool autoStartVoice = false,
+    bool voiceAutoSend = true,
   }) {
     presenter.openSession(entryPoint);
     final prompt = initialPrompt?.trim();
@@ -121,6 +127,8 @@ class AiChatSheet extends StatelessWidget {
         presenter: presenter,
         entryPoint: entryPoint,
         speechService: speechService,
+        autoStartVoice: autoStartVoice,
+        voiceAutoSend: voiceAutoSend,
       ),
     );
   }
@@ -142,6 +150,8 @@ class AiChatSheet extends StatelessWidget {
           entryPoint: entryPoint,
           showDragHandle: true,
           speechService: speechService,
+          autoStartVoice: autoStartVoice,
+          voiceAutoSend: voiceAutoSend,
         ),
       ),
     );
@@ -203,6 +213,15 @@ class AiChatBody extends StatefulWidget {
   /// Optional speech recognition service override (for deterministic tests).
   final SpeechInputService? speechService;
 
+  /// When true, starts live voice dictation as soon as the chat opens (used by
+  /// Digital Assistant / Quick Settings / App Shortcut / Hub long-press).
+  final bool autoStartVoice;
+
+  /// When true and [autoStartVoice] is triggered, sends the transcript
+  /// automatically once speech finalizes; when false, leaves it in the input
+  /// box so the user can edit and tap Send.
+  final bool voiceAutoSend;
+
   const AiChatBody({
     super.key,
     required this.presenter,
@@ -216,6 +235,8 @@ class AiChatBody extends StatefulWidget {
     this.suggestions,
     this.onSelectSuggestion,
     this.speechService,
+    this.autoStartVoice = false,
+    this.voiceAutoSend = true,
   });
 
   /// Opens the saved-conversations browser for [presenter]. Public so a host
@@ -289,6 +310,36 @@ class _AiChatBodyState extends State<AiChatBody> {
         onImages: _addImages,
       )..start();
     }
+    if (widget.autoStartVoice) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _startVoiceSession();
+      });
+    }
+  }
+
+  void _startVoiceSession() {
+    if (_voice.isActive) return;
+    unawaited(
+      _voice.toggle(
+        currentText: _controller.text,
+        onTextChanged: (text) {
+          if (!mounted) return;
+          _controller.value = TextEditingValue(
+            text: text,
+            selection: TextSelection.collapsed(offset: text.length),
+          );
+        },
+        runExempt: (action) => AppLockExemption.run(context, action),
+        onFinalResult: widget.voiceAutoSend
+            ? (finalText) {
+                if (!mounted || !_presenter.canType) return;
+                if (finalText.trim().isEmpty) return;
+                _controller.text = finalText;
+                _send();
+              }
+            : null,
+      ),
+    );
   }
 
   /// Bridge ledger commits back into the conversation: post a "✓ Logged …"

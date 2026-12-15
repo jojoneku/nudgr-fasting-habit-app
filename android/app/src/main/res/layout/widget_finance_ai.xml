@@ -1,15 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Gemini-inspired Ask Nudgy AI widget. Outer transparent frame lets the card
-     hug its content tightly with zero dead vertical space at any grid height. -->
+<!-- Gemini-inspired Ask Nudgy AI widget. Fills available grid height with a
+     uniform 4dp outer margin so it aligns cleanly with neighboring widgets. -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
-    android:layout_height="match_parent">
+    android:layout_height="match_parent"
+    android:padding="4dp">
 
     <LinearLayout
         android:id="@+id/ai_root"
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_gravity="center_vertical"
+        android:layout_height="match_parent"
         android:background="@drawable/widget_card_bg"
         android:orientation="vertical"
         android:paddingStart="12dp"
@@ -17,11 +17,13 @@
         android:paddingEnd="12dp"
         android:paddingBottom="12dp">
 
-        <!-- Hero "Ask Nudgy" Gemini-style bar -->
+        <!-- Hero "Ask Nudgy" Gemini-style bar (expands to fill available height) -->
         <LinearLayout
             android:id="@+id/ai_ask_bar"
             android:layout_width="match_parent"
-            android:layout_height="50dp"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:minHeight="50dp"
             android:background="@drawable/widget_ai_bar_bg"
             android:gravity="center_vertical"
             android:orientation="horizontal"
@@ -107,18 +109,18 @@
             </FrameLayout>
         </LinearLayout>
 
-        <!-- Quick-prompt chips (compact starter pills directly under the bar) -->
+        <!-- Quick-prompt chips (starter pills anchored along the bottom) -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
+            android:layout_marginTop="10dp"
             android:gravity="center_vertical"
             android:orientation="horizontal">
 
             <TextView
                 android:id="@+id/ai_chip_checkin"
                 android:layout_width="0dp"
-                android:layout_height="32dp"
+                android:layout_height="34dp"
                 android:layout_marginEnd="4dp"
                 android:layout_weight="1"
                 android:background="@drawable/widget_chip_bg"
@@ -135,7 +137,7 @@
             <TextView
                 android:id="@+id/ai_chip_bills"
                 android:layout_width="0dp"
-                android:layout_height="32dp"
+                android:layout_height="34dp"
                 android:layout_marginStart="4dp"
                 android:layout_marginEnd="4dp"
                 android:layout_weight="1"
@@ -153,7 +155,7 @@
             <TextView
                 android:id="@+id/ai_chip_spending"
                 android:layout_width="0dp"
-                android:layout_height="32dp"
+                android:layout_height="34dp"
                 android:layout_marginStart="4dp"
                 android:layout_weight="1"
                 android:background="@drawable/widget_chip_bg"
