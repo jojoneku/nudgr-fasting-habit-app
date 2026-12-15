@@ -13,6 +13,11 @@ distributed via `manifest.json`.
 
 ## [Unreleased]
 
+## [1.1.136] - 2026-12-15
+
+### Fixed
+- remove sender-only ActivityOptions from PendingIntent.getActivity for Android 16
+
 ## [1.1.135] - 2026-12-14
 
 ### Fixed
@@ -1179,7 +1184,7 @@ distributed via `manifest.json`.
 - narrow on-device step SPN match to documented phone prefix
 - merge on-device step labels so Health Connect relabels don't drop data
 
-[Unreleased]: https://github.com/jojoneku/nudgr-fasting-habit-app/compare/v1.1.135...HEAD
+[Unreleased]: https://github.com/jojoneku/nudgr-fasting-habit-app/compare/v1.1.136...HEAD
 [1.1.0]: https://github.com/jojoneku/nudgr-fasting-habit-app/releases/tag/v1.1.0
 [1.1.1]: https://github.com/jojoneku/nudgr-fasting-habit-app/releases/tag/v1.1.1
 [1.1.2]: https://github.com/jojoneku/nudgr-fasting-habit-app/releases/tag/v1.1.2
@@ -1316,3 +1321,4 @@ distributed via `manifest.json`.
 [1.1.133]: https://github.com/jojoneku/nudgr-fasting-habit-app/releases/tag/v1.1.133
 [1.1.134]: https://github.com/jojoneku/nudgr-fasting-habit-app/releases/tag/v1.1.134
 [1.1.135]: https://github.com/jojoneku/nudgr-fasting-habit-app/releases/tag/v1.1.135
+[1.1.136]: https://github.com/jojoneku/nudgr-fasting-habit-app/releases/tag/v1.1.136
