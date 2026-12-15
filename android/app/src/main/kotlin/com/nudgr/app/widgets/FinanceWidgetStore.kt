@@ -1,6 +1,5 @@
 package com.nudgr.app.widgets
 
-import android.app.ActivityOptions
 import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
 import android.content.ComponentName
@@ -275,14 +274,12 @@ object FinanceWidgetStore {
         }
 
         val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-
-        if (Build.VERSION.SDK_INT >= 34) {
-            val options = ActivityOptions.makeBasic().apply {
-                pendingIntentBackgroundActivityStartMode =
-                    ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
-            }
-            return PendingIntent.getActivity(context, requestCode, intent, flags, options.toBundle())
-        }
+        // Do NOT pass ActivityOptions.pendingIntentBackgroundActivityStartMode
+        // to PendingIntent.getActivity(): Android 16 (API 36) throws
+        // IllegalArgumentException ("must not be set when creating a
+        // PendingIntent"). Home-screen widget taps are foreground launcher
+        // interactions, so standard PendingIntent.getActivity() works across
+        // all API levels (26–36+).
         return PendingIntent.getActivity(context, requestCode, intent, flags)
     }
 
