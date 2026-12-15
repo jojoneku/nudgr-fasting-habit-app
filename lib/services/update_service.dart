@@ -281,11 +281,18 @@ class UpdateService {
   /// Session-based self-updates preserve installer provenance so Android 13–15+
   /// does not treat every OTA update as an untrusted file-manager sideload and
   /// reset *Restricted settings* / Notification access.
+  static const String _fallbackOpenFilexSentinel = '__FALLBACK_OPEN_FILEX__';
+
   static Future<String?> installApkFile(String apkPath) async {
     if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
       try {
-        return await _installerChannel
+        final nativeResult = await _installerChannel
             .invokeMethod<String>('installApk', {'path': apkPath});
+        if (nativeResult != _fallbackOpenFilexSentinel) {
+          return nativeResult;
+        }
+        // OEM PackageInstaller (e.g. Xiaomi HyperOS) stalled or rejected the
+        // session confirmation — fall through to OpenFilex (ACTION_VIEW).
       } on MissingPluginException {
         // Fall back to OpenFilex when invoked outside the main activity engine.
       } on PlatformException catch (e) {
