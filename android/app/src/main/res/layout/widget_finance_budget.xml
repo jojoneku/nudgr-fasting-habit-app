@@ -1,14 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Budget Pulse widget (Green single accent, tight wrap_content framing). -->
+<!-- Budget Pulse widget (Green single accent, fills available height with 4dp margin). -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
-    android:layout_height="match_parent">
+    android:layout_height="match_parent"
+    android:padding="4dp">
 
     <LinearLayout
         android:id="@+id/budget_root"
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_gravity="center_vertical"
+        android:layout_height="match_parent"
         android:background="@drawable/widget_card_bg"
         android:orientation="vertical"
         android:padding="12dp">
@@ -117,22 +117,24 @@
             android:progress="0"
             android:progressDrawable="@drawable/widget_progress_budget" />
 
-        <!-- Top 2 tightest categories (visible by default for picker preview) -->
+        <!-- Top 2 tightest categories (fills remaining height cleanly) -->
         <LinearLayout
             android:id="@+id/budget_cats_row"
             android:layout_width="match_parent"
-            android:layout_height="wrap_content"
+            android:layout_height="0dp"
             android:layout_marginTop="8dp"
+            android:layout_weight="1"
             android:baselineAligned="false"
             android:orientation="horizontal">
 
             <LinearLayout
                 android:id="@+id/budget_cat_1"
                 android:layout_width="0dp"
-                android:layout_height="wrap_content"
+                android:layout_height="match_parent"
                 android:layout_marginEnd="4dp"
                 android:layout_weight="1"
                 android:background="@drawable/widget_tile_bg"
+                android:gravity="center_vertical"
                 android:orientation="vertical"
                 android:padding="8dp">
 
@@ -162,10 +164,11 @@
             <LinearLayout
                 android:id="@+id/budget_cat_2"
                 android:layout_width="0dp"
-                android:layout_height="wrap_content"
+                android:layout_height="match_parent"
                 android:layout_marginStart="4dp"
                 android:layout_weight="1"
                 android:background="@drawable/widget_tile_bg"
+                android:gravity="center_vertical"
                 android:orientation="vertical"
                 android:padding="8dp">
 

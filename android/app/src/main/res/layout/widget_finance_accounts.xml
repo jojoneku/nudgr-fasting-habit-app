@@ -1,14 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Accounts & Balances widget (Purple single accent, tight wrap_content framing). -->
+<!-- Accounts & Balances widget (Purple single accent, fills available height with 4dp margin). -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
-    android:layout_height="match_parent">
+    android:layout_height="match_parent"
+    android:padding="4dp">
 
     <LinearLayout
         android:id="@+id/accounts_root"
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_gravity="center_vertical"
+        android:layout_height="match_parent"
         android:background="@drawable/widget_card_bg"
         android:orientation="vertical"
         android:padding="12dp">
@@ -80,34 +80,39 @@
         <TextView
             android:id="@+id/accounts_empty_text"
             android:layout_width="match_parent"
-            android:layout_height="wrap_content"
+            android:layout_height="0dp"
             android:layout_marginTop="8dp"
+            android:layout_weight="1"
+            android:gravity="center_vertical"
             android:text="Open Nudgr to view accounts"
             android:textColor="@color/widget_text_muted"
             android:textSize="12sp"
             android:visibility="gone" />
 
-        <!-- 2x2 compact account tiles (visible by default for picker preview) -->
+        <!-- 2x2 compact account tiles (fills remaining height evenly) -->
         <LinearLayout
             android:id="@+id/accounts_grid"
             android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
+            android:layout_height="0dp"
+            android:layout_marginTop="8dp"
+            android:layout_weight="1"
             android:orientation="vertical">
 
             <LinearLayout
                 android:layout_width="match_parent"
-                android:layout_height="wrap_content"
+                android:layout_height="0dp"
+                android:layout_weight="1"
                 android:baselineAligned="false"
                 android:orientation="horizontal">
 
                 <LinearLayout
                     android:id="@+id/acct_tile_1"
                     android:layout_width="0dp"
-                    android:layout_height="wrap_content"
+                    android:layout_height="match_parent"
                     android:layout_marginEnd="4dp"
                     android:layout_weight="1"
                     android:background="@drawable/widget_tile_bg"
+                    android:gravity="center_vertical"
                     android:orientation="vertical"
                     android:padding="8dp">
 
@@ -137,10 +142,11 @@
                 <LinearLayout
                     android:id="@+id/acct_tile_2"
                     android:layout_width="0dp"
-                    android:layout_height="wrap_content"
+                    android:layout_height="match_parent"
                     android:layout_marginStart="4dp"
                     android:layout_weight="1"
                     android:background="@drawable/widget_tile_bg"
+                    android:gravity="center_vertical"
                     android:orientation="vertical"
                     android:padding="8dp">
 
@@ -171,8 +177,9 @@
             <LinearLayout
                 android:id="@+id/accounts_row_2"
                 android:layout_width="match_parent"
-                android:layout_height="wrap_content"
+                android:layout_height="0dp"
                 android:layout_marginTop="6dp"
+                android:layout_weight="1"
                 android:baselineAligned="false"
                 android:orientation="horizontal"
                 android:visibility="gone">
@@ -180,10 +187,11 @@
                 <LinearLayout
                     android:id="@+id/acct_tile_3"
                     android:layout_width="0dp"
-                    android:layout_height="wrap_content"
+                    android:layout_height="match_parent"
                     android:layout_marginEnd="4dp"
                     android:layout_weight="1"
                     android:background="@drawable/widget_tile_bg"
+                    android:gravity="center_vertical"
                     android:orientation="vertical"
                     android:padding="8dp">
 
@@ -211,10 +219,11 @@
                 <LinearLayout
                     android:id="@+id/acct_tile_4"
                     android:layout_width="0dp"
-                    android:layout_height="wrap_content"
+                    android:layout_height="match_parent"
                     android:layout_marginStart="4dp"
                     android:layout_weight="1"
                     android:background="@drawable/widget_tile_bg"
+                    android:gravity="center_vertical"
                     android:orientation="vertical"
                     android:padding="8dp"
                     android:visibility="gone">

@@ -1,14 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Upcoming Bills widget (Orange single accent, tight wrap_content framing). -->
+<!-- Upcoming Bills widget (Orange single accent, fills available height with 4dp margin). -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
-    android:layout_height="match_parent">
+    android:layout_height="match_parent"
+    android:padding="4dp">
 
     <LinearLayout
         android:id="@+id/bills_root"
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_gravity="center_vertical"
+        android:layout_height="match_parent"
         android:background="@drawable/widget_card_bg"
         android:orientation="vertical"
         android:padding="12dp">
@@ -59,8 +59,10 @@
         <TextView
             android:id="@+id/bills_empty_text"
             android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="10dp"
+            android:layout_height="0dp"
+            android:layout_marginTop="8dp"
+            android:layout_weight="1"
+            android:gravity="center_vertical"
             android:text="No unpaid bills this month"
             android:textColor="@color/widget_text_muted"
             android:textSize="12sp"
@@ -70,15 +72,17 @@
         <LinearLayout
             android:id="@+id/bills_list"
             android:layout_width="match_parent"
-            android:layout_height="wrap_content"
+            android:layout_height="0dp"
             android:layout_marginTop="8dp"
+            android:layout_weight="1"
             android:orientation="vertical">
 
             <!-- Row 1 -->
             <LinearLayout
                 android:id="@+id/bill_row_1"
                 android:layout_width="match_parent"
-                android:layout_height="wrap_content"
+                android:layout_height="0dp"
+                android:layout_weight="1"
                 android:background="@drawable/widget_tile_bg"
                 android:gravity="center_vertical"
                 android:orientation="horizontal"
@@ -125,7 +129,8 @@
             <LinearLayout
                 android:id="@+id/bill_row_2"
                 android:layout_width="match_parent"
-                android:layout_height="wrap_content"
+                android:layout_height="0dp"
+                android:layout_weight="1"
                 android:layout_marginTop="5dp"
                 android:background="@drawable/widget_tile_bg"
                 android:gravity="center_vertical"
@@ -171,7 +176,8 @@
             <LinearLayout
                 android:id="@+id/bill_row_3"
                 android:layout_width="match_parent"
-                android:layout_height="wrap_content"
+                android:layout_height="0dp"
+                android:layout_weight="1"
                 android:layout_marginTop="5dp"
                 android:background="@drawable/widget_tile_bg"
                 android:gravity="center_vertical"
