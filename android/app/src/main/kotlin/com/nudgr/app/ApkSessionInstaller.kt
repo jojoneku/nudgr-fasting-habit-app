@@ -7,10 +7,13 @@ import android.content.Intent
 import android.content.pm.PackageInstaller
 import android.net.Uri
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import android.util.Log
 import java.io.File
 import java.lang.ref.WeakReference
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 
 /**
@@ -25,7 +28,20 @@ import java.util.concurrent.Executors
  */
 object ApkSessionInstaller {
     private const val TAG = "OtaInstaller"
+    const val FALLBACK_OPEN_FILEX = "__FALLBACK_OPEN_FILEX__"
+    private const val WATCHDOG_TIMEOUT_MS = 3500L
     private val ioExecutor = Executors.newSingleThreadExecutor()
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val pendingCallbacks = ConcurrentHashMap<Int, (String?) -> Unit>()
+    private val pendingWatchdogs = ConcurrentHashMap<Int, Runnable>()
+
+    /** Completes a pending session callback exactly once and cancels its watchdog. */
+    fun resolveSession(sessionId: Int, result: String?) {
+        pendingWatchdogs.remove(sessionId)?.let { mainHandler.removeCallbacks(it) }
+        pendingCallbacks.remove(sessionId)?.let { cb ->
+            mainHandler.post { cb(result) }
+        }
+    }
 
     @Volatile
     private var hostActivityRef: WeakReference<Activity>? = null
@@ -59,12 +75,34 @@ object ApkSessionInstaller {
             return
         }
         ioExecutor.execute {
-            val error = commitSession(appContext, apkPath)
-            callback(error)
+            val error = commitSession(appContext, apkPath, callback)
+            if (error != null) {
+                mainHandler.post { callback(error) }
+            }
         }
     }
 
-    private fun commitSession(appContext: Context, apkPath: String): String? {
+    private fun isSelfInstallerOfRecord(appContext: Context): Boolean {
+        return try {
+            val installer = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                appContext.packageManager
+                    .getInstallSourceInfo(appContext.packageName)
+                    .installingPackageName
+            } else {
+                @Suppress("DEPRECATION")
+                appContext.packageManager.getInstallerPackageName(appContext.packageName)
+            }
+            installer == appContext.packageName
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    private fun commitSession(
+        appContext: Context,
+        apkPath: String,
+        callback: (String?) -> Unit,
+    ): String? {
         val file = File(apkPath)
         if (!file.exists() || !file.isFile || file.length() <= 0L) {
             return "Downloaded update file was not found."
@@ -77,8 +115,16 @@ object ApkSessionInstaller {
             setAppPackageName(appContext.packageName)
             setSize(file.length())
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                // Only request silent update when Nudgr is already the installer
+                // of record; otherwise explicitly request user action so OEM
+                // installers (e.g. Xiaomi HyperOS) show the prompt instead of
+                // silently stalling.
                 setRequireUserAction(
-                    PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED,
+                    if (isSelfInstallerOfRecord(appContext)) {
+                        PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED
+                    } else {
+                        PackageInstaller.SessionParams.USER_ACTION_REQUIRED
+                    },
                 )
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -102,6 +148,7 @@ object ApkSessionInstaller {
             val statusIntent = Intent(appContext, ApkInstallReceiver::class.java).apply {
                 action = ApkInstallReceiver.ACTION_INSTALL_STATUS
                 setPackage(appContext.packageName)
+                putExtra(PackageInstaller.EXTRA_SESSION_ID, sessionId)
             }
             val pendingFlags = PendingIntent.FLAG_UPDATE_CURRENT or
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -116,12 +163,28 @@ object ApkSessionInstaller {
                 pendingFlags,
             )
 
+            // Register callback + watchdog before commit so fast callbacks
+            // are never missed. If an OEM installer (e.g. HyperOS) swallows
+            // the session status broadcast, fall back to ACTION_VIEW/OpenFilex.
+            val capturedId = sessionId
+            pendingCallbacks[capturedId] = callback
+            val watchdog = Runnable {
+                Log.w(TAG, "OTA session $capturedId timed out waiting for installer UI; falling back to OpenFilex")
+                resolveSession(capturedId, FALLBACK_OPEN_FILEX)
+            }
+            pendingWatchdogs[capturedId] = watchdog
+            mainHandler.postDelayed(watchdog, WATCHDOG_TIMEOUT_MS)
+
             session.commit(pendingIntent.intentSender)
             committed = true
             session.close()
             null
         } catch (e: Throwable) {
             Log.e(TAG, "session commit failed", e)
+            if (sessionId >= 0) {
+                pendingWatchdogs.remove(sessionId)?.let { mainHandler.removeCallbacks(it) }
+                pendingCallbacks.remove(sessionId)
+            }
             try {
                 session?.close()
             } catch (_: Throwable) {
@@ -132,7 +195,7 @@ object ApkSessionInstaller {
                 } catch (_: Throwable) {
                 }
             }
-            e.message ?: "Installer error (${e.javaClass.simpleName})"
+            FALLBACK_OPEN_FILEX
         }
     }
 
@@ -141,10 +204,14 @@ object ApkSessionInstaller {
             val intent = Intent(
                 Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
                 Uri.parse("package:${appContext.packageName}"),
-            ).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+            val host = currentActivity()
+            if (host != null) {
+                host.startActivity(intent)
+            } else {
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                appContext.startActivity(intent)
             }
-            appContext.startActivity(intent)
         } catch (e: Throwable) {
             Log.w(TAG, "failed to open unknown-sources settings: ${e.javaClass.simpleName}")
         }
