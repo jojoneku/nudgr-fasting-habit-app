@@ -8,7 +8,6 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
-import android.widget.Toast
 
 /**
  * Handles the asynchronous status callback from [ApkSessionInstaller].
@@ -25,6 +24,7 @@ class ApkInstallReceiver : BroadcastReceiver() {
             PackageInstaller.EXTRA_STATUS,
             PackageInstaller.STATUS_FAILURE,
         )
+        val sessionId = intent.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, -1)
         when (status) {
             PackageInstaller.STATUS_PENDING_USER_ACTION -> {
                 val confirm = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -36,52 +36,76 @@ class ApkInstallReceiver : BroadcastReceiver() {
                 if (confirm != null) {
                     val host = ApkSessionInstaller.currentActivity()
                     if (host != null) {
-                        // Launch from the foreground Activity so Android 14/15
+                        // Launch from the foreground Activity so Android 14–16
                         // Background Activity Launch (BAL) restrictions never
                         // silently drop the PackageInstaller confirmation dialog.
                         Handler(Looper.getMainLooper()).post {
                             try {
                                 host.startActivity(confirm)
+                                ApkSessionInstaller.resolveSession(sessionId, null)
                             } catch (e: Throwable) {
                                 Log.e(TAG, "host startActivity failed; retrying from context", e)
-                                launchFromContext(context, confirm)
+                                val ok = launchFromContext(context, confirm)
+                                ApkSessionInstaller.resolveSession(
+                                    sessionId,
+                                    if (ok) null else ApkSessionInstaller.FALLBACK_OPEN_FILEX,
+                                )
                             }
                         }
                     } else {
-                        launchFromContext(context, confirm)
+                        val ok = launchFromContext(context, confirm)
+                        ApkSessionInstaller.resolveSession(
+                            sessionId,
+                            if (ok) null else ApkSessionInstaller.FALLBACK_OPEN_FILEX,
+                        )
                     }
+                } else {
+                    ApkSessionInstaller.resolveSession(
+                        sessionId,
+                        ApkSessionInstaller.FALLBACK_OPEN_FILEX,
+                    )
                 }
             }
             PackageInstaller.STATUS_SUCCESS -> {
                 Log.i(TAG, "OTA session install completed")
+                ApkSessionInstaller.resolveSession(sessionId, null)
             }
             PackageInstaller.STATUS_FAILURE_ABORTED -> {
                 Log.i(TAG, "OTA session install cancelled by user")
+                ApkSessionInstaller.resolveSession(sessionId, null)
+            }
+            PackageInstaller.STATUS_FAILURE_CONFLICT,
+            PackageInstaller.STATUS_FAILURE_INCOMPATIBLE,
+            PackageInstaller.STATUS_FAILURE_STORAGE,
+            -> {
+                val msg = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)
+                    ?: "Code $status"
+                Log.w(TAG, "OTA session install failed: $msg")
+                ApkSessionInstaller.resolveSession(
+                    sessionId,
+                    "Update could not be installed ($msg)",
+                )
             }
             else -> {
                 val msg = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)
                     ?: "Code $status"
-                Log.w(TAG, "OTA session install failed: $msg")
-                Toast.makeText(
-                    context.applicationContext,
-                    "Update could not be installed ($msg)",
-                    Toast.LENGTH_LONG,
-                ).show()
+                Log.w(TAG, "OTA session install failed ($msg); falling back to OpenFilex")
+                ApkSessionInstaller.resolveSession(
+                    sessionId,
+                    ApkSessionInstaller.FALLBACK_OPEN_FILEX,
+                )
             }
         }
     }
 
-    private fun launchFromContext(context: Context, confirm: Intent) {
+    private fun launchFromContext(context: Context, confirm: Intent): Boolean {
         confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        try {
+        return try {
             context.startActivity(confirm)
+            true
         } catch (e: Throwable) {
             Log.e(TAG, "failed to launch install confirmation", e)
-            Toast.makeText(
-                context.applicationContext,
-                "Could not open installer — please install from the downloaded APK.",
-                Toast.LENGTH_LONG,
-            ).show()
+            false
         }
     }
 
