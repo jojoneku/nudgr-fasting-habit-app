@@ -187,7 +187,11 @@ class CloudAiCoachService
   static const _routeTimeout = Duration(milliseconds: 2500);
 
   @override
-  Future<MessageRouteDecision?> routeMessage(String text) async {
+  Future<MessageRouteDecision?> routeMessage(
+    String text, {
+    List<String> accounts = const [],
+    List<String> categories = const [],
+  }) async {
     if (!_hasTransport) return null;
     final trimmed = text.trim();
     if (trimmed.isEmpty) return null;
@@ -198,7 +202,11 @@ class CloudAiCoachService
             headers: _headers,
             body: jsonEncode({
               'op': 'routeMessage',
-              'payload': {'text': trimmed},
+              'payload': {
+                'text': trimmed,
+                if (accounts.isNotEmpty) 'accounts': accounts,
+                if (categories.isNotEmpty) 'categories': categories,
+              },
             }),
           )
           .timeout(_routeTimeout);
@@ -214,7 +222,20 @@ class CloudAiCoachService
       final route = MessageRoute.fromWire(body['route']);
       if (route == null) return null;
       final confidence = (body['confidence'] as num?)?.toDouble() ?? 0.0;
-      return MessageRouteDecision(route: route, confidence: confidence);
+      String? readStr(String key) {
+        final v = body[key];
+        return v is String && v.trim().isNotEmpty ? v.trim() : null;
+      }
+
+      return MessageRouteDecision(
+        route: route,
+        confidence: confidence,
+        effort: readStr('effort'),
+        responseDepth: readStr('response_depth'),
+        suggestedAccount: readStr('suggested_account'),
+        suggestedCategory: readStr('suggested_category'),
+        suggestedType: readStr('suggested_type'),
+      );
     } catch (e) {
       debugPrint('CloudAiCoachService[routeMessage] error: $e');
       return null;
@@ -349,6 +370,7 @@ class CloudAiCoachService
     String? historical,
     List<AiTool> tools = const [],
     String? route,
+    Map<String, Object?>? turnHints,
   }) async* {
     // Advisor gates on the Cloud AI opt-in (unlike the classifier) — it's an
     // explicit conversational feature the user opted into.
@@ -366,6 +388,7 @@ class CloudAiCoachService
         historical: historical,
         tools: tools,
         route: route,
+        turnHints: turnHints,
       ),
     });
 
@@ -394,6 +417,7 @@ class CloudAiCoachService
     String? historical,
     List<AiTool> tools = const [],
     String? route,
+    Map<String, Object?>? turnHints,
   }) {
     final mime = context.imageMimeType ?? 'image/jpeg';
     final images = [for (final img in context.images) base64Encode(img)];
@@ -423,6 +447,7 @@ class CloudAiCoachService
       // The conversation's model route (Plan 065, phase 5). The Lambda reads it
       // only while ADVISOR_HAIKU_ROUTING is on; an older Lambda ignores it.
       if (route != null) 'route': route,
+      if (turnHints != null && turnHints.isNotEmpty) 'turn_hints': turnHints,
       if (tools.isNotEmpty) 'tools': [for (final t in tools) t.toRequestJson()],
       // This client asks again for a tool call the server's time budget cut
       // off mid-input, so the server may report it instead of ending the turn

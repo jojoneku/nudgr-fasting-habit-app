@@ -122,10 +122,18 @@ class _StubMessageRouter implements MessageRouter {
 
   MessageRouteDecision? decision;
   final List<String> seen = [];
+  List<String> lastAccounts = const [];
+  List<String> lastCategories = const [];
 
   @override
-  Future<MessageRouteDecision?> routeMessage(String text) async {
+  Future<MessageRouteDecision?> routeMessage(
+    String text, {
+    List<String> accounts = const [],
+    List<String> categories = const [],
+  }) async {
     seen.add(text);
+    lastAccounts = accounts;
+    lastCategories = categories;
     return decision;
   }
 }
@@ -229,6 +237,7 @@ void main() {
       historical: anyNamed('historical'),
       tools: anyNamed('tools'),
       route: anyNamed('route'),
+      turnHints: anyNamed('turnHints'),
     )).thenAnswer((inv) {
       routes.add(inv.namedArguments[#route] as String?);
       return advisorStreamOf(const AdvisorReply(text: 'Done.'));
@@ -668,14 +677,80 @@ void main() {
       p.dispose();
     });
 
-    test('mid-conversation message without digits skips decision router',
+    test('passes active accounts/categories and forwards turnHints to advisor',
         () async {
       final extractor = _ExtractorOnly(null);
       final ledger = await buildLedger(extractor);
-      stubAdvisorAndCaptureRoutes();
+      Map<String, Object?>? capturedHints;
+      when(advisor.adviseFinance(
+        messages: anyNamed('messages'),
+        context: anyNamed('context'),
+        profile: anyNamed('profile'),
+        historical: anyNamed('historical'),
+        tools: anyNamed('tools'),
+        route: anyNamed('route'),
+        turnHints: anyNamed('turnHints'),
+      )).thenAnswer((inv) {
+        capturedHints = inv.namedArguments[#turnHints] as Map<String, Object?>?;
+        return advisorStreamOf(const AdvisorReply(text: 'Breakdown ready.'));
+      });
+
       final router = _StubMessageRouter(const MessageRouteDecision(
         route: MessageRoute.advisorSonnet,
         confidence: 0.99,
+        effort: 'high',
+        responseDepth: 'detailed',
+        suggestedAccount: 'BPI Credit Card',
+        suggestedCategory: 'Food & Drinks',
+        suggestedType: 'outflow',
+      ));
+      final p = AiCoachPresenter(
+        stats: stats,
+        fasting: fasting,
+        treasury: treasury,
+        service: advisor,
+        ledger: ledger,
+        toolExecutor: _ImmediateExecutor(),
+        messageRouter: router,
+      )..openSession(AiCoachEntryPoint.financeAdvisor);
+
+      await p.send('can I afford 30k dining on BPI CC?');
+
+      expect(router.lastAccounts, containsAll(['GCash', 'BPI Credit Card']));
+      expect(router.lastCategories, contains('Food & Drinks'));
+      expect(capturedHints, {
+        'effort': 'high',
+        'response_depth': 'detailed',
+        'suggested_account': 'BPI Credit Card',
+        'suggested_category': 'Food & Drinks',
+        'suggested_type': 'outflow',
+      });
+      p.dispose();
+    });
+
+    test('thinking mode forces high effort even when decision picks low',
+        () async {
+      final extractor = _ExtractorOnly(null);
+      final ledger = await buildLedger(extractor);
+      Map<String, Object?>? capturedHints;
+      when(advisor.adviseFinance(
+        messages: anyNamed('messages'),
+        context: anyNamed('context'),
+        profile: anyNamed('profile'),
+        historical: anyNamed('historical'),
+        tools: anyNamed('tools'),
+        route: anyNamed('route'),
+        turnHints: anyNamed('turnHints'),
+      )).thenAnswer((inv) {
+        capturedHints = inv.namedArguments[#turnHints] as Map<String, Object?>?;
+        return advisorStreamOf(const AdvisorReply(text: 'Done.'));
+      });
+
+      final router = _StubMessageRouter(const MessageRouteDecision(
+        route: MessageRoute.advisorHaiku,
+        confidence: 0.99,
+        effort: 'low',
+        responseDepth: 'brief',
       ));
       final p = AiCoachPresenter(
         stats: stats,
@@ -686,13 +761,11 @@ void main() {
         messageRouter: router,
       )..openSession(AiCoachEntryPoint.financeAdvisor);
 
-      // Turn 1 queries the router (first turn of conversation).
+      p.toggleThinking();
       await p.send('what is my net worth?');
-      expect(router.seen, ['what is my net worth?']);
 
-      // Turn 2 has no digits and route is already set -> skips router.
-      await p.send('tell me more about dining');
-      expect(router.seen, ['what is my net worth?']);
+      expect(capturedHints?['effort'], 'high');
+      expect(capturedHints?['response_depth'], 'brief');
       p.dispose();
     });
   });

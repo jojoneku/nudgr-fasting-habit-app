@@ -785,6 +785,7 @@ class AiCoachPresenter extends ChangeNotifier with SafeNotifier {
     final ledger = _ledger;
     var promptShown = false;
     AdvisorRoute? decidedRoute;
+    Map<String, Object?>? turnHints;
 
     if (!bypassRouter &&
         images.isEmpty &&
@@ -792,29 +793,31 @@ class AiCoachPresenter extends ChangeNotifier with SafeNotifier {
       var routeToLedger = false;
       if (ledger != null && ledger.chatState.phase == ChatPhase.clarifying) {
         routeToLedger = true;
-      } else if (_isAdvisorOnlyToolRequest(trimmed, ledger)) {
-        routeToLedger = false;
       } else {
+        final advisorOnly = _isAdvisorOnlyToolRequest(trimmed, ledger);
         final router = _resolvedMessageRouter;
-        final isFirstAdvisorTurn = _currentConversation?.route == null &&
-            _messages.where((m) => m.role == AiChatRole.user).isEmpty;
         MessageRouteDecision? decision;
-        if (router != null &&
-            _shouldQueryDecisionRouter(trimmed,
-                isFirstAdvisorTurn: isFirstAdvisorTurn)) {
+        if (router != null) {
           _messages.add(AiChatMessage.user(trimmed));
           promptShown = true;
           _errorMessage = null;
           _isResponding = true;
           safeNotify();
-          decision = await router.routeMessage(trimmed);
+          decision = await router.routeMessage(
+            trimmed,
+            accounts: _activeAccountNames(ledger),
+            categories: _activeCategoryNames(ledger),
+          );
           if (isDisposed) return;
         }
         if (decision != null) {
           decidedRoute = decision.route.advisorRoute;
-          routeToLedger =
-              ledger != null && decision.route == MessageRoute.quickLog;
-        } else {
+          turnHints =
+              decision.toTurnHintsJson(forceHighEffort: _isThinkingEnabled);
+          routeToLedger = !advisorOnly &&
+              ledger != null &&
+              decision.route == MessageRoute.quickLog;
+        } else if (!advisorOnly) {
           routeToLedger = ledger != null &&
               (looksLikeExpenseLog(trimmed) ||
                   ledger.recognisesLoggableEntry(trimmed));
@@ -899,7 +902,12 @@ class AiCoachPresenter extends ChangeNotifier with SafeNotifier {
         _stopRequested = false;
         safeNotify();
         try {
-          await _runAdvisorTurn(cloud, context, decidedRoute: decidedRoute);
+          await _runAdvisorTurn(
+            cloud,
+            context,
+            decidedRoute: decidedRoute,
+            turnHints: turnHints,
+          );
         } finally {
           _advisorRunning = false;
           _cancelHop = null;
@@ -1049,6 +1057,7 @@ class AiCoachPresenter extends ChangeNotifier with SafeNotifier {
     AiCoachContext context, {
     List<AiChatMessage>? resumeFrom,
     AdvisorRoute? decidedRoute,
+    Map<String, Object?>? turnHints,
   }) async {
     _turnTraceId = context.traceId;
     final historical = context.financeHistoricalSummary();
@@ -1077,6 +1086,7 @@ class AiCoachPresenter extends ChangeNotifier with SafeNotifier {
         transcript: transcript,
         historical: historical,
         tools: tools,
+        turnHints: turnHints,
       );
       if (_turnOver || reply == null) return;
       final text = reply.text.isEmpty ? carried : reply.text;
@@ -1511,6 +1521,7 @@ class AiCoachPresenter extends ChangeNotifier with SafeNotifier {
     required List<AiChatMessage> transcript,
     required String historical,
     required List<AiTool> tools,
+    Map<String, Object?>? turnHints,
   }) async {
     for (var attempt = 1; attempt <= maxAdvisorAttempts; attempt++) {
       _advisorAttempt = attempt;
@@ -1535,6 +1546,7 @@ class AiCoachPresenter extends ChangeNotifier with SafeNotifier {
         transcript: transcript,
         historical: historical,
         tools: tools,
+        turnHints: turnHints,
       );
       clock.stop();
       if (_turnOver) return null;
@@ -1607,6 +1619,7 @@ class AiCoachPresenter extends ChangeNotifier with SafeNotifier {
     required List<AiChatMessage> transcript,
     required String historical,
     required List<AiTool> tools,
+    Map<String, Object?>? turnHints,
   }) async {
     final buffer = StringBuffer();
     AdvisorReply? finished;
@@ -1620,6 +1633,7 @@ class AiCoachPresenter extends ChangeNotifier with SafeNotifier {
         tools: tools,
         // Read on each hop, so an escalation takes effect on the next one.
         route: _currentConversation?.route?.wireName,
+        turnHints: turnHints,
       ));
 
       await for (final event in stream) {
@@ -2697,15 +2711,28 @@ class AiCoachPresenter extends ChangeNotifier with SafeNotifier {
     return cloud is MessageRouter ? cloud as MessageRouter : null;
   }
 
-  /// Only ask the semantic decision router when a message contains a digit
-  /// (potential quick-log vs number-trap) or starts a new advisor conversation
-  /// (where the same call also chooses Haiku vs Sonnet). Mid-conversation
-  /// messages without digits pay zero routing latency.
-  static bool _shouldQueryDecisionRouter(
-    String text, {
-    required bool isFirstAdvisorTurn,
-  }) =>
-      isFirstAdvisorTurn || RegExp(r'\d').hasMatch(text);
+  List<String> _activeAccountNames(LedgerPresenter? ledger) {
+    final names = <String>{
+      ...(_safeValue(
+            () => ledger?.accounts.where((a) => a.isActive).map((a) => a.name),
+          ) ??
+          const <String>[]),
+      ...(_safeValue(
+            () =>
+                _treasury?.accounts.where((a) => a.isActive).map((a) => a.name),
+          ) ??
+          const <String>[]),
+    };
+    return names.where((n) => n.trim().isNotEmpty).toList(growable: false);
+  }
+
+  List<String> _activeCategoryNames(LedgerPresenter? ledger) {
+    final names = <String>{
+      ...(_safeValue(() => ledger?.categories.map((c) => c.name)) ??
+          const <String>[]),
+    };
+    return names.where((n) => n.trim().isNotEmpty).toList(growable: false);
+  }
 
   /// True when [text] matches a local advisor-only tool pattern or live bill,
   /// receivable, or credit-account settlement that must stay with Nudgy.

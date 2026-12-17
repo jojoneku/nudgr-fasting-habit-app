@@ -209,3 +209,113 @@ def test_daily_route_limit_falls_back_cleanly(monkeypatch):
     second = lf.lambda_handler(_event({"text": "top 5 expenses"}), None)
     assert json.loads(first["body"])["enabled"] is True
     assert json.loads(second["body"]) == {"enabled": False, "reason": "limit_exceeded"}
+
+
+def test_route_message_returns_effort_depth_and_confident_entity_matches(monkeypatch):
+    monkeypatch.setattr(lf, "_GEMINI_DECISION_ENABLED", True)
+    monkeypatch.setattr(lf, "_GEMINI_API_KEY", "test-key")
+    seen_questions = {}
+
+    def _fake_urlopen(req, timeout=None):
+        sent = json.loads(req.data.decode("utf-8"))
+        seen_questions.update(sent["questions"])
+        return _FakeHttpResponse({
+            "answers": {
+                "route": {"choice": "advisor_sonnet", "confidence": 0.98},
+                "effort": {"choice": "high", "confidence": 0.91},
+                "response_depth": {"choice": "detailed", "confidence": 0.88},
+                "flow_type": {"choice": "outflow", "confidence": 0.93},
+                "account": {"choice": "a1", "confidence": 0.96},
+                "category": {"choice": "c0", "confidence": 0.92},
+            }
+        })
+
+    monkeypatch.setattr(lf.urllib.request, "urlopen", _fake_urlopen)
+
+    resp = lf.lambda_handler(_event({
+        "text": "can I afford a 30k dining splurge on BPI CC?",
+        "accounts": ["GCash", "BPI Credit Card"],
+        "categories": ["Food & Drinks", "Bills"],
+    }), None)
+    assert resp["statusCode"] == 200
+    body = json.loads(resp["body"])
+    assert body["enabled"] is True
+    assert body["route"] == "advisor_sonnet"
+    assert body["effort"] == "high"
+    assert body["response_depth"] == "detailed"
+    assert body["suggested_account"] == "BPI Credit Card"
+    assert body["suggested_category"] == "Food & Drinks"
+    assert body["suggested_type"] == "outflow"
+    assert "account" in seen_questions
+    assert "category" in seen_questions
+    assert "none" in seen_questions["account"]["criteria"]
+    assert "none" in seen_questions["category"]["criteria"]
+
+
+def test_route_message_omits_low_confidence_hints_and_none_choices(monkeypatch):
+    monkeypatch.setattr(lf, "_GEMINI_DECISION_ENABLED", True)
+    monkeypatch.setattr(lf, "_GEMINI_API_KEY", "test-key")
+
+    def _fake_urlopen(req, timeout=None):
+        return _FakeHttpResponse({
+            "answers": {
+                "route": {"choice": "advisor_haiku", "confidence": 0.97},
+                "effort": {"choice": "high", "confidence": 0.55},  # < 0.70 -> medium
+                "response_depth": {"choice": "brief", "confidence": 0.60},  # < 0.75 -> omitted
+                "flow_type": {"choice": "none", "confidence": 0.99},
+                "account": {"choice": "a0", "confidence": 0.72},  # < 0.85 -> omitted
+                "category": {"choice": "none", "confidence": 0.95},
+            }
+        })
+
+    monkeypatch.setattr(lf.urllib.request, "urlopen", _fake_urlopen)
+
+    resp = lf.lambda_handler(_event({
+        "text": "what is my net worth?",
+        "accounts": ["GCash"],
+        "categories": ["Food & Drinks"],
+    }), None)
+    body = json.loads(resp["body"])
+    assert body["route"] == "advisor_haiku"
+    assert body["effort"] == "medium"
+    assert "response_depth" not in body
+    assert "suggested_account" not in body
+    assert "suggested_category" not in body
+    assert "suggested_type" not in body
+
+
+def test_advisor_turn_hints_stay_cache_safe_and_set_effort(monkeypatch):
+    # System prompt must remain byte-identical with or without turn_hints.
+    base_payload = {
+        "messages": [{"role": "user", "text": "can I afford 30k dining on BPI CC?"}],
+        "context": {"summary": "Cash: 50,000"},
+    }
+    hinted_payload = {
+        **base_payload,
+        "turn_hints": {
+            "effort": "high",
+            "response_depth": "detailed",
+            "suggested_account": "BPI Credit Card",
+            "suggested_category": "Food & Drinks",
+            "suggested_type": "outflow",
+        },
+    }
+    req_base, err1 = lf._build_advisor_request(base_payload)
+    req_hinted, err2 = lf._build_advisor_request(hinted_payload)
+    assert err1 is None and err2 is None
+    assert req_base["system"] == req_hinted["system"]
+
+    # Hints live inside the reminder block on the user turn and are stripped on replay.
+    last_blocks = req_hinted["messages"][-1]["content"]
+    reminder = last_blocks[-1]["text"]
+    assert "STYLE:" in reminder
+    assert "account='BPI Credit Card'" in reminder
+    assert "category='Food & Drinks'" in reminder
+    assert "type='outflow'" in reminder
+    assert lf._without_briefing(last_blocks) == last_blocks[:-1]
+
+    # _advisor_effort honors valid values and falls back on invalid ones.
+    assert lf._advisor_effort(hinted_payload) == "high"
+    assert lf._advisor_effort({"turn_hints": {"effort": "max"}}) == lf._ADVISOR_EFFORT
+    assert lf._advisor_effort(base_payload) == lf._ADVISOR_EFFORT
+

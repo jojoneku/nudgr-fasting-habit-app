@@ -550,6 +550,14 @@ _ROUTE_DAILY_LIMIT = 500
 _route_counts = {"day": None, "users": {}}
 
 _VALID_ROUTES = ("quick_log", "advisor_haiku", "advisor_sonnet")
+_VALID_EFFORTS = ("low", "medium", "high")
+_VALID_DEPTHS = ("brief", "detailed")
+_VALID_FLOW_TYPES = ("outflow", "inflow", "transfer")
+_MAX_ENTITY_CHOICES = 50
+_MAX_ENTITY_NAME_LEN = 60
+_ENTITY_CONFIDENCE_MIN = 0.85
+_EFFORT_CONFIDENCE_MIN = 0.70
+_DEPTH_CONFIDENCE_MIN = 0.75
 
 _ROUTE_MESSAGE_QUESTIONS = {
     "route": {
@@ -578,8 +586,136 @@ _ROUTE_MESSAGE_QUESTIONS = {
                 "advisor tool actions (installments, budgets, set-asides, bill setup, edits)."
             ),
         },
-    }
+    },
+    "effort": {
+        "type": "choice",
+        "instructions": (
+            "How much reasoning effort does Nudgy need to answer this message well?"
+        ),
+        "criteria": {
+            "low": (
+                "Simple single-figure lookup, quick confirmation, simple expense log, "
+                "or short factual check."
+            ),
+            "medium": (
+                "Standard financial question, multi-item check, bill/budget action, "
+                "or straightforward comparison."
+            ),
+            "high": (
+                "Deep financial analysis, affordability calculation, debt/savings "
+                "strategy, multi-month diagnostic, or open-ended planning."
+            ),
+        },
+    },
+    "response_depth": {
+        "type": "choice",
+        "instructions": (
+            "How detailed should Nudgy's reply be for this user message?"
+        ),
+        "criteria": {
+            "brief": (
+                "User wants a quick, concise answer (1-4 sentences or a tight list) "
+                "for a straightforward check or action."
+            ),
+            "detailed": (
+                "User wants a structured breakdown, walkthrough, comparison, or "
+                "actionable plan with arithmetic."
+            ),
+        },
+    },
+    "flow_type": {
+        "type": "choice",
+        "instructions": (
+            "If this message refers to logging or querying a specific transaction "
+            "direction, pick the flow type; otherwise pick none."
+        ),
+        "criteria": {
+            "outflow": "Spending, expense, purchase, or bill payment.",
+            "inflow": "Income, salary, refund, or money received.",
+            "transfer": "Moving money between the user's own accounts or paying a credit card from a bank/wallet.",
+            "none": "No specific transaction flow type applies or it is ambiguous.",
+        },
+    },
 }
+
+
+def _clean_entity_name(value):
+    """Sanitize a single account/category name for safe prompt/criteria use."""
+    if not isinstance(value, str):
+        return ""
+    cleaned = re.sub(r"[\r\n\t]+", " ", value).strip()
+    return cleaned[:_MAX_ENTITY_NAME_LEN]
+
+
+def _clean_entity_list(raw):
+    """Deduplicated, sanitized list of up to _MAX_ENTITY_CHOICES names."""
+    if not isinstance(raw, list):
+        return []
+    seen = set()
+    out = []
+    for item in raw:
+        name = _clean_entity_name(item)
+        if not name or name.lower() == "none":
+            continue
+        key = name.lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(name)
+        if len(out) >= _MAX_ENTITY_CHOICES:
+            break
+    return out
+
+
+def _build_route_questions(accounts, categories):
+    """Build the single-pass Gemini Decision questions map for `routeMessage`."""
+    questions = copy.deepcopy(_ROUTE_MESSAGE_QUESTIONS)
+    if accounts:
+        criteria = {
+            f"a{i}": f"Matches the user's account '{name}'."
+            for i, name in enumerate(accounts)
+        }
+        criteria["none"] = "No specific account is mentioned or clearly implied."
+        questions["account"] = {
+            "type": "choice",
+            "instructions": (
+                "If the user message explicitly mentions or clearly refers to one "
+                "of the user's accounts (including abbreviations like 'cc', 'bpi', "
+                "'gcash'), pick it; otherwise pick none."
+            ),
+            "criteria": criteria,
+        }
+    if categories:
+        criteria = {
+            f"c{i}": f"Matches the user's category '{name}'."
+            for i, name in enumerate(categories)
+        }
+        criteria["none"] = "No specific spending/income category applies or it is ambiguous."
+        questions["category"] = {
+            "type": "choice",
+            "instructions": (
+                "If the user message clearly maps to one of the user's finance "
+                "categories (including merchants/slang like 'mcdo' -> Food/Dining, "
+                "'grab'/'angkas' -> Transport, 'meralco' -> Bills/Utilities), pick "
+                "the best match; otherwise pick none."
+            ),
+            "criteria": criteria,
+        }
+    return questions
+
+
+def _extract_choice(answers, key):
+    """Return `(choice, confidence)` from one entry in a Decisions API `answers` dict."""
+    ans = answers.get(key) if isinstance(answers.get(key), dict) else {}
+    probs = ans.get("probabilities") if isinstance(ans.get("probabilities"), dict) else {}
+    choice = ans.get("choice")
+    if not choice and probs:
+        choice = max(probs, key=lambda k: probs[k])
+    try:
+        confidence = float(ans.get("confidence", probs.get(choice, 0.0)))
+    except (TypeError, ValueError):
+        confidence = 0.0
+    return choice, confidence
 
 
 def _route_allowed(user_id):
@@ -657,35 +793,91 @@ def _route_message(payload, user_id):
         print(f"route_message limit_exceeded user={user_id}")
         return _resp(200, {"enabled": False, "reason": "limit_exceeded"})
 
-    answers, latency_ms = _call_gemini_decision(text, _ROUTE_MESSAGE_QUESTIONS)
+    accounts = _clean_entity_list(payload.get("accounts"))
+    categories = _clean_entity_list(payload.get("categories"))
+    questions = _build_route_questions(accounts, categories)
+
+    answers, latency_ms = _call_gemini_decision(text, questions)
     if answers is None:
         return _resp(200, {"enabled": False, "reason": "upstream_error"})
 
-    ans = answers.get("route") if isinstance(answers.get("route"), dict) else {}
-    probs = ans.get("probabilities") if isinstance(ans.get("probabilities"), dict) else {}
-    raw_choice = ans.get("choice")
-    if not raw_choice and probs:
-        raw_choice = max(probs, key=lambda k: probs[k])
-    try:
-        confidence = float(ans.get("confidence", probs.get(raw_choice, 0.0)))
-    except (TypeError, ValueError):
-        confidence = 0.0
-
+    raw_choice, confidence = _extract_choice(answers, "route")
     route = _apply_route_safety(raw_choice, confidence)
+
+    effort_choice, effort_conf = _extract_choice(answers, "effort")
+    effort = (
+        effort_choice
+        if effort_choice in _VALID_EFFORTS and effort_conf >= _EFFORT_CONFIDENCE_MIN
+        else "medium"
+    )
+
+    depth_choice, depth_conf = _extract_choice(answers, "response_depth")
+    response_depth = (
+        depth_choice
+        if depth_choice in _VALID_DEPTHS and depth_conf >= _DEPTH_CONFIDENCE_MIN
+        else None
+    )
+
+    flow_choice, flow_conf = _extract_choice(answers, "flow_type")
+    suggested_type = (
+        flow_choice
+        if flow_choice in _VALID_FLOW_TYPES and flow_conf >= _ENTITY_CONFIDENCE_MIN
+        else None
+    )
+
+    suggested_account = None
+    if accounts:
+        acc_choice, acc_conf = _extract_choice(answers, "account")
+        if (isinstance(acc_choice, str) and acc_choice.startswith("a")
+                and acc_conf >= _ENTITY_CONFIDENCE_MIN):
+            try:
+                idx = int(acc_choice[1:])
+                if 0 <= idx < len(accounts):
+                    suggested_account = accounts[idx]
+            except ValueError:
+                pass
+
+    suggested_category = None
+    if categories:
+        cat_choice, cat_conf = _extract_choice(answers, "category")
+        if (isinstance(cat_choice, str) and cat_choice.startswith("c")
+                and cat_conf >= _ENTITY_CONFIDENCE_MIN):
+            try:
+                idx = int(cat_choice[1:])
+                if 0 <= idx < len(categories):
+                    suggested_category = categories[idx]
+            except ValueError:
+                pass
+
     print(json.dumps({
         "event": "route_message",
         "user": user_id if _USER_ID_RE.fullmatch(user_id or "") else None,
         "route": route,
         "raw_route": raw_choice if raw_choice in _VALID_ROUTES else "other",
         "confidence": round(confidence, 4),
+        "effort": effort,
+        "response_depth": response_depth,
+        "matched_account": suggested_account is not None,
+        "matched_category": suggested_category is not None,
+        "matched_type": suggested_type,
         "latency_ms": latency_ms,
     }, separators=(",", ":")))
-    return _resp(200, {
+    body = {
         "enabled": True,
         "route": route,
         "confidence": round(confidence, 4),
+        "effort": effort,
         "latency_ms": latency_ms,
-    })
+    }
+    if response_depth is not None:
+        body["response_depth"] = response_depth
+    if suggested_account is not None:
+        body["suggested_account"] = suggested_account
+    if suggested_category is not None:
+        body["suggested_category"] = suggested_category
+    if suggested_type is not None:
+        body["suggested_type"] = suggested_type
+    return _resp(200, body)
 
 
 # ── Food ops ───────────────────────────────────────────────────────────────────
@@ -2031,11 +2223,45 @@ def _briefing_text(sections):
     )
 
 
-def _reminder_block():
-    """The reminder that closes the user turn that opened this turn."""
-    return {"type": "text", "text": (
-        _REMINDER_OPEN + "\n" + _BRIEFING_REMINDER + "\n" + _REMINDER_CLOSE
-    )}
+def _reminder_block(turn_hints=None):
+    """The reminder that closes the user turn that opened this turn.
+
+    Optional `turn_hints` (from `op=routeMessage`) appends cache-safe per-turn
+    style and entity-matching hints inside the same reminder block, which
+    `_without_briefing` strips from replayed history so neither history nor
+    the cached system prefix is mutated.
+    """
+    lines = [_REMINDER_OPEN, _BRIEFING_REMINDER]
+    if isinstance(turn_hints, dict):
+        depth = turn_hints.get("response_depth")
+        if depth == "brief":
+            lines.append(
+                "STYLE: Keep this reply concise (2-4 sentences or a tight bullet "
+                "list) — the user asked a quick question."
+            )
+        elif depth == "detailed":
+            lines.append(
+                "STYLE: Give a structured, thorough breakdown with clear sections "
+                "and arithmetic — the user asked for deeper analysis."
+            )
+        match_parts = []
+        acc = _clean_entity_name(turn_hints.get("suggested_account"))
+        cat = _clean_entity_name(turn_hints.get("suggested_category"))
+        flow = turn_hints.get("suggested_type")
+        if acc:
+            match_parts.append(f"account='{acc}'")
+        if cat:
+            match_parts.append(f"category='{cat}'")
+        if flow in _VALID_FLOW_TYPES:
+            match_parts.append(f"type='{flow}'")
+        if match_parts:
+            lines.append(
+                "LIKELY ENTITY MATCH (classifier hint from the user's active list; "
+                "verify against the snapshot/tools before using): "
+                + ", ".join(match_parts)
+            )
+    lines.append(_REMINDER_CLOSE)
+    return {"type": "text", "text": "\n".join(lines)}
 
 
 def _split_today(summary):
@@ -2244,7 +2470,7 @@ def _build_advisor_request(payload):
     tools = tools if isinstance(tools, list) and tools else None
 
     # After the images, which replace the last user turn's content.
-    _attach_reminder(bedrock_messages, _reminder_block())
+    _attach_reminder(bedrock_messages, _reminder_block(payload.get("turn_hints")))
 
     return {
         "system": _cached_system(_ADVISOR_SYSTEM_PREFIX, system_context),
@@ -2809,6 +3035,19 @@ def _advisor_route(payload):
     return route if route in ("haiku", "sonnet") else "other"
 
 
+def _advisor_effort(payload):
+    """Per-turn reasoning effort for `adviseFinance` (`low`/`medium`/`high`).
+
+    Accepts an allow-listed hint from `payload.turn_hints.effort` (or
+    `payload.effort`), falling back to `_ADVISOR_EFFORT` when absent or invalid.
+    """
+    hints = payload.get("turn_hints")
+    raw = hints.get("effort") if isinstance(hints, dict) else None
+    if raw is None:
+        raw = payload.get("effort")
+    return raw if raw in _VALID_EFFORTS else _ADVISOR_EFFORT
+
+
 def _advisor_model_id(payload):
     """The model this advisor request runs on.
 
@@ -2873,6 +3112,7 @@ def _advise_finance(payload, user_id=None, usage_count=None):
 
     tools = request["tools"]
     model_id = _advisor_model_id(payload)
+    effort = _advisor_effort(payload)
     started = time.monotonic()
     try:
         raw = _invoke_advisor(_bedrock.invoke_model, {
@@ -2881,7 +3121,7 @@ def _advise_finance(payload, user_id=None, usage_count=None):
             "system": request["system"],
             "messages": request["messages"],
             **({"tools": tools} if tools else {}),
-            **_generation_params(model_id, _ADVISOR_EFFORT),
+            **_generation_params(model_id, effort),
         }, model_id)
         result = json.loads(raw["body"].read())
         elapsed_ms = int((time.monotonic() - started) * 1000)
@@ -2946,6 +3186,7 @@ def advise_finance_stream(payload, request, user_id=None, usage_count=None):
     """
     tools = request["tools"]
     model_id = _advisor_model_id(payload)
+    effort = _advisor_effort(payload)
     started = time.monotonic()
     ttft_ms = None
 
@@ -2965,7 +3206,7 @@ def advise_finance_stream(payload, request, user_id=None, usage_count=None):
             "system": request["system"],
             "messages": request["messages"],
             **({"tools": tools} if tools else {}),
-            **_generation_params(model_id, _ADVISOR_EFFORT),
+            **_generation_params(model_id, effort),
         }, model_id)
 
         # A `thinking` block (Sonnet 5.5's notes between tool calls) is stored by

@@ -112,6 +112,7 @@ abstract class AiCoachService {
     String? historical,
     List<AiTool> tools = const [],
     String? route,
+    Map<String, Object?>? turnHints,
   });
 
   /// Attempt to parse [description] as a food log entry.
