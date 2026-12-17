@@ -23,6 +23,7 @@ import '../models/food_search_candidate.dart';
 import '../utils/finance_classifier_parser.dart';
 import 'advisor_telemetry.dart';
 import 'ai_coach_service.dart';
+import 'message_router.dart';
 import '../utils/finance_entry_extraction.dart';
 
 /// Message for a transport-level failure — the request never came back with a
@@ -47,7 +48,8 @@ String _unreachableMessage(String subject) => kIsWeb
 /// [tokenProvider] must return the current Supabase JWT (may be null when
 /// signed out). The API Gateway JWT authorizer rejects unauthenticated calls
 /// with 401, so all ops become no-ops when the token is absent.
-class CloudAiCoachService implements AiCoachService, AdvisorTelemetry {
+class CloudAiCoachService
+    implements AiCoachService, AdvisorTelemetry, MessageRouter {
   static const _endpoint = String.fromEnvironment('AI_COACH_ENDPOINT');
 
   /// The streaming advisor's own endpoint — a Lambda Function URL, not a route
@@ -177,6 +179,45 @@ class CloudAiCoachService implements AiCoachService, AdvisorTelemetry {
       return 'HTTP ${response.statusCode}: $body';
     } catch (e) {
       return 'error: $e';
+    }
+  }
+
+  /// Transport timeout for `op=routeMessage`. Kept tight so semantic routing
+  /// never stalls chat; on timeout the caller falls back to its local router.
+  static const _routeTimeout = Duration(milliseconds: 2500);
+
+  @override
+  Future<MessageRouteDecision?> routeMessage(String text) async {
+    if (!_hasTransport) return null;
+    final trimmed = text.trim();
+    if (trimmed.isEmpty) return null;
+    try {
+      final response = await http
+          .post(
+            Uri.parse(_endpoint),
+            headers: _headers,
+            body: jsonEncode({
+              'op': 'routeMessage',
+              'payload': {'text': trimmed},
+            }),
+          )
+          .timeout(_routeTimeout);
+      if (response.statusCode != 200) {
+        debugPrint(
+            'CloudAiCoachService[routeMessage] HTTP ${response.statusCode}');
+        return null;
+      }
+      final body = jsonDecode(response.body);
+      if (body is! Map<String, dynamic> || body['enabled'] != true) {
+        return null;
+      }
+      final route = MessageRoute.fromWire(body['route']);
+      if (route == null) return null;
+      final confidence = (body['confidence'] as num?)?.toDouble() ?? 0.0;
+      return MessageRouteDecision(route: route, confidence: confidence);
+    } catch (e) {
+      debugPrint('CloudAiCoachService[routeMessage] error: $e');
+      return null;
     }
   }
 

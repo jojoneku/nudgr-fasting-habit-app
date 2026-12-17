@@ -22,6 +22,7 @@ import 'package:intermittent_fasting/presenters/ledger_presenter.dart';
 import 'package:intermittent_fasting/services/ai_coach_service.dart';
 import 'package:intermittent_fasting/services/image_compressor.dart';
 import 'package:intermittent_fasting/services/local_storage_service.dart';
+import 'package:intermittent_fasting/services/message_router.dart';
 import 'package:intermittent_fasting/utils/finance_entry_extraction.dart';
 import 'package:mockito/mockito.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -115,6 +116,19 @@ ExtractedEntry _entry(double amount, String description) => ExtractedEntry(
         descriptionIsClean: true,
       ),
     );
+
+class _StubMessageRouter implements MessageRouter {
+  _StubMessageRouter(this.decision);
+
+  MessageRouteDecision? decision;
+  final List<String> seen = [];
+
+  @override
+  Future<MessageRouteDecision?> routeMessage(String text) async {
+    seen.add(text);
+    return decision;
+  }
+}
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -541,6 +555,144 @@ void main() {
           prompt: 'What do you make of this? Break down the key numbers.',
         ),
       ]);
+      p.dispose();
+    });
+
+    test(
+        'decision router prevents number-trap message from hijacking to ledger',
+        () async {
+      final extractor = _ExtractorOnly(
+        ExtractionResult(entries: [_entry(45000, 'Should Not Run')]),
+      );
+      final ledger = await buildLedger(extractor);
+      final routes = stubAdvisorAndCaptureRoutes();
+      final router = _StubMessageRouter(const MessageRouteDecision(
+        route: MessageRoute.advisorSonnet,
+        confidence: 0.99,
+      ));
+
+      final p = AiCoachPresenter(
+        stats: stats,
+        fasting: fasting,
+        service: advisor,
+        ledger: ledger,
+        toolExecutor: _ImmediateExecutor(),
+        messageRouter: router,
+      )..openSession(AiCoachEntryPoint.financeAdvisor);
+
+      await p.send('my salary is 45000');
+
+      expect(router.seen, ['my salary is 45000']);
+      expect(extractor.messages, isEmpty);
+      expect(routes, ['sonnet']);
+      expect(p.messages.last.text, 'Done.');
+      p.dispose();
+    });
+
+    test('decision router sends advisor_haiku lookups to Nudgy on haiku',
+        () async {
+      final extractor = _ExtractorOnly(
+        ExtractionResult(entries: [_entry(5, 'Should Not Run')]),
+      );
+      final ledger = await buildLedger(extractor);
+      final routes = stubAdvisorAndCaptureRoutes();
+      final router = _StubMessageRouter(const MessageRouteDecision(
+        route: MessageRoute.advisorHaiku,
+        confidence: 0.99,
+      ));
+
+      final p = AiCoachPresenter(
+        stats: stats,
+        fasting: fasting,
+        service: advisor,
+        ledger: ledger,
+        toolExecutor: _ImmediateExecutor(),
+        messageRouter: router,
+      )..openSession(AiCoachEntryPoint.financeAdvisor);
+
+      await p.send('top 5 expenses');
+
+      expect(extractor.messages, isEmpty);
+      expect(routes, ['haiku']);
+      p.dispose();
+    });
+
+    test('decision router routes Taglish quick_log straight to ledger',
+        () async {
+      final extractor = _ExtractorOnly(
+        ExtractionResult(entries: [_entry(350, 'Ramen')]),
+      );
+      final ledger = await buildLedger(extractor);
+      final routes = stubAdvisorAndCaptureRoutes();
+      final router = _StubMessageRouter(const MessageRouteDecision(
+        route: MessageRoute.quickLog,
+        confidence: 0.99,
+      ));
+      final p = AiCoachPresenter(
+        stats: stats,
+        fasting: fasting,
+        service: advisor,
+        ledger: ledger,
+        toolExecutor: _ImmediateExecutor(),
+        messageRouter: router,
+      )..openSession(AiCoachEntryPoint.financeAdvisor);
+
+      await p.send('bumili ako ng 350 ramen sa gcash');
+
+      expect(router.seen, ['bumili ako ng 350 ramen sa gcash']);
+      expect(extractor.messages, ['bumili ako ng 350 ramen sa gcash']);
+      expect(routes, isEmpty);
+      p.dispose();
+    });
+
+    test('null decision falls back to local regex router without error',
+        () async {
+      final extractor = _ExtractorOnly(
+        ExtractionResult(entries: [_entry(120, 'Coffee')]),
+      );
+      final ledger = await buildLedger(extractor);
+      final router = _StubMessageRouter(null);
+      final p = AiCoachPresenter(
+        stats: stats,
+        fasting: fasting,
+        service: advisor,
+        ledger: ledger,
+        toolExecutor: _ImmediateExecutor(),
+        messageRouter: router,
+      )..openSession(AiCoachEntryPoint.financeAdvisor);
+
+      await p.send('coffee 120');
+
+      expect(router.seen, ['coffee 120']);
+      expect(extractor.messages, ['coffee 120']);
+      p.dispose();
+    });
+
+    test('mid-conversation message without digits skips decision router',
+        () async {
+      final extractor = _ExtractorOnly(null);
+      final ledger = await buildLedger(extractor);
+      stubAdvisorAndCaptureRoutes();
+      final router = _StubMessageRouter(const MessageRouteDecision(
+        route: MessageRoute.advisorSonnet,
+        confidence: 0.99,
+      ));
+      final p = AiCoachPresenter(
+        stats: stats,
+        fasting: fasting,
+        service: advisor,
+        ledger: ledger,
+        toolExecutor: _ImmediateExecutor(),
+        messageRouter: router,
+      )..openSession(AiCoachEntryPoint.financeAdvisor);
+
+      // Turn 1 queries the router (first turn of conversation).
+      await p.send('what is my net worth?');
+      expect(router.seen, ['what is my net worth?']);
+
+      // Turn 2 has no digits and route is already set -> skips router.
+      await p.send('tell me more about dining');
+      expect(router.seen, ['what is my net worth?']);
       p.dispose();
     });
   });
