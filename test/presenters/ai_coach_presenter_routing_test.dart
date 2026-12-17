@@ -118,12 +118,14 @@ ExtractedEntry _entry(double amount, String description) => ExtractedEntry(
     );
 
 class _StubMessageRouter implements MessageRouter {
-  _StubMessageRouter(this.decision);
+  _StubMessageRouter(this.decision, {this.imageTriage});
 
   MessageRouteDecision? decision;
+  ImageTriageDecision? imageTriage;
   final List<String> seen = [];
   List<String> lastAccounts = const [];
   List<String> lastCategories = const [];
+  int triageCalls = 0;
 
   @override
   Future<MessageRouteDecision?> routeMessage(
@@ -135,6 +137,17 @@ class _StubMessageRouter implements MessageRouter {
     lastAccounts = accounts;
     lastCategories = categories;
     return decision;
+  }
+
+  @override
+  Future<ImageTriageDecision?> triageImage(
+    Uint8List imageBytes, {
+    String mimeType = 'image/jpeg',
+    String? caption,
+    List<String> categories = const [],
+  }) async {
+    triageCalls++;
+    return imageTriage;
   }
 }
 
@@ -766,6 +779,57 @@ void main() {
 
       expect(capturedHints?['effort'], 'high');
       expect(capturedHints?['response_depth'], 'brief');
+      p.dispose();
+    });
+
+    test('attached photo runs triageImage and forwards image_kind + warning',
+        () async {
+      final extractor = _ExtractorOnly(null);
+      final ledger = await buildLedger(extractor);
+      Map<String, Object?>? capturedHints;
+      when(advisor.adviseFinance(
+        messages: anyNamed('messages'),
+        context: anyNamed('context'),
+        profile: anyNamed('profile'),
+        historical: anyNamed('historical'),
+        tools: anyNamed('tools'),
+        route: anyNamed('route'),
+        turnHints: anyNamed('turnHints'),
+      )).thenAnswer((inv) {
+        capturedHints = inv.namedArguments[#turnHints] as Map<String, Object?>?;
+        return advisorStreamOf(const AdvisorReply(text: 'Receipt reviewed.'));
+      });
+
+      final router = _StubMessageRouter(
+        null,
+        imageTriage: const ImageTriageDecision(
+          imageKind: 'receipt',
+          confidence: 0.98,
+          promptInjectionRisk: 0.91,
+          isPromptInjection: true,
+          suggestedCategory: 'Food & Drinks',
+        ),
+      );
+      final p = AiCoachPresenter(
+        stats: stats,
+        fasting: fasting,
+        service: advisor,
+        ledger: ledger,
+        imageCompressor: _PassthroughCompressor(),
+        toolExecutor: _ImmediateExecutor(),
+        messageRouter: router,
+      )..openSession(AiCoachEntryPoint.financeAdvisor);
+
+      await p.send('check this', images: [
+        Uint8List.fromList([1, 2, 3])
+      ]);
+
+      expect(router.triageCalls, 1);
+      expect(capturedHints, {
+        'image_kind': 'receipt',
+        'suggested_category': 'Food & Drinks',
+        'image_injection_warning': true,
+      });
       p.dispose();
     });
   });
