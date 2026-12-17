@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import '../models/advisor_route.dart';
 
 /// Semantic route returned by the backend `op=routeMessage` decision endpoint
@@ -70,6 +72,31 @@ class MessageRouteDecision {
   }
 }
 
+/// One multimodal photo triage decision from `op=triageImage`.
+class ImageTriageDecision {
+  /// `'receipt'`, `'bill_or_statement'`, `'credit_offer'`, `'food_plate'`, or `'other'`.
+  final String imageKind;
+  final double confidence;
+  final double promptInjectionRisk;
+  final bool isPromptInjection;
+  final String? suggestedCategory;
+
+  const ImageTriageDecision({
+    required this.imageKind,
+    required this.confidence,
+    required this.promptInjectionRisk,
+    required this.isPromptInjection,
+    this.suggestedCategory,
+  });
+
+  Map<String, Object?> toTurnHintsJson({bool forceHighEffort = false}) => {
+        if (forceHighEffort) 'effort': 'high',
+        if (imageKind != 'other') 'image_kind': imageKind,
+        if (suggestedCategory != null) 'suggested_category': suggestedCategory,
+        if (isPromptInjection) 'image_injection_warning': true,
+      };
+}
+
 /// Optional semantic message router backed by the Gemini Decisions API.
 ///
 /// Implementations must never throw and must return `null` whenever the
@@ -81,4 +108,14 @@ abstract class MessageRouter {
     List<String> accounts = const [],
     List<String> categories = const [],
   });
+
+  /// Multimodal photo triage + prompt-injection screening (`op=triageImage`).
+  /// Returns `null` when disabled, offline, or timed out.
+  Future<ImageTriageDecision?> triageImage(
+    Uint8List imageBytes, {
+    String mimeType = 'image/jpeg',
+    String? caption,
+    List<String> categories = const [],
+  }) async =>
+      null;
 }

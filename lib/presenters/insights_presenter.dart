@@ -107,8 +107,10 @@ class InsightsPresenter extends ChangeNotifier with SafeNotifier {
       'You are a warm, practical personal coach. Given this status digest, '
       'write a 2-3 sentence morning check-in in plain, everyday language: one '
       'observation about a recent trend or change, then one concrete thing to '
-      'focus on today. Sound natural and encouraging — no game, RPG, or '
-      'military framing, no preamble.';
+      'focus on today. Only comment on domains present in the digest — never '
+      'mention or nag about absent/unused areas (like food or weight if they '
+      'are not in the digest). Sound natural and encouraging — no game, RPG, '
+      'or military framing, no preamble.';
 
   static const String _kNudgeInstruction =
       'You are a warm, practical personal coach. Rewrite the following '
@@ -520,8 +522,13 @@ class InsightsPresenter extends ChangeNotifier with SafeNotifier {
     int? daysSinceWeight;
     final latest = n?.latestWeight;
     if (latest != null) {
-      latestWeightKg = latest.weightKg;
-      daysSinceWeight = _daysBetween(latest.loggedAt, now);
+      final days = _daysBetween(latest.loggedAt, now);
+      // Past 30 days without a weigh-in, treat body tracking as dormant so the
+      // morning brief focuses on domains the user is actually using.
+      if (days <= 30) {
+        latestWeightKg = latest.weightKg;
+        daysSinceWeight = days;
+      }
     }
 
     int? steps7dAvg;
@@ -533,23 +540,28 @@ class InsightsPresenter extends ChangeNotifier with SafeNotifier {
       }
     }
 
-    final historyEmpty = n == null || n.history.isEmpty;
+    // Drop the entire nutrition section when the user hasn't logged any food
+    // in the last 7 days — otherwise the digest sends `todayCalories: 0` +
+    // `logStreak: 0` and the daily brief nags about food every morning.
+    final nutritionActive = n != null &&
+        (n.todayCalories > 0 || n.loggingConsistency7d > 0 || n.logStreak > 0);
+    final historyEmpty = !nutritionActive || n.history.isEmpty;
 
     return InsightSnapshotInputs(
       // Fasting
       isFasting: _fasting.isFasting,
       fastingStreak: _fasting.currentStreak,
       fastingGoalHours: _fasting.fastingGoalHours,
-      // Nutrition
-      todayCalories: n?.todayCalories,
-      effectiveGoal: n?.effectiveGoal,
+      // Nutrition (omitted when dormant)
+      todayCalories: nutritionActive ? n.todayCalories : null,
+      effectiveGoal: nutritionActive ? n.effectiveGoal : null,
       sevenDayAvgCalories: historyEmpty ? null : n.sevenDayAvgCalories,
       sevenDayAvgFatGrams: historyEmpty ? null : n.sevenDayAvgFatGrams,
-      fatTargetGrams: n?.fatTargetGrams,
-      proteinHitRate7d: n?.proteinHitRate7d,
-      loggingConsistency7d: n?.loggingConsistency7d,
-      logStreak: n?.logStreak,
-      goalStreak: n?.goalStreak,
+      fatTargetGrams: nutritionActive ? n.fatTargetGrams : null,
+      proteinHitRate7d: nutritionActive ? n.proteinHitRate7d : null,
+      loggingConsistency7d: nutritionActive ? n.loggingConsistency7d : null,
+      logStreak: nutritionActive ? n.logStreak : null,
+      goalStreak: nutritionActive ? n.goalStreak : null,
       // Finance
       monthSpent: t?.monthTotalOutflow,
       monthBudget: b?.totalAllocated,

@@ -242,6 +242,58 @@ class CloudAiCoachService
     }
   }
 
+  @override
+  Future<ImageTriageDecision?> triageImage(
+    Uint8List imageBytes, {
+    String mimeType = 'image/jpeg',
+    String? caption,
+    List<String> categories = const [],
+  }) async {
+    if (!_hasTransport || imageBytes.isEmpty) return null;
+    try {
+      final response = await http
+          .post(
+            Uri.parse(_endpoint),
+            headers: _headers,
+            body: jsonEncode({
+              'op': 'triageImage',
+              'payload': {
+                'image_base64': base64Encode(imageBytes),
+                'mime_type': mimeType,
+                if (caption != null && caption.trim().isNotEmpty)
+                  'caption': caption.trim(),
+                if (categories.isNotEmpty) 'categories': categories,
+              },
+            }),
+          )
+          .timeout(_routeTimeout);
+      if (response.statusCode != 200) {
+        debugPrint(
+            'CloudAiCoachService[triageImage] HTTP ${response.statusCode}');
+        return null;
+      }
+      final body = jsonDecode(response.body);
+      if (body is! Map<String, dynamic> || body['enabled'] != true) {
+        return null;
+      }
+      final kind = body['image_kind'];
+      if (kind is! String || kind.isEmpty) return null;
+      final cat = body['suggested_category'];
+      return ImageTriageDecision(
+        imageKind: kind,
+        confidence: (body['confidence'] as num?)?.toDouble() ?? 0.0,
+        promptInjectionRisk:
+            (body['prompt_injection_risk'] as num?)?.toDouble() ?? 0.0,
+        isPromptInjection: body['is_prompt_injection'] == true,
+        suggestedCategory:
+            cat is String && cat.trim().isNotEmpty ? cat.trim() : null,
+      );
+    } catch (e) {
+      debugPrint('CloudAiCoachService[triageImage] error: $e');
+      return null;
+    }
+  }
+
   // ── Client events (Plan 065, phase 5) ─────────────────────────────────────
 
   /// Transport timeout for a client event. Short: nobody waits for it.
