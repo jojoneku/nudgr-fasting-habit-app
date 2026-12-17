@@ -48,6 +48,7 @@ class NullAiCoachService implements AiCoachService {
     String? historical,
     List<AiTool> tools = const [],
     String? route,
+    Map<String, Object?>? turnHints,
   }) async* {
     // The advisor requires the cloud tier; there's no canned equivalent.
     throw const AiCoachException(
