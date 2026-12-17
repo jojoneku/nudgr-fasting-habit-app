@@ -37,6 +37,7 @@ import '../presenters/treasury_history_presenter.dart';
 import '../services/advisor_telemetry.dart';
 import '../services/ai_coach_service.dart';
 import '../services/image_compressor.dart';
+import '../services/message_router.dart';
 import '../services/null_ai_coach_service.dart';
 import '../services/on_device_ai_coach_service.dart';
 import '../services/storage_service.dart';
@@ -123,6 +124,10 @@ class AiCoachPresenter extends ChangeNotifier with SafeNotifier {
   /// none. Fire-and-forget: see [AdvisorTelemetry].
   final AdvisorTelemetry? _telemetry;
 
+  /// Optional semantic router (`gemini-decision-1`) used before falling back
+  /// to the local regex quick-log / Haiku-vs-Sonnet router.
+  final MessageRouter? _messageRouter;
+
   /// The trace id of the user message the running advisor turn answers, for
   /// the client events it sends. Null outside an advisor turn's lifetime.
   String? _turnTraceId;
@@ -198,6 +203,7 @@ class AiCoachPresenter extends ChangeNotifier with SafeNotifier {
     ImageCompressor? imageCompressor,
     FinanceToolExecutor? toolExecutor,
     AdvisorTelemetry? telemetry,
+    MessageRouter? messageRouter,
     Duration retryHorizon = defaultRetryHorizon,
     DateTime Function()? clock,
   })  : _retryHorizon = retryHorizon,
@@ -217,6 +223,7 @@ class AiCoachPresenter extends ChangeNotifier with SafeNotifier {
         _cloudFallback = cloudFallback,
         _toolExecutor = toolExecutor,
         _telemetry = telemetry,
+        _messageRouter = messageRouter,
         _imageCompressor = imageCompressor ?? const ImageCompressor(),
         _service = service ?? NullAiCoachService() {
     if (toolExecutor is FinanceActionsExecutor) {
@@ -777,37 +784,73 @@ class AiCoachPresenter extends ChangeNotifier with SafeNotifier {
     // is the exception, and stays with Nudgy — see [isAdvisorToolRequest].
     final ledger = _ledger;
     var promptShown = false;
+    AdvisorRoute? decidedRoute;
+
     if (!bypassRouter &&
         images.isEmpty &&
-        _entryPoint == AiCoachEntryPoint.financeAdvisor &&
-        ledger != null &&
-        _routesToLedger(trimmed, ledger)) {
-      // A reply to the ledger's clarifying question is not the message the
-      // card is about, so it does not replace the one kept for "ask Nudgy".
-      if (ledger.chatState.phase != ChatPhase.clarifying) {
-        _routedLogText = trimmed;
-      }
-      _messages.add(AiChatMessage.user(trimmed));
-      _errorMessage = null;
-      _isResponding = true;
-      safeNotify();
-      var handled = true;
-      try {
-        await ledger.sendChatInput(trimmed);
-        handled = !_ledgerFoundNothing(ledger);
-      } finally {
-        if (handled) {
-          _isResponding = false;
-          _persistAdvisor();
+        _entryPoint == AiCoachEntryPoint.financeAdvisor) {
+      var routeToLedger = false;
+      if (ledger != null && ledger.chatState.phase == ChatPhase.clarifying) {
+        routeToLedger = true;
+      } else if (_isAdvisorOnlyToolRequest(trimmed, ledger)) {
+        routeToLedger = false;
+      } else {
+        final router = _resolvedMessageRouter;
+        final isFirstAdvisorTurn = _currentConversation?.route == null &&
+            _messages.where((m) => m.role == AiChatRole.user).isEmpty;
+        MessageRouteDecision? decision;
+        if (router != null &&
+            _shouldQueryDecisionRouter(trimmed,
+                isFirstAdvisorTurn: isFirstAdvisorTurn)) {
+          _messages.add(AiChatMessage.user(trimmed));
+          promptShown = true;
+          _errorMessage = null;
+          _isResponding = true;
           safeNotify();
+          decision = await router.routeMessage(trimmed);
+          if (isDisposed) return;
+        }
+        if (decision != null) {
+          decidedRoute = decision.route.advisorRoute;
+          routeToLedger =
+              ledger != null && decision.route == MessageRoute.quickLog;
+        } else {
+          routeToLedger = ledger != null &&
+              (looksLikeExpenseLog(trimmed) ||
+                  ledger.recognisesLoggableEntry(trimmed));
         }
       }
-      if (handled || isDisposed) return;
-      // The ledger had nothing to put on a card. Nudgy answers instead — it
-      // has the whole conversation and every tool, including logging — so the
-      // message is never left without a reply. It is already in the thread.
-      promptShown = true;
-      _routedLogText = null;
+
+      if (routeToLedger && ledger != null) {
+        // A reply to the ledger's clarifying question is not the message the
+        // card is about, so it does not replace the one kept for "ask Nudgy".
+        if (ledger.chatState.phase != ChatPhase.clarifying) {
+          _routedLogText = trimmed;
+        }
+        if (!promptShown) {
+          _messages.add(AiChatMessage.user(trimmed));
+          promptShown = true;
+          _errorMessage = null;
+          _isResponding = true;
+          safeNotify();
+        }
+        var handled = true;
+        try {
+          await ledger.sendChatInput(trimmed);
+          handled = !_ledgerFoundNothing(ledger);
+        } finally {
+          if (handled) {
+            _isResponding = false;
+            _persistAdvisor();
+            safeNotify();
+          }
+        }
+        if (handled || isDisposed) return;
+        // The ledger had nothing to put on a card. Nudgy answers instead — it
+        // has the whole conversation and every tool, including logging — so the
+        // message is never left without a reply. It is already in the thread.
+        _routedLogText = null;
+      }
     }
 
     // Compress attached photos off the UI thread before building the turn.
@@ -856,7 +899,7 @@ class AiCoachPresenter extends ChangeNotifier with SafeNotifier {
         _stopRequested = false;
         safeNotify();
         try {
-          await _runAdvisorTurn(cloud, context);
+          await _runAdvisorTurn(cloud, context, decidedRoute: decidedRoute);
         } finally {
           _advisorRunning = false;
           _cancelHop = null;
@@ -1001,8 +1044,12 @@ class AiCoachPresenter extends ChangeNotifier with SafeNotifier {
   /// plumbing. They also must not be persisted — a resumed conversation
   /// replaying a half-finished tool loop would carry tool ids that mean
   /// nothing to a later turn.
-  Future<void> _runAdvisorTurn(AiCoachService cloud, AiCoachContext context,
-      {List<AiChatMessage>? resumeFrom}) async {
+  Future<void> _runAdvisorTurn(
+    AiCoachService cloud,
+    AiCoachContext context, {
+    List<AiChatMessage>? resumeFrom,
+    AdvisorRoute? decidedRoute,
+  }) async {
     _turnTraceId = context.traceId;
     final historical = context.financeHistoricalSummary();
     // A resumed turn carries on from the protocol transcript saved with its
@@ -1012,7 +1059,7 @@ class AiCoachPresenter extends ChangeNotifier with SafeNotifier {
     // them with no executor would let the model propose changes that silently
     // never happen, which is worse than not offering.
     final tools = _availableAdvisorTools();
-    _decideRoute(context);
+    _decideRoute(context, decidedRoute: decidedRoute);
     // The first hop needs no strip: the bubble is empty, so its own thinking
     // label is on screen. The strip is for after the model has written words.
     _advisorStatus = null;
@@ -1882,7 +1929,7 @@ class AiCoachPresenter extends ChangeNotifier with SafeNotifier {
   /// Fixes the current conversation's route when its first advisor message
   /// is sent. A route already set is kept for the conversation's life, except
   /// that enabling thinking mode upgrades Haiku to Sonnet.
-  void _decideRoute(AiCoachContext context) {
+  void _decideRoute(AiCoachContext context, {AdvisorRoute? decidedRoute}) {
     _ensureCurrentConversation();
     final convo = _currentConversation!;
     if (convo.route != null) {
@@ -1897,8 +1944,9 @@ class AiCoachPresenter extends ChangeNotifier with SafeNotifier {
     // Sonnet (never Haiku).
     final route = _isThinkingEnabled || users.length != 1
         ? AdvisorRoute.sonnet
-        : routeForFirstMessage(users.single.text,
-            hasImages: context.images.isNotEmpty);
+        : decidedRoute ??
+            routeForFirstMessage(users.single.text,
+                hasImages: context.images.isNotEmpty);
     _replaceCurrentConversation(convo.copyWith(route: route));
   }
 
@@ -2643,58 +2691,67 @@ class AiCoachPresenter extends ChangeNotifier with SafeNotifier {
   static bool isAdvisorToolRequest(String text) =>
       shouldRouteToAdvisorTools(text);
 
-  /// True when [text] should go to the ledger's confirm-before-commit pipeline
-  /// rather than to Nudgy.
-  bool _routesToLedger(String text, LedgerPresenter ledger) {
-    if (ledger.chatState.phase == ChatPhase.clarifying) return true;
-    // A request for something Nudgy's tools should carry out stays with Nudgy —
-    // when this build has tools wired.
-    if (_toolExecutor != null) {
-      final treasury = _treasury;
-      final ledgerActive = _safeValue(
-            () => ledger.accounts.where((a) => a.isActive).toList(),
+  MessageRouter? get _resolvedMessageRouter {
+    if (_messageRouter != null) return _messageRouter;
+    final cloud = _advisorService;
+    return cloud is MessageRouter ? cloud as MessageRouter : null;
+  }
+
+  /// Only ask the semantic decision router when a message contains a digit
+  /// (potential quick-log vs number-trap) or starts a new advisor conversation
+  /// (where the same call also chooses Haiku vs Sonnet). Mid-conversation
+  /// messages without digits pay zero routing latency.
+  static bool _shouldQueryDecisionRouter(
+    String text, {
+    required bool isFirstAdvisorTurn,
+  }) =>
+      isFirstAdvisorTurn || RegExp(r'\d').hasMatch(text);
+
+  /// True when [text] matches a local advisor-only tool pattern or live bill,
+  /// receivable, or credit-account settlement that must stay with Nudgy.
+  bool _isAdvisorOnlyToolRequest(String text, LedgerPresenter? ledger) {
+    if (_toolExecutor == null) return false;
+    final treasury = _treasury;
+    final ledgerActive = _safeValue(
+          () => ledger?.accounts.where((a) => a.isActive).toList(),
+        ) ??
+        const <FinancialAccount>[];
+    final treasuryActive = _safeValue(
+          () => treasury?.accounts.where((a) => a.isActive).toList(),
+        ) ??
+        const <FinancialAccount>[];
+    final nonLiabilityAccounts = <String>{
+      ...ledgerActive.where((a) => !a.isLiability).map((a) => a.name),
+      ...treasuryActive.where((a) => !a.isLiability).map((a) => a.name),
+      ...(_safeValue(
+            () => treasury?.liquidAccounts
+                .where((a) => a.isActive)
+                .map((a) => a.name),
           ) ??
-          const <FinancialAccount>[];
-      final treasuryActive = _safeValue(
-            () => treasury?.accounts.where((a) => a.isActive).toList(),
+          const <String>[]),
+    };
+    final creditAccounts = <String>{
+      ...ledgerActive.where((a) => a.isLiability).map((a) => a.name),
+      ...(_safeValue(
+            () => treasury?.creditAccounts
+                .where((a) => a.isActive)
+                .map((a) => a.name),
           ) ??
-          const <FinancialAccount>[];
-      final nonLiabilityAccounts = <String>{
-        ...ledgerActive.where((a) => !a.isLiability).map((a) => a.name),
-        ...treasuryActive.where((a) => !a.isLiability).map((a) => a.name),
-        ...(_safeValue(
-              () => treasury?.liquidAccounts
-                  .where((a) => a.isActive)
-                  .map((a) => a.name),
-            ) ??
-            const <String>[]),
-      };
-      final creditAccounts = <String>{
-        ...ledgerActive.where((a) => a.isLiability).map((a) => a.name),
-        ...(_safeValue(
-              () => treasury?.creditAccounts
-                  .where((a) => a.isActive)
-                  .map((a) => a.name),
-            ) ??
-            const <String>[]),
-      };
-      final knowsInventory = ledgerActive.isNotEmpty || treasury != null;
-      if (shouldRouteToAdvisorTools(
-        text,
-        upcomingBillNames:
-            _safeValue(() => treasury?.upcomingBills.map((b) => b.name)) ??
-                const [],
-        outstandingReceivableNames: _safeValue(
-                () => treasury?.outstandingReceivables.map((r) => r.name)) ??
-            const [],
-        creditAccountNames: creditAccounts,
-        liquidAccountNames: nonLiabilityAccounts,
-        hasCreditAccounts: knowsInventory ? creditAccounts.isNotEmpty : null,
-      )) {
-        return false;
-      }
-    }
-    return looksLikeExpenseLog(text) || ledger.recognisesLoggableEntry(text);
+          const <String>[]),
+    };
+    final knowsInventory = ledgerActive.isNotEmpty || treasury != null;
+    return shouldRouteToAdvisorTools(
+      text,
+      upcomingBillNames:
+          _safeValue(() => treasury?.upcomingBills.map((b) => b.name)) ??
+              const [],
+      outstandingReceivableNames: _safeValue(
+              () => treasury?.outstandingReceivables.map((r) => r.name)) ??
+          const [],
+      creditAccountNames: creditAccounts,
+      liquidAccountNames: nonLiabilityAccounts,
+      hasCreditAccounts: knowsInventory ? creditAccounts.isNotEmpty : null,
+    );
   }
 
   /// True when the ledger read a routed message and found nothing to log.

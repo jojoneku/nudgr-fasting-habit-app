@@ -87,6 +87,21 @@ _DAILY_CAP = int(os.environ.get("DAILY_CAP", "100"))
 _DEBUG_LOGGING = os.environ.get("DEBUG_LOGGING", "").lower() in ("1", "true", "yes")
 _SUPABASE_URL = os.environ.get("SUPABASE_URL", "").rstrip("/")
 _SUPABASE_ANON_KEY = os.environ.get("SUPABASE_ANON_KEY", "")
+# Gemini Decisions API (gemini-decision-1) for Nudgy message routing.
+# Ships OFF by default; flipping GEMINI_DECISION_ENABLED=true alongside a
+# Paid-tier GEMINI_API_KEY activates semantic routing with instant rollback.
+_GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
+_GEMINI_DECISION_ENABLED = os.environ.get(
+    "GEMINI_DECISION_ENABLED", "").lower() in ("1", "true", "yes")
+_GEMINI_DECISION_MODEL = os.environ.get(
+    "GEMINI_DECISION_MODEL", "gemini-decision-1")
+_GEMINI_DECISION_TIMEOUT_SEC = float(
+    os.environ.get("GEMINI_DECISION_TIMEOUT_SEC", "2.0"))
+_GEMINI_DECISION_CONFIDENCE_MIN = float(
+    os.environ.get("GEMINI_DECISION_CONFIDENCE_MIN", "0.90"))
+_GEMINI_DECISIONS_URL = (
+    "https://generativelanguage.googleapis.com/v1beta/decisions"
+)
 _MAX_TEXT_LEN = 500   # chars; guards prompt-size and injection blast radius
 _MAX_CANDIDATES = 15
 # The finance classifier prompt is built client-side and embeds the user's
@@ -371,6 +386,12 @@ def lambda_handler(event, context):
     if isinstance(body, dict) and body.get("op") == "logEvent":
         return _log_event(body.get("payload"), user_id)
 
+    # Message routing uses gemini-decision-1 (0 output tokens, ~$0.000015/call),
+    # so it does not count against the Bedrock daily cap. It has its own
+    # per-container daily cap inside _route_message.
+    if isinstance(body, dict) and body.get("op") == "routeMessage":
+        return _route_message(body.get("payload"), user_id)
+
     # Per-user daily cap — prevents unbounded Bedrock billing.
     #
     # Metered per USER TURN, not per model call. A tool-calling turn is several
@@ -521,6 +542,150 @@ def _log_event(payload, user_id):
         "fields": fields,
     }, separators=(",", ":")))
     return _resp(200, {"ok": True})
+
+
+# ── Gemini Decision routing ────────────────────────────────────────────────────
+
+_ROUTE_DAILY_LIMIT = 500
+_route_counts = {"day": None, "users": {}}
+
+_VALID_ROUTES = ("quick_log", "advisor_haiku", "advisor_sonnet")
+
+_ROUTE_MESSAGE_QUESTIONS = {
+    "route": {
+        "type": "choice",
+        "instructions": (
+            "Classify this user message sent to Nudgy, a personal finance assistant "
+            "(users may write in English or Taglish). Pick the single best route."
+        ),
+        "criteria": {
+            "quick_log": (
+                "The user is reporting a completed, real-world everyday expense or "
+                "income transaction they want recorded right now (e.g. 'coffee 120', "
+                "'spent 450 grab', 'bumili ako ng 350 ramen'). NOT a question, NOT a "
+                "plan/wish, NOT a salary/limit/profile fact, NOT an installment/bill/budget "
+                "setup, and NOT a request to look up or analyze past spending."
+            ),
+            "advisor_haiku": (
+                "A straightforward read-only lookup or summary request about the user's "
+                "existing figures, past spending, net worth, top expenses, or date ranges "
+                "(e.g. 'top 5 expenses', 'march 2026 summary', 'show what i spent in 2025', "
+                "'how much did i spend on food?')."
+            ),
+            "advisor_sonnet": (
+                "Financial advice, planning, affordability, comparisons, sharing personal "
+                "facts/context (salary, credit limit, raise, bill increases), or complex "
+                "advisor tool actions (installments, budgets, set-asides, bill setup, edits)."
+            ),
+        },
+    }
+}
+
+
+def _route_allowed(user_id):
+    """Count one routeMessage call for `user_id`; False past today's limit."""
+    today = time.strftime("%Y-%m-%d", time.gmtime())
+    if _route_counts["day"] != today:
+        _route_counts["day"] = today
+        _route_counts["users"] = {}
+    users = _route_counts["users"]
+    users[user_id] = users.get(user_id, 0) + 1
+    return users[user_id] <= _ROUTE_DAILY_LIMIT
+
+
+def _call_gemini_decision(input_text, questions):
+    """POST to Gemini Decisions API (v1beta/decisions) using stdlib urllib.
+
+    Returns `(answers_dict, latency_ms)` on success, or `(None, latency_ms)`
+    on any transport/HTTP/parse failure. Never logs user text or the API key.
+    """
+    started = time.monotonic()
+    body = json.dumps({
+        "model": _GEMINI_DECISION_MODEL,
+        "input": input_text,
+        "questions": questions,
+    }).encode("utf-8")
+    req = urllib.request.Request(
+        _GEMINI_DECISIONS_URL,
+        data=body,
+        headers={
+            "Content-Type": "application/json",
+            "x-goog-api-key": _GEMINI_API_KEY,
+        },
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=_GEMINI_DECISION_TIMEOUT_SEC) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        latency_ms = int((time.monotonic() - started) * 1000)
+        answers = data.get("answers")
+        if not isinstance(answers, dict):
+            print(f"gemini_decision unexpected_body latency_ms={latency_ms}")
+            return None, latency_ms
+        return answers, latency_ms
+    except Exception as e:
+        latency_ms = int((time.monotonic() - started) * 1000)
+        code = getattr(e, "code", None)
+        print(f"gemini_decision error={type(e).__name__} code={code} latency_ms={latency_ms}")
+        return None, latency_ms
+
+
+def _apply_route_safety(choice, confidence):
+    """Escalate uncertain or unknown routes to advisor_sonnet (never quick_log)."""
+    if choice not in _VALID_ROUTES:
+        return "advisor_sonnet"
+    if confidence < _GEMINI_DECISION_CONFIDENCE_MIN:
+        return "advisor_sonnet"
+    return choice
+
+
+def _route_message(payload, user_id):
+    """op=routeMessage: semantic Nudgy routing via gemini-decision-1.
+
+    Always returns HTTP 200 with `enabled: false` on disabled/fallback paths so
+    the client falls back seamlessly to its local router without surfacing an error.
+    """
+    if not _GEMINI_DECISION_ENABLED or not _GEMINI_API_KEY:
+        return _resp(200, {"enabled": False})
+
+    payload = payload if isinstance(payload, dict) else {}
+    text = (payload.get("text") or "").strip()[:_MAX_TEXT_LEN]
+    if not text:
+        return _resp(400, {"error": "missing_text", "message": "payload.text is required"})
+
+    if not _route_allowed(user_id):
+        print(f"route_message limit_exceeded user={user_id}")
+        return _resp(200, {"enabled": False, "reason": "limit_exceeded"})
+
+    answers, latency_ms = _call_gemini_decision(text, _ROUTE_MESSAGE_QUESTIONS)
+    if answers is None:
+        return _resp(200, {"enabled": False, "reason": "upstream_error"})
+
+    ans = answers.get("route") if isinstance(answers.get("route"), dict) else {}
+    probs = ans.get("probabilities") if isinstance(ans.get("probabilities"), dict) else {}
+    raw_choice = ans.get("choice")
+    if not raw_choice and probs:
+        raw_choice = max(probs, key=lambda k: probs[k])
+    try:
+        confidence = float(ans.get("confidence", probs.get(raw_choice, 0.0)))
+    except (TypeError, ValueError):
+        confidence = 0.0
+
+    route = _apply_route_safety(raw_choice, confidence)
+    print(json.dumps({
+        "event": "route_message",
+        "user": user_id if _USER_ID_RE.fullmatch(user_id or "") else None,
+        "route": route,
+        "raw_route": raw_choice if raw_choice in _VALID_ROUTES else "other",
+        "confidence": round(confidence, 4),
+        "latency_ms": latency_ms,
+    }, separators=(",", ":")))
+    return _resp(200, {
+        "enabled": True,
+        "route": route,
+        "confidence": round(confidence, 4),
+        "latency_ms": latency_ms,
+    })
 
 
 # ── Food ops ───────────────────────────────────────────────────────────────────
