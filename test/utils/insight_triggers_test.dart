@@ -185,6 +185,14 @@ void main() {
     test('missing data does not fire', () {
       expect(fires('body.weightStale', const InsightSnapshotInputs()), isFalse);
     });
+
+    test('does not nag past 30 days (dormant weight tracking)', () {
+      expect(
+        fires('body.weightStale',
+            const InsightSnapshotInputs(daysSinceLastWeightLog: 45)),
+        isFalse,
+      );
+    });
   });
 
   group('nutrition.proteinLow', () {
@@ -257,6 +265,24 @@ void main() {
             monthSpent: 4000,
             monthBudget: 10000,
             fastingStreak: 1,
+            stepsToday: 1000,
+            steps7dAvg: 5000,
+          ),
+        ),
+        isFalse,
+      );
+    });
+
+    test('0 logged calories does not count as a green domain', () {
+      expect(
+        fires(
+          'positive.onFire',
+          const InsightSnapshotInputs(
+            todayCalories: 0,
+            effectiveGoal: 2000,
+            monthSpent: 4000,
+            monthBudget: 10000,
+            fastingStreak: 5,
             stepsToday: 1000,
             steps7dAvg: 5000,
           ),

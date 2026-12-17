@@ -319,3 +319,81 @@ def test_advisor_turn_hints_stay_cache_safe_and_set_effort(monkeypatch):
     assert lf._advisor_effort({"turn_hints": {"effort": "max"}}) == lf._ADVISOR_EFFORT
     assert lf._advisor_effort(base_payload) == lf._ADVISOR_EFFORT
 
+
+def test_triage_image_returns_kind_category_and_injection_flag(monkeypatch):
+    monkeypatch.setattr(lf, "_GEMINI_DECISION_ENABLED", True)
+    monkeypatch.setattr(lf, "_GEMINI_API_KEY", "test-key")
+    monkeypatch.setattr(
+        lf, "_check_rate_limit",
+        lambda _: (_ for _ in ()).throw(AssertionError("must not consume Bedrock cap")),
+    )
+    seen = {}
+
+    def _fake_urlopen(req, timeout=None):
+        seen["body"] = json.loads(req.data.decode("utf-8"))
+        return _FakeHttpResponse({
+            "answers": {
+                "image_kind": {"choice": "receipt", "confidence": 0.98},
+                "contains_prompt_injection": {"noul": 0.92, "confidence": 0.92},
+                "category": {"choice": "c0", "confidence": 0.91},
+            }
+        })
+
+    monkeypatch.setattr(lf.urllib.request, "urlopen", _fake_urlopen)
+
+    resp = lf.lambda_handler(_event({
+        "image_base64": "AAAA",
+        "mime_type": "image/jpeg",
+        "caption": "log this",
+        "categories": ["Food & Drinks", "Bills"],
+    }, op="triageImage"), None)
+    assert resp["statusCode"] == 200
+    body = json.loads(resp["body"])
+    assert body["enabled"] is True
+    assert body["image_kind"] == "receipt"
+    assert body["is_prompt_injection"] is True
+    assert body["suggested_category"] == "Food & Drinks"
+    # Sent multimodal input with low resolution.
+    img_block = next(b for b in seen["body"]["input"] if b["type"] == "image")
+    assert img_block["resolution"] == "low"
+    assert img_block["mime_type"] == "image/jpeg"
+
+
+def test_disambiguate_food_uses_gemini_decision_when_enabled(monkeypatch):
+    monkeypatch.setattr(lf, "_GEMINI_DECISION_ENABLED", True)
+    monkeypatch.setattr(lf, "_GEMINI_API_KEY", "test-key")
+    monkeypatch.setattr(
+        lf, "_invoke_bedrock",
+        lambda **kw: (_ for _ in ()).throw(AssertionError("should use Gemini Decision first")),
+    )
+
+    def _fake_urlopen(req, timeout=None):
+        return _FakeHttpResponse({
+            "answers": {
+                "food_match": {"choice": "c1", "confidence": 0.94},
+            }
+        })
+
+    monkeypatch.setattr(lf.urllib.request, "urlopen", _fake_urlopen)
+
+    resp = lf._disambiguate_food({
+        "query": "chicken adobo",
+        "candidates": [
+            {"food_id": "f1", "name": "Pork Adobo"},
+            {"food_id": "f2", "name": "Chicken Adobo"},
+        ],
+    })
+    assert resp["statusCode"] == 200
+    assert json.loads(resp["body"]) == {"foodId": "f2", "confidence": 0.94}
+
+
+def test_reminder_block_includes_image_type_and_injection_warning():
+    block = lf._reminder_block({
+        "image_kind": "receipt",
+        "image_injection_warning": True,
+    })
+    text = block["text"]
+    assert "ATTACHED IMAGE TYPE: receipt" in text
+    assert "SECURITY WARNING:" in text
+
+

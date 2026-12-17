@@ -180,7 +180,8 @@ final List<InsightTrigger> _kTriggers = <InsightTrigger>[
     test: (s) {
       final days = _num(s.body.markers, 'daysSinceLastWeightLog');
       if (days == null) return false;
-      return days >= 7;
+      // Past 30 days, treat weight logging as dormant rather than nagging forever.
+      return days >= 7 && days <= 30;
     },
     fallbackText: (s) => 'You haven\'t logged your weight in over a week — a '
         'quick step on the scale keeps your trend accurate.',
@@ -194,7 +195,13 @@ final List<InsightTrigger> _kTriggers = <InsightTrigger>[
 
       final cals = _num(s.nutrition.markers, 'todayCalories');
       final goal = _num(s.nutrition.markers, 'effectiveGoal');
-      if (cals != null && goal != null && goal > 0 && cals <= goal) green++;
+      if (cals != null &&
+          goal != null &&
+          goal > 0 &&
+          cals > 0 &&
+          cals <= goal) {
+        green++;
+      }
 
       final spent = _num(s.finance.markers, 'monthSpent');
       final budget = _num(s.finance.markers, 'monthBudget');

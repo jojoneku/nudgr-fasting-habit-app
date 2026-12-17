@@ -877,6 +877,28 @@ class AiCoachPresenter extends ChangeNotifier with SafeNotifier {
       compressed = await Future.wait(
           images.take(maxAttachments).map(_compressForUpload));
       if (isDisposed) return;
+
+      // Multimodal photo triage + prompt-injection screening via Gemini Decision.
+      if (_entryPoint == AiCoachEntryPoint.financeAdvisor) {
+        final router = _resolvedMessageRouter;
+        if (router != null) {
+          try {
+            final triage = await router.triageImage(
+              compressed.first,
+              caption: trimmed.isEmpty ? null : trimmed,
+              categories: _activeCategoryNames(ledger),
+            );
+            if (isDisposed) return;
+            if (triage != null) {
+              final hints =
+                  triage.toTurnHintsJson(forceHighEffort: _isThinkingEnabled);
+              if (hints.isNotEmpty) turnHints = hints;
+            }
+          } catch (_) {
+            // Never block photo sends on triage failure.
+          }
+        }
+      }
     }
 
     if (!promptShown) {
