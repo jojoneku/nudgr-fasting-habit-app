@@ -803,17 +803,30 @@ class AiCoachPresenter extends ChangeNotifier with SafeNotifier {
           _errorMessage = null;
           _isResponding = true;
           safeNotify();
-          decision = await router.routeMessage(
-            trimmed,
-            accounts: _activeAccountNames(ledger),
-            categories: _activeCategoryNames(ledger),
-          );
+          try {
+            decision = await router.routeMessage(
+              trimmed,
+              accounts: _activeAccountNames(ledger),
+              categories: _activeCategoryNames(ledger),
+            );
+          } catch (_) {
+            decision = null;
+          }
           if (isDisposed) return;
         }
         if (decision != null) {
           decidedRoute = decision.route.advisorRoute;
           turnHints =
               decision.toTurnHintsJson(forceHighEffort: _isThinkingEnabled);
+          // If local live-entity rules overrode a quick_log decision (e.g. an
+          // unpaid bill settlement), don't downgrade advisor effort to low.
+          if (advisorOnly &&
+              decision.route == MessageRoute.quickLog &&
+              !_isThinkingEnabled &&
+              turnHints?['effort'] == 'low') {
+            turnHints = Map<String, Object?>.of(turnHints!)..remove('effort');
+            if (turnHints.isEmpty) turnHints = null;
+          }
           routeToLedger = !advisorOnly &&
               ledger != null &&
               decision.route == MessageRoute.quickLog;

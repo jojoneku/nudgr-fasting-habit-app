@@ -643,7 +643,8 @@ def _clean_entity_name(value):
     """Sanitize a single account/category name for safe prompt/criteria use."""
     if not isinstance(value, str):
         return ""
-    cleaned = re.sub(r"[\r\n\t]+", " ", value).strip()
+    cleaned = re.sub(r"[\r\n\t'\"]+", " ", value).strip()
+    cleaned = re.sub(r"\s{2,}", " ", cleaned)
     return cleaned[:_MAX_ENTITY_NAME_LEN]
 
 
