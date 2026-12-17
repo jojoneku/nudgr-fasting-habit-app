@@ -13,6 +13,11 @@ distributed via `manifest.json`.
 
 ## [Unreleased]
 
+## [1.1.141] - 2026-12-17
+
+### Added
+- expand Gemini Decision to photo triage, food match, evals, and fix Hub dormant nudges
+
 ## [1.1.140] - 2026-12-17
 
 ### Added
@@ -1211,7 +1216,7 @@ distributed via `manifest.json`.
 - narrow on-device step SPN match to documented phone prefix
 - merge on-device step labels so Health Connect relabels don't drop data
 
-[Unreleased]: https://github.com/jojoneku/nudgr-fasting-habit-app/compare/v1.1.140...HEAD
+[Unreleased]: https://github.com/jojoneku/nudgr-fasting-habit-app/compare/v1.1.141...HEAD
 [1.1.0]: https://github.com/jojoneku/nudgr-fasting-habit-app/releases/tag/v1.1.0
 [1.1.1]: https://github.com/jojoneku/nudgr-fasting-habit-app/releases/tag/v1.1.1
 [1.1.2]: https://github.com/jojoneku/nudgr-fasting-habit-app/releases/tag/v1.1.2
@@ -1353,3 +1358,4 @@ distributed via `manifest.json`.
 [1.1.138]: https://github.com/jojoneku/nudgr-fasting-habit-app/releases/tag/v1.1.138
 [1.1.139]: https://github.com/jojoneku/nudgr-fasting-habit-app/releases/tag/v1.1.139
 [1.1.140]: https://github.com/jojoneku/nudgr-fasting-habit-app/releases/tag/v1.1.140
+[1.1.141]: https://github.com/jojoneku/nudgr-fasting-habit-app/releases/tag/v1.1.141
