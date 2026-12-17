@@ -3003,6 +3003,7 @@ class MockAiCoachService extends _i1.Mock implements _i51.AiCoachService {
     String? historical,
     List<_i54.AiTool>? tools = const [],
     String? route,
+    Map<String, Object?>? turnHints,
   }) =>
       (super.noSuchMethod(
         Invocation.method(
@@ -3015,6 +3016,7 @@ class MockAiCoachService extends _i1.Mock implements _i51.AiCoachService {
             #historical: historical,
             #tools: tools,
             #route: route,
+            #turnHints: turnHints,
           },
         ),
         returnValue: _i17.Stream<_i53.AdvisorEvent>.empty(),

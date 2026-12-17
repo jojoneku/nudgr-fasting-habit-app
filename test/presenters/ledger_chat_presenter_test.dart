@@ -100,6 +100,7 @@ class FakeAiCoachService implements AiCoachService {
     String? historical,
     List<AiTool> tools = const [],
     String? route,
+    Map<String, Object?>? turnHints,
   }) =>
       advisorStreamOf(const AdvisorReply());
 

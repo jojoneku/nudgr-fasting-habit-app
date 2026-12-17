@@ -23,15 +23,51 @@ enum MessageRoute {
       };
 }
 
-/// One calibrated routing decision from `op=routeMessage`.
+/// One calibrated routing + turn-shaping decision from `op=routeMessage`.
 class MessageRouteDecision {
   final MessageRoute route;
   final double confidence;
 
+  /// Suggested reasoning effort for `adviseFinance` (`'low'`, `'medium'`, `'high'`).
+  final String? effort;
+
+  /// Suggested reply depth (`'brief'` or `'detailed'`).
+  final String? responseDepth;
+
+  /// Confidently matched active account name, if any.
+  final String? suggestedAccount;
+
+  /// Confidently matched active category name, if any.
+  final String? suggestedCategory;
+
+  /// Confidently matched flow type (`'outflow'`, `'inflow'`, `'transfer'`).
+  final String? suggestedType;
+
   const MessageRouteDecision({
     required this.route,
     required this.confidence,
+    this.effort,
+    this.responseDepth,
+    this.suggestedAccount,
+    this.suggestedCategory,
+    this.suggestedType,
   });
+
+  /// Wire map sent as `payload.turn_hints` on `adviseFinance`, or `null` when
+  /// no per-turn hints are present.
+  Map<String, Object?>? toTurnHintsJson({bool forceHighEffort = false}) {
+    final map = <String, Object?>{
+      if (forceHighEffort)
+        'effort': 'high'
+      else if (effort != null)
+        'effort': effort,
+      if (responseDepth != null) 'response_depth': responseDepth,
+      if (suggestedAccount != null) 'suggested_account': suggestedAccount,
+      if (suggestedCategory != null) 'suggested_category': suggestedCategory,
+      if (suggestedType != null) 'suggested_type': suggestedType,
+    };
+    return map.isEmpty ? null : map;
+  }
 }
 
 /// Optional semantic message router backed by the Gemini Decisions API.
@@ -40,5 +76,9 @@ class MessageRouteDecision {
 /// backend feature flag is off, the device is offline, or the request times
 /// out — allowing the caller to fall back cleanly to its local regex router.
 abstract class MessageRouter {
-  Future<MessageRouteDecision?> routeMessage(String text);
+  Future<MessageRouteDecision?> routeMessage(
+    String text, {
+    List<String> accounts = const [],
+    List<String> categories = const [],
+  });
 }
