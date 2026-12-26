@@ -244,11 +244,10 @@ class _FoodEntryCardState extends State<_FoodEntryCard> {
     final name = msg.rawText;
     await widget.presenter.removeChatMessage(msg.id);
     if (!mounted) return;
-    AppToast.action(
+    AppToast.undo(
       context,
       message: 'Removed · $name',
-      actionLabel: 'Undo',
-      onAction: () => widget.presenter.restoreChatMessage(msg),
+      onUndo: () => widget.presenter.restoreChatMessage(msg),
     );
   }
 
@@ -552,11 +551,10 @@ class _ExerciseEntryCardState extends State<_ExerciseEntryCard> {
     final name = msg.exerciseEntry?.name ?? 'Exercise';
     await widget.presenter.removeChatMessage(msg.id);
     if (!mounted) return;
-    AppToast.action(
+    AppToast.undo(
       context,
       message: 'Removed · $name',
-      actionLabel: 'Undo',
-      onAction: () => widget.presenter.restoreChatMessage(msg),
+      onUndo: () => widget.presenter.restoreChatMessage(msg),
     );
   }
 

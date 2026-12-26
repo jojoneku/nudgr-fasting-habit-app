@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:intermittent_fasting/app_colors.dart';
 import 'package:intermittent_fasting/models/grocery/item_unit.dart';
 import 'package:intermittent_fasting/models/grocery/remembered_price.dart';
 import 'package:intermittent_fasting/presenters/grocery_cart_presenter.dart';
 import 'package:intermittent_fasting/utils/amount_input_formatter.dart';
+import 'package:intermittent_fasting/utils/app_radii.dart';
 import 'package:intermittent_fasting/utils/app_spacing.dart';
 import 'package:intermittent_fasting/utils/finance_format.dart';
 import 'package:intermittent_fasting/views/widgets/system/system.dart';
@@ -176,14 +178,18 @@ class _PriceRow extends StatelessWidget {
       key: ValueKey(entry.key),
       direction: DismissDirection.endToStart,
       confirmDismiss: (_) async {
+        HapticFeedback.mediumImpact();
         onDelete();
         return false; // the confirm dialog owns the removal
       },
       background: Container(
         alignment: Alignment.centerRight,
         padding: const EdgeInsets.only(right: AppSpacing.lg),
-        color: cs.errorContainer,
-        child: Icon(Icons.delete_outline, color: cs.onErrorContainer),
+        decoration: BoxDecoration(
+          color: cs.error,
+          borderRadius: AppRadii.mdBorder,
+        ),
+        child: Icon(Icons.delete_outline, color: cs.onError),
       ),
       child: InkWell(
         onTap: onEdit,

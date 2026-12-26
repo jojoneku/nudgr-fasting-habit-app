@@ -136,6 +136,10 @@ class AdvisorCreditLine {
   /// minimum) — a credit line or BNPL plan, or a card set up that way.
   final bool payInFull;
 
+  /// Optional last 3–4 digits of the card/account number so Nudgy can match
+  /// receipts or notifications that cite masked digits.
+  final String? accountLast4;
+
   const AdvisorCreditLine({
     required this.name,
     required this.owed,
@@ -152,6 +156,7 @@ class AdvisorCreditLine {
     this.nextCloseLabel,
     this.installmentsUnbilled,
     this.payInFull = false,
+    this.accountLast4,
   });
 }
 
@@ -288,10 +293,15 @@ class AdvisorAccountLine {
   /// Part of [balance] held for someone else, or null when none.
   final double? held;
 
+  /// Optional last 3–4 digits of the card/account number so Nudgy can match
+  /// receipts or notifications that cite masked digits.
+  final String? accountLast4;
+
   const AdvisorAccountLine({
     required this.name,
     required this.balance,
     this.held,
+    this.accountLast4,
   });
 }
 
@@ -861,7 +871,9 @@ class AiCoachContext {
         final held = a.held != null && a.held! > 0
             ? ' (${_peso(a.held!)} of it held for someone else)'
             : '';
-        buf.writeln('    - ${a.name}: ${_peso(a.balance)}$held');
+        final last4 =
+            a.accountLast4 != null ? ' [ending ${a.accountLast4}]' : '';
+        buf.writeln('    - ${a.name}$last4: ${_peso(a.balance)}$held');
       }
     }
     if (heldForOthers != null && heldForOthers! > 0) {
@@ -876,7 +888,9 @@ class AiCoachContext {
     if (savingsAccounts.isNotEmpty) {
       buf.writeln('Savings accounts (no target set):');
       for (final a in savingsAccounts) {
-        buf.writeln('  - ${a.name}: ${_peso(a.balance)}');
+        final last4 =
+            a.accountLast4 != null ? ' [ending ${a.accountLast4}]' : '';
+        buf.writeln('  - ${a.name}$last4: ${_peso(a.balance)}');
       }
     }
     if (investmentAccounts.isNotEmpty) {
@@ -1032,7 +1046,9 @@ class AiCoachContext {
           parts.add('${(c.aprMonthly! * 100).toStringAsFixed(1)}%/mo interest');
         }
         if (c.dueLabel != null) parts.add(c.dueLabel!);
-        buf.writeln('  - ${c.name}: ${parts.join(', ')}');
+        final last4 =
+            c.accountLast4 != null ? ' [ending ${c.accountLast4}]' : '';
+        buf.writeln('  - ${c.name}$last4: ${parts.join(', ')}');
         _writeCreditStatement(buf, c);
       }
       if (totalCreditOwed != null) {

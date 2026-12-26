@@ -296,13 +296,20 @@ void main() {
   });
 
   group('sender-filtered sources', () {
-    test('turning Gmail on seeds the BPI sender filter and pushes it native',
+    test('turning Gmail on seeds the bank sender filter and pushes it native',
         () async {
       final (_, inbox) = await build();
       await inbox.setSourceEnabled(kGmailPackage, 'Gmail', true);
-      expect(inbox.settings.senderFilters[kGmailPackage], ['BPI']);
+      expect(
+        inbox.settings.senderFilters[kGmailPackage],
+        kCaptureSenderFilterDefaults[kGmailPackage],
+      );
+      expect(inbox.settings.senderFilters[kGmailPackage], contains('BPI'));
       expect(bridge.lastAllowlist, contains(kGmailPackage));
-      expect(bridge.lastTitleFilters?[kGmailPackage], ['BPI']);
+      expect(
+        bridge.lastTitleFilters?[kGmailPackage],
+        kCaptureSenderFilterDefaults[kGmailPackage],
+      );
     });
 
     test('a source without a filter pushes none', () async {

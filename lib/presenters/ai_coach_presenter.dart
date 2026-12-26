@@ -568,7 +568,7 @@ class AiCoachPresenter extends ChangeNotifier with SafeNotifier {
   /// JPEG before send (well under 1 MB, base64 adds a third), so five stay
   /// comfortably inside the 6 MB Lambda request limit with the snapshot and
   /// the legacy single-image mirror on top. The backend enforces the same cap.
-  static const int maxAttachments = 5;
+  static const int maxAttachments = 10;
 
   /// Images staged for the next message, in the order they were added. Raw
   /// bytes from the picker or the clipboard; compressed at send.
@@ -2334,6 +2334,7 @@ class AiCoachPresenter extends ChangeNotifier with SafeNotifier {
           installmentsUnbilled:
               a.unbilledInstallments > 0 ? a.unbilledInstallments : null,
           payInFull: a.effectiveMinimumRule == CreditMinimumRule.payInFull,
+          accountLast4: a.accountLast4,
         );
       }).toList();
       netWorthTrend = t
@@ -2386,12 +2387,17 @@ class AiCoachPresenter extends ChangeNotifier with SafeNotifier {
                 name: a.name,
                 balance: a.balance,
                 held: held[a.id],
+                accountLast4: a.accountLast4,
               ))
           .toList();
       savingsAccounts = [
         for (final a in t.savingsAccounts)
           if ((a.goalTarget ?? 0) <= 0 && a.parentAccountId == null)
-            AdvisorAccountLine(name: a.name, balance: a.balance),
+            AdvisorAccountLine(
+              name: a.name,
+              balance: a.balance,
+              accountLast4: a.accountLast4,
+            ),
       ];
       investmentAccounts = [
         for (final a in t.investmentAccounts)

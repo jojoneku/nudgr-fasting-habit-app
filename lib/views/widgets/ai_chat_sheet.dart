@@ -458,8 +458,9 @@ class _AiChatBodyState extends State<AiChatBody> {
 
   /// Pick bill / receipt / statement photos (camera or gallery) to attach.
   ///
-  /// The gallery picks several at once, up to the slots left; the camera
-  /// takes one.
+  /// The gallery picks several at once, up to the slots left (max 10); the
+  /// camera supports rapid multi-capture by offering "Take another" after each
+  /// shot until the user taps Done or hits the cap.
   Future<void> _attachPhoto() async {
     unawaited(_voice.cancel());
     final source = await showModalBottomSheet<ImageSource>(
@@ -468,6 +469,10 @@ class _AiChatBodyState extends State<AiChatBody> {
       builder: (_) => const _PhotoSourceSheet(),
     );
     if (source == null || !mounted) return;
+    if (source == ImageSource.camera) {
+      await _captureCameraLoop();
+      return;
+    }
     final slots = _presenter.remainingAttachmentSlots;
     if (slots <= 0) return;
     try {
@@ -476,7 +481,7 @@ class _AiChatBodyState extends State<AiChatBody> {
       // single pick.
       // Exempt from the app lock: the picker backgrounds the app on purpose.
       final List<XFile> picked = await AppLockExemption.run(context, () async {
-        if (source == ImageSource.gallery && slots > 1) {
+        if (slots > 1) {
           return picker.pickMultiImage(
             maxWidth: 2048,
             maxHeight: 2048,
@@ -485,7 +490,7 @@ class _AiChatBodyState extends State<AiChatBody> {
           );
         }
         final one = await picker.pickImage(
-          source: source,
+          source: ImageSource.gallery,
           maxWidth: 2048,
           maxHeight: 2048,
           imageQuality: 90,
@@ -496,7 +501,47 @@ class _AiChatBodyState extends State<AiChatBody> {
       final images = await Future.wait(picked.map((f) => f.readAsBytes()));
       _addImages(images);
     } catch (_) {
-      // Permission denied / no camera — no-op.
+      // Permission denied / no gallery — no-op.
+    }
+  }
+
+  /// Rapid multi-capture loop for the system camera: takes a shot, attaches it
+  /// immediately, then asks whether to snap another while slots remain.
+  Future<void> _captureCameraLoop() async {
+    final picker = ImagePicker();
+    while (mounted && _presenter.remainingAttachmentSlots > 0) {
+      XFile? shot;
+      try {
+        shot = await AppLockExemption.run(
+          context,
+          () => picker.pickImage(
+            source: ImageSource.camera,
+            maxWidth: 2048,
+            maxHeight: 2048,
+            imageQuality: 90,
+          ),
+        );
+      } catch (_) {
+        // Permission denied / no camera.
+        return;
+      }
+      if (shot == null || !mounted) return;
+      final bytes = await shot.readAsBytes();
+      if (!mounted) return;
+      _addImages([bytes]);
+      if (_presenter.remainingAttachmentSlots <= 0) {
+        AppToast.show(context, _presenter.attachmentLimitMessage);
+        return;
+      }
+      final count = _presenter.pendingImages.length;
+      final takeAnother = await AppConfirmDialog.confirm(
+        context: context,
+        title: '$count of ${AiCoachPresenter.maxAttachments} photos attached',
+        body: 'Snap another receipt or page, or tap Done to return to Nudgy.',
+        confirmLabel: 'Take another',
+        cancelLabel: 'Done',
+      );
+      if (!takeAnother || !mounted) return;
     }
   }
 

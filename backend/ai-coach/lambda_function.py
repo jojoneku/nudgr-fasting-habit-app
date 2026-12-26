@@ -148,7 +148,7 @@ _ALLOWED_IMAGE_MIME = ("image/jpeg", "image/png", "image/webp")
 # (AiCoachPresenter.maxAttachments). Extras are dropped, not rejected: an
 # over-cap turn is a client bug, and the user's question still deserves an
 # answer. The 6 MB Lambda request limit is the real ceiling on the total.
-_MAX_ADVISOR_IMAGES = 5
+_MAX_ADVISOR_IMAGES = 10
 
 
 # ── Auth ───────────────────────────────────────────────────────────────────────
@@ -386,13 +386,15 @@ def lambda_handler(event, context):
     if isinstance(body, dict) and body.get("op") == "logEvent":
         return _log_event(body.get("payload"), user_id)
 
-    # Message routing & image triage use gemini-decision-1 (0 output tokens),
-    # so they do not count against the Bedrock daily cap. Both share the
-    # per-container daily cap in _route_allowed.
+    # Message routing, image triage, and notification triage use
+    # gemini-decision-1 (0 output tokens, ~$0.000015/call), so they do not
+    # count against the Bedrock daily cap. All share _route_allowed.
     if isinstance(body, dict) and body.get("op") == "routeMessage":
         return _route_message(body.get("payload"), user_id)
     if isinstance(body, dict) and body.get("op") == "triageImage":
         return _triage_image(body.get("payload"), user_id)
+    if isinstance(body, dict) and body.get("op") == "triageNotification":
+        return _triage_notification(body.get("payload"), user_id)
 
     # Per-user daily cap — prevents unbounded Bedrock billing.
     #
@@ -1010,6 +1012,153 @@ def _triage_image(payload, user_id):
     return _resp(200, body)
 
 
+def _triage_notification(payload, user_id):
+    """op=triageNotification: classify a captured Android notification via
+    gemini-decision-1 (0 output tokens, outside Bedrock daily cap).
+
+    Decides whether the notification is a real completed transaction vs.
+    marketing/promo/shipping/statement/OTP noise, and resolves flow type,
+    account (matching last-4 digits when included), and category.
+    """
+    if not _GEMINI_DECISION_ENABLED or not _GEMINI_API_KEY:
+        return _resp(200, {"enabled": False})
+
+    payload = payload if isinstance(payload, dict) else {}
+    app = (payload.get("app") or "").strip()[:80]
+    title = (payload.get("title") or "").strip()[:200]
+    text = (payload.get("text") or "").strip()[:_MAX_TEXT_LEN]
+    if not text and not title:
+        return _resp(400, {"error": "missing_text", "message": "payload.text or payload.title is required"})
+
+    if not _route_allowed(user_id):
+        print(f"triage_notification limit_exceeded user={user_id}")
+        return _resp(200, {"enabled": False, "reason": "limit_exceeded"})
+
+    accounts = _clean_entity_list(payload.get("accounts"))
+    categories = _clean_entity_list(payload.get("categories"))
+
+    questions = {
+        "is_transaction": {
+            "type": "noul",
+            "instructions": (
+                "Does this phone notification report a REAL, ALREADY COMPLETED "
+                "financial transaction (money sent, paid, purchased, received, "
+                "debited, credited, withdrawn, deposited, refunded, or "
+                "transferred)? Answer NO for marketing, promos, vouchers, "
+                "discounts, cashback or loan/credit offers, interest-rate ads, "
+                "bill due reminders, eStatement/SOA ready alerts, order "
+                "shipping/delivery updates, OTPs, login/security alerts, or "
+                "failed/declined/pending notices — even if a peso amount appears."
+            ),
+        },
+        "flow_type": {
+            "type": "choice",
+            "instructions": (
+                "If this is a completed transaction, which direction did the money move?"
+            ),
+            "criteria": {
+                "outflow": "Money left an account or card (payment, purchase, send, withdrawal, debit, bill paid).",
+                "inflow": "Money entered an account (received, deposit, credit, refund, cash-in, salary, interest credited).",
+                "transfer": "Money moved between two of the user's own accounts.",
+                "none": "Not a completed transaction or direction is unclear.",
+            },
+        },
+    }
+    if accounts:
+        acc_criteria = {
+            f"a{i}": f"Notification belongs to user account: {name}"
+            for i, name in enumerate(accounts)
+        }
+        acc_criteria["none"] = "No listed account clearly matches."
+        questions["account"] = {
+            "type": "choice",
+            "instructions": (
+                "Which of the user's listed accounts or cards does this "
+                "notification belong to? Match bank/wallet names or card/account "
+                "last-4 digits if present."
+            ),
+            "criteria": acc_criteria,
+        }
+    if categories:
+        cat_criteria = {
+            f"c{i}": f"Transaction fits category: {name}"
+            for i, name in enumerate(categories)
+        }
+        cat_criteria["none"] = "Not a transaction, is a transfer, or no category fits."
+        questions["category"] = {
+            "type": "choice",
+            "instructions": (
+                "Pick the single spending or income category that best fits "
+                "this transaction, or none if unclear or a transfer."
+            ),
+            "criteria": cat_criteria,
+        }
+
+    input_text = f"App: {app}\nTitle: {title}\nText: {text}"
+    answers, latency_ms = _call_gemini_decision(input_text, questions)
+    if answers is None:
+        return _resp(200, {"enabled": False, "reason": "upstream_error"})
+
+    txn_prob, txn_conf = _extract_noul(answers, "is_transaction")
+    is_txn = txn_prob >= 0.5
+
+    flow_choice, flow_conf = _extract_choice(answers, "flow_type")
+    suggested_type = (
+        flow_choice
+        if is_txn and flow_choice in _VALID_FLOW_TYPES and flow_conf >= 0.70
+        else None
+    )
+
+    suggested_account = None
+    if is_txn and accounts:
+        acc_choice, acc_conf = _extract_choice(answers, "account")
+        if (isinstance(acc_choice, str) and acc_choice.startswith("a")
+                and acc_conf >= 0.75):
+            try:
+                idx = int(acc_choice[1:])
+                if 0 <= idx < len(accounts):
+                    suggested_account = accounts[idx]
+            except ValueError:
+                pass
+
+    suggested_category = None
+    if is_txn and suggested_type != "transfer" and categories:
+        cat_choice, cat_conf = _extract_choice(answers, "category")
+        if (isinstance(cat_choice, str) and cat_choice.startswith("c")
+                and cat_conf >= 0.75):
+            try:
+                idx = int(cat_choice[1:])
+                if 0 <= idx < len(categories):
+                    suggested_category = categories[idx]
+            except ValueError:
+                pass
+
+    print(json.dumps({
+        "event": "triage_notification",
+        "user": user_id if _USER_ID_RE.fullmatch(user_id or "") else None,
+        "is_transaction": is_txn,
+        "txn_prob": round(txn_prob, 4),
+        "flow_type": suggested_type,
+        "matched_account": suggested_account is not None,
+        "matched_category": suggested_category is not None,
+        "latency_ms": latency_ms,
+    }, separators=(",", ":")))
+
+    body = {
+        "enabled": True,
+        "is_transaction": is_txn,
+        "confidence": round(txn_prob if is_txn else 1.0 - txn_prob, 4),
+        "latency_ms": latency_ms,
+    }
+    if suggested_type is not None:
+        body["flow_type"] = suggested_type
+    if suggested_account is not None:
+        body["suggested_account"] = suggested_account
+    if suggested_category is not None:
+        body["suggested_category"] = suggested_category
+    return _resp(200, body)
+
+
 # ── Food ops ───────────────────────────────────────────────────────────────────
 
 def _disambiguate_food(payload):
@@ -1440,6 +1589,9 @@ def _parse_receipt_from_image(payload):
         '  "category_hint": one or two plain words describing what was bought, '
         'for expense categorisation (e.g. "groceries", "dining", "fuel", '
         '"pharmacy", "transport"). Base it on the merchant and line items.\n'
+        '  "card_last4": the last 4 digits of the payment card or account if '
+        'printed on the receipt/charge slip (e.g. "1637" from "VISA ****1637"), '
+        'digits only, else null.\n'
         '  "confidence": 0.0 to 1.0 — how sure you are of the total.\n'
         "\n"
         'Set "intent" to one of:\n'
@@ -1456,7 +1608,7 @@ def _parse_receipt_from_image(payload):
         "\n"
         "Reply with ONLY valid JSON, no markdown, no commentary:\n"
         '{"intent": "receipt" | "not_receipt", "merchant": ..., "total": ..., '
-        '"currency": ..., "date": ..., "category_hint": ..., "confidence": ...}\n'
+        '"currency": ..., "date": ..., "category_hint": ..., "card_last4": ..., "confidence": ...}\n'
     )
 
     try:

@@ -13,6 +13,7 @@ import '../models/finance/transaction_record.dart';
 import '../services/capture_bridge_service.dart';
 import '../services/finance_personal_dictionary.dart';
 import '../services/storage_service.dart';
+import '../utils/capture_ai_classifier.dart';
 import '../utils/capture_parser.dart';
 import '../utils/capture_templates.dart';
 import '../utils/finance_format.dart';
@@ -30,17 +31,28 @@ import 'ledger_presenter.dart';
 ///
 /// Nothing is ever posted without a tap. See
 /// `.claude/plans/070-capture-inbox.md`.
+/// Optional AI decision callback (Nudgy cloud or on-device `flutter_gemma`)
+/// invoked on ambiguous/untemplated notifications during [CaptureInboxPresenter.drain]
+/// and [CaptureInboxPresenter.fileRaw].
+typedef CaptureAiDecider = Future<CaptureAiDecision?> Function(
+  RawCapture raw,
+  List<FinancialAccount> accounts,
+  List<FinanceCategory> categories,
+);
+
 class CaptureInboxPresenter extends ChangeNotifier with SafeNotifier {
   CaptureInboxPresenter(
     StorageService storage,
     LedgerPresenter ledger,
     CaptureBridgeService bridge, {
     FinancePersonalDictionary? dict,
+    CaptureAiDecider? aiDecider,
     DateTime Function()? clock,
   })  : _storage = storage,
         _ledger = ledger,
         _bridge = bridge,
         _dict = dict,
+        _aiDecider = aiDecider,
         _clock = clock ?? DateTime.now {
     _ledger.addListener(_onLedgerChanged);
   }
@@ -49,6 +61,7 @@ class CaptureInboxPresenter extends ChangeNotifier with SafeNotifier {
   final LedgerPresenter _ledger;
   final CaptureBridgeService _bridge;
   final FinancePersonalDictionary? _dict;
+  final CaptureAiDecider? _aiDecider;
   final DateTime Function() _clock;
 
   static const Duration declinedRetention = Duration(days: 30);
@@ -101,7 +114,12 @@ class CaptureInboxPresenter extends ChangeNotifier with SafeNotifier {
 
   CapturedTransaction _withSourceAccount(CapturedTransaction item,
       {required void Function() onChange}) {
-    final id = resolveSourceAccount(
+    String? id;
+    if (item.accountLast4 != null) {
+      id = accountForSuffixInAccounts(_ledger.accounts, item.accountLast4!) ??
+          accountForSuffix(_settings.accountByLast4, item.accountLast4!);
+    }
+    id ??= resolveSourceAccount(
       packageName: item.sourceApp,
       appLabel: item.sourceLabel,
       settings: _settings,
@@ -394,7 +412,7 @@ class CaptureInboxPresenter extends ChangeNotifier with SafeNotifier {
     try {
       final raw = await _bridge.drainRaw();
       if (raw.isEmpty) return 0;
-      final added = _fileCaptures(raw);
+      final added = await _fileCaptures(raw);
       if (added.isEmpty) return 0;
       final before = _items;
       _items = [..._items, ...added];
@@ -428,7 +446,7 @@ class CaptureInboxPresenter extends ChangeNotifier with SafeNotifier {
   /// Files [raw] captures the same way [drain] does, without touching the
   /// native queue. The share-sheet path (phase 3) and tests use it.
   Future<int> fileRaw(List<RawCapture> raw) async {
-    final added = _fileCaptures(raw);
+    final added = await _fileCaptures(raw);
     if (added.isEmpty) return 0;
     _items = [..._items, ...added];
     safeNotify();
@@ -436,7 +454,7 @@ class CaptureInboxPresenter extends ChangeNotifier with SafeNotifier {
     return added.length;
   }
 
-  List<CapturedTransaction> _fileCaptures(List<RawCapture> raw) {
+  Future<List<CapturedTransaction>> _fileCaptures(List<RawCapture> raw) async {
     final known = {
       for (final i in _items) i.fingerprint,
       for (final i in _items) i.id,
@@ -446,19 +464,51 @@ class CaptureInboxPresenter extends ChangeNotifier with SafeNotifier {
       // Defense in depth: the listener already filters by allowlist.
       if (!_settings.sources.contains(r.packageName)) continue;
       if (r.fingerprint.isNotEmpty && known.contains(r.fingerprint)) continue;
-      final parsed = parseCapture(
+      final initial = parseCapture(
         r,
         settings: _settings,
         accounts: _ledger.accounts,
         categories: _ledger.categories,
         dict: _dict,
+        recentTransactions: _ledger.allTransactions,
         now: _clock(),
       );
       // An OTP, a promo or a failed transaction is not a row at all.
-      if (parsed == null) continue;
-      if (known.contains(parsed.id) || known.contains(parsed.fingerprint)) {
+      if (initial == null) continue;
+      if (known.contains(initial.id) || known.contains(initial.fingerprint)) {
         continue;
       }
+
+      var parsed = initial;
+
+      // Hybrid AI decision: for untemplated / low-confidence rows (or rows
+      // still missing account/category/amount), consult Nudgy's AI classifier
+      // to verify it's a real transaction (not sneaky marketing) and enrich
+      // missing structured fields. Exact template hits that are already ready
+      // skip the AI call completely (zero latency/cost).
+      final decider = _aiDecider;
+      final needsAi =
+          decider != null && (parsed.confidence < 1.0 || !parsed.isReady);
+      if (needsAi) {
+        try {
+          final decision = await decider(
+            r,
+            _ledger.accounts,
+            _ledger.categories,
+          );
+          if (decision != null) {
+            if (!decision.isTransaction) {
+              // Nudgy judged this marketing/noise — drop it before it ever
+              // reaches the inbox.
+              continue;
+            }
+            parsed = _mergeAiDecision(parsed, decision);
+          }
+        } catch (e) {
+          debugPrint('CaptureInboxPresenter: AI decision failed: $e');
+        }
+      }
+
       known.add(parsed.fingerprint);
       known.add(parsed.id);
       added.add(parsed);
@@ -466,13 +516,75 @@ class CaptureInboxPresenter extends ChangeNotifier with SafeNotifier {
     return added;
   }
 
+  CapturedTransaction _mergeAiDecision(
+    CapturedTransaction base,
+    CaptureAiDecision ai,
+  ) {
+    final d = base.draft;
+    final nextType = d.type ?? ai.type;
+    final nextAmount = d.amount ?? ai.amount;
+    final nextAccount = d.accountId ?? ai.accountId;
+    final nextTransferTo = nextType == TransactionType.transfer
+        ? (d.transferToAccountId ?? ai.transferToAccountId)
+        : d.transferToAccountId;
+    final nextCategory = nextType == TransactionType.transfer
+        ? FinanceCategory.transferCategoryId
+        : (d.categoryId ?? ai.categoryId);
+    final nextDesc = (d.description.trim().isEmpty ||
+            d.description == '${base.sourceLabel} transaction')
+        ? (ai.description ?? d.description)
+        : d.description;
+    return base.copyWith(
+      draft: d.copyWith(
+        amount: nextAmount,
+        type: nextType,
+        accountId: nextAccount,
+        transferToAccountId: nextTransferTo,
+        categoryId: nextCategory,
+        description: nextDesc,
+      ),
+      confidence: max(base.confidence, 0.85),
+      updatedAt: _clock(),
+    );
+  }
+
   // ── Review ─────────────────────────────────────────────────────────────────
 
   /// Chip edits and the Add Transaction sheet both land here.
+  /// When a non-transfer category is picked, also backfills sibling pending
+  /// rows with the same merchant description and direction that still lack one.
   Future<void> setDraft(String id, ParsedTransaction draft) async {
     final item = byId(id);
     if (item == null || !item.isPending) return;
-    _replace(item.copyWith(draft: draft, updatedAt: _clock()));
+    final now = _clock();
+    _replace(item.copyWith(draft: draft, updatedAt: now));
+
+    if (draft.type != null &&
+        draft.type != TransactionType.transfer &&
+        draft.categoryId != null &&
+        draft.description.trim().isNotEmpty) {
+      final needle =
+          FinancePersonalDictionary.normalizeToken(draft.description);
+      if (needle.length >= 3) {
+        _items = [
+          for (final other in _items)
+            if (other.id != id &&
+                other.isPending &&
+                other.draft.type == draft.type &&
+                other.draft.categoryId == null &&
+                FinancePersonalDictionary.normalizeToken(
+                        other.draft.description) ==
+                    needle)
+              other.copyWith(
+                draft: other.draft.copyWith(categoryId: draft.categoryId),
+                updatedAt: now,
+              )
+            else
+              other,
+        ];
+      }
+    }
+
     safeNotify();
     await _persistItems();
   }
@@ -522,6 +634,11 @@ class CaptureInboxPresenter extends ChangeNotifier with SafeNotifier {
         month: toMonthKey(date),
       );
       await _ledger.addTransaction(posted);
+      // Teach the personal dictionary so future notifications from the same
+      // merchant auto-categorize without asking again.
+      if (description.trim().isNotEmpty) {
+        unawaited(_dict?.learn(description, d.categoryId!) ?? Future.value());
+      }
     }
 
     final at = _clock();
@@ -684,6 +801,10 @@ class CaptureInboxPresenter extends ChangeNotifier with SafeNotifier {
       map[package] = accountId;
     }
     await _applySettings(_settings.copyWith(accountBySource: map));
+    if (accountId != null && _applySourceAccounts()) {
+      safeNotify();
+      await _persistItems();
+    }
   }
 
   Future<void> setLast4Account(String last4, String? accountId) async {
@@ -694,6 +815,10 @@ class CaptureInboxPresenter extends ChangeNotifier with SafeNotifier {
       map[last4] = accountId;
     }
     await _applySettings(_settings.copyWith(accountByLast4: map));
+    if (accountId != null && _applySourceAccounts()) {
+      safeNotify();
+      await _persistItems();
+    }
   }
 
   Future<List<RecentApp>> recentApps() => _bridge.recentApps();

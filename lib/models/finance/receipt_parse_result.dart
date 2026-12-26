@@ -37,6 +37,7 @@ class ReceiptParseResult {
     this.currency,
     this.date,
     this.categoryHint,
+    this.cardLast4,
     this.confidence,
     this.httpStatus,
     this.detail,
@@ -59,6 +60,10 @@ class ReceiptParseResult {
   /// One or two plain words describing the purchase, for categorisation.
   final String? categoryHint;
 
+  /// Last 3–4 digits of the card/account printed on the receipt (e.g. "1637"),
+  /// when visible. Used to auto-select the matching [FinancialAccount].
+  final String? cardLast4;
+
   /// Model's confidence in the extracted total, 0–1.
   final double? confidence;
 
@@ -80,6 +85,13 @@ class ReceiptParseResult {
       return const ReceiptParseResult(ReceiptParseStatus.notReceipt);
     }
     final rawDate = json['date'] as String?;
+    final rawLast4 =
+        (json['card_last4'] as String?)?.replaceAll(RegExp(r'\D'), '');
+    final cardLast4 = rawLast4 != null && rawLast4.length >= 3
+        ? (rawLast4.length > 4
+            ? rawLast4.substring(rawLast4.length - 4)
+            : rawLast4)
+        : null;
     return ReceiptParseResult(
       ReceiptParseStatus.ok,
       total: total,
@@ -91,6 +103,7 @@ class ReceiptParseResult {
       categoryHint: (json['category_hint'] as String?)?.trim().isEmpty ?? true
           ? null
           : (json['category_hint'] as String).trim(),
+      cardLast4: cardLast4,
       confidence: (json['confidence'] as num?)?.toDouble(),
     );
   }

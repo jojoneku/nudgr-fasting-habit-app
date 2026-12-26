@@ -11,6 +11,7 @@ import '../../presenters/app_lock_presenter.dart';
 import '../../presenters/auth_presenter.dart';
 import '../../presenters/bills_receivables_presenter.dart';
 import '../../presenters/budget_presenter.dart';
+import '../../presenters/capture_inbox_presenter.dart';
 import '../../presenters/grocery_cart_presenter.dart';
 import '../../presenters/installment_presenter.dart';
 import '../../presenters/ledger_presenter.dart';
@@ -40,6 +41,7 @@ import 'design/web_theme.dart';
 import 'dev/preview_seed.dart';
 import 'pages/bills/web_bills_page.dart';
 import 'pages/budget/web_budget_page.dart';
+import 'pages/capture/web_capture_inbox_page.dart';
 import 'pages/dashboard/web_dashboard_page.dart';
 import 'pages/dashboard/web_dashboard_page_v2.dart';
 import 'pages/budget/web_budget_page_v2.dart';
@@ -154,6 +156,7 @@ class _TreasuryWebShellState extends State<TreasuryWebShell>
   late final TreasuryHistoryPresenter _historyPresenter;
   late final InstallmentPresenter _installmentPresenter;
   late final GroceryCartPresenter _groceryCartPresenter;
+  late final CaptureInboxPresenter _captureInboxPresenter;
   late final AuthPresenter _authPresenter;
   late final AiCoachPresenter _advisorPresenter;
 
@@ -217,6 +220,7 @@ class _TreasuryWebShellState extends State<TreasuryWebShell>
     _historyPresenter = _treasury.history;
     _installmentPresenter = _treasury.installments;
     _groceryCartPresenter = _treasury.groceryCart;
+    _captureInboxPresenter = _treasury.captureInbox;
     // Nudgy. `fasting` and `nutrition` are omitted: both are optional,
     // and constructing them here would init NotificationService / the sqflite
     // food DB — neither of which has a web implementation. The advisor entry
@@ -469,6 +473,7 @@ class _TreasuryWebShellState extends State<TreasuryWebShell>
           historyPresenter: _historyPresenter,
           installmentPresenter: _installmentPresenter,
           groceryCartPresenter: _groceryCartPresenter,
+          captureInboxPresenter: _captureInboxPresenter,
           authPresenter: _authPresenter,
           advisorPresenter: _advisorPresenter,
           nudgy: _nudgy,
@@ -490,6 +495,7 @@ class _TreasuryWebHome extends StatefulWidget {
   final TreasuryHistoryPresenter historyPresenter;
   final InstallmentPresenter installmentPresenter;
   final GroceryCartPresenter groceryCartPresenter;
+  final CaptureInboxPresenter captureInboxPresenter;
   final AuthPresenter authPresenter;
   final AiCoachPresenter advisorPresenter;
   final NudgyController nudgy;
@@ -510,6 +516,7 @@ class _TreasuryWebHome extends StatefulWidget {
     required this.historyPresenter,
     required this.installmentPresenter,
     required this.groceryCartPresenter,
+    required this.captureInboxPresenter,
     required this.authPresenter,
     required this.advisorPresenter,
     required this.nudgy,
@@ -648,6 +655,8 @@ class _TreasuryWebHomeState extends State<_TreasuryWebHome> {
         widget.dashPresenter.load();
       case WebDest.ledger:
         widget.ledgerPresenter.load();
+      case WebDest.inbox:
+        widget.captureInboxPresenter.load();
       case WebDest.bills:
         widget.billsPresenter.load();
       case WebDest.budget:
@@ -676,7 +685,15 @@ class _TreasuryWebHomeState extends State<_TreasuryWebHome> {
         return WebLedgerPageV2(
           presenter: widget.ledgerPresenter,
           filters: _ledgerFilters,
+          inboxPendingCount: widget.captureInboxPresenter.pendingCount,
+          onOpenInbox: () => _onSelectDest(WebDest.inbox),
           onOpenSetup: () => _onSelectDest(WebDest.setup),
+          trailing:
+              railShown ? null : NudgyHeaderButton(controller: widget.nudgy),
+        );
+      case WebDest.inbox:
+        return WebCaptureInboxPage(
+          presenter: widget.captureInboxPresenter,
           trailing:
               railShown ? null : NudgyHeaderButton(controller: widget.nudgy),
         );
@@ -744,6 +761,7 @@ class _TreasuryWebHomeState extends State<_TreasuryWebHome> {
     WebDest.history,
     WebDest.bills,
     WebDest.ledger,
+    WebDest.inbox,
     WebDest.setup,
     WebDest.goals,
   };
@@ -771,13 +789,18 @@ class _TreasuryWebHomeState extends State<_TreasuryWebHome> {
       valueListenable: webThemeMode,
       builder: (context, mode, _) => ListenableBuilder(
         // Nudgy too: dragging the Dashboard rail resizes the shell's column.
-        listenable: Listenable.merge([widget.billsPresenter, widget.nudgy]),
+        listenable: Listenable.merge([
+          widget.billsPresenter,
+          widget.captureInboxPresenter,
+          widget.nudgy,
+        ]),
         builder: (context, _) => WebShellV2(
           selected: _dest,
           rightRailWidth:
               widget.nudgy.hasCustomWidth ? widget.nudgy.width : null,
           onSelect: _onSelectDest,
           billsDueCount: _billsDue,
+          inboxPendingCount: widget.captureInboxPresenter.pendingCount,
           sync: widget.syncPresenter,
           email: widget.authPresenter.userEmail,
           displayName: widget.authPresenter.userDisplayName,
@@ -830,6 +853,7 @@ class _TreasuryWebHomeState extends State<_TreasuryWebHome> {
       historyPresenter: widget.historyPresenter,
       installmentPresenter: widget.installmentPresenter,
       groceryCartPresenter: widget.groceryCartPresenter,
+      captureInboxPresenter: widget.captureInboxPresenter,
       // Narrow web has no sidebar, so sign-out, the theme toggle and the
       // Nudgy get a tab of their own. Occupies the same index as
       // the rail's trailing destination, keeping the mapping 1:1.

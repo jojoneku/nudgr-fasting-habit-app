@@ -49,6 +49,7 @@ String buildFinanceClassifierPrompt({
             'name': a.name,
             'kind': a.category.name,
             if (a.isLiability) 'liability': true,
+            if (a.accountLast4 != null) 'last4': a.accountLast4,
           })
       .toList(growable: false));
   final categoriesJson = jsonEncode(categories

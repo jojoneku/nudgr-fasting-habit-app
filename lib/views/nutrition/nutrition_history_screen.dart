@@ -1309,7 +1309,22 @@ class _WeightSection extends StatelessWidget {
                               Material(
                                 color: Colors.transparent,
                                 child: InkWell(
-                                  onTap: () => presenter.deleteWeight(entry.id),
+                                  onTap: () async {
+                                    final ok = await AppConfirmDialog.confirm(
+                                      context: context,
+                                      title: 'Delete weight entry?',
+                                      body:
+                                          '${entry.weightKg.toStringAsFixed(1)} kg on ${_formatDate(entry.loggedAt)}',
+                                      confirmLabel: 'Delete',
+                                      isDestructive: true,
+                                    );
+                                    if (!ok || !context.mounted) return;
+                                    await presenter.deleteWeight(entry.id);
+                                    if (context.mounted) {
+                                      AppToast.show(
+                                          context, 'Deleted weight entry');
+                                    }
+                                  },
                                   borderRadius: BorderRadius.circular(999),
                                   child: Padding(
                                     padding: const EdgeInsets.all(4),

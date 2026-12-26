@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:intermittent_fasting/app_colors.dart';
 import 'package:intermittent_fasting/models/grocery/cart_item.dart';
 import 'package:intermittent_fasting/models/grocery/item_unit.dart';
 import 'package:intermittent_fasting/presenters/grocery_cart_presenter.dart';
+import 'package:intermittent_fasting/utils/app_radii.dart';
 import 'package:intermittent_fasting/utils/app_spacing.dart';
 import 'package:intermittent_fasting/utils/finance_format.dart';
 import 'package:intermittent_fasting/views/treasury/grocery/add_cart_item_sheet.dart';
@@ -370,23 +372,25 @@ class _CartItemTile extends StatelessWidget {
       background: Container(
         alignment: Alignment.centerRight,
         padding: const EdgeInsets.only(right: AppSpacing.md),
-        color: cs.errorContainer,
-        child: Icon(Icons.delete_outline, color: cs.onErrorContainer),
+        decoration: BoxDecoration(
+          color: cs.error,
+          borderRadius: AppRadii.mdBorder,
+        ),
+        child: Icon(Icons.delete_outline, color: cs.onError),
       ),
       // Remove via the data model (awaited) rather than onDismissed, so the
       // row leaves the tree on the rebuild — avoids the "dismissed Dismissible
       // still in the tree" assertion when the persist write spans a frame.
       confirmDismiss: (_) async {
+        HapticFeedback.mediumImpact();
         final index = presenter.items.indexWhere((i) => i.id == item.id);
         final removed = item;
         await presenter.removeItem(item.id);
         if (context.mounted) {
-          AppToast.action(
+          AppToast.undo(
             context,
             message: '${removed.name} removed',
-            actionLabel: 'Undo',
-            onAction: () =>
-                presenter.restoreItem(removed, index < 0 ? 0 : index),
+            onUndo: () => presenter.restoreItem(removed, index < 0 ? 0 : index),
           );
         }
         return true;

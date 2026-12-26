@@ -73,6 +73,7 @@ class _WebAccountFormDialogV2State extends State<WebAccountFormDialogV2> {
   final _creditLimitController = TextEditingController();
   final _financeRateController = TextEditingController();
   final _minimumFixedController = TextEditingController();
+  final _last4Controller = TextEditingController();
 
   /// Field errors shown under their [WebField]; cleared on each submit.
   final Map<String, String> _errors = {};
@@ -113,6 +114,9 @@ class _WebAccountFormDialogV2State extends State<WebAccountFormDialogV2> {
   bool get _isGoal => _category == AccountCategory.goal;
   bool get _isTimeDeposit => _category == AccountCategory.timeDeposit;
   bool get _isCustodian => _category == AccountCategory.custodian;
+  bool get _supportsLast4 =>
+      _category != AccountCategory.cash &&
+      _category != AccountCategory.custodian;
   bool get _isCredit =>
       _category == AccountCategory.creditCard ||
       _category == AccountCategory.creditLine ||
@@ -167,6 +171,9 @@ class _WebAccountFormDialogV2State extends State<WebAccountFormDialogV2> {
             existing.minimumFixedAmount!.toStringAsFixed(2);
       }
       _creditBrand = existing.creditBrand;
+      if (existing.accountLast4 != null) {
+        _last4Controller.text = existing.accountLast4!;
+      }
     }
   }
 
@@ -178,6 +185,7 @@ class _WebAccountFormDialogV2State extends State<WebAccountFormDialogV2> {
     _creditLimitController.dispose();
     _financeRateController.dispose();
     _minimumFixedController.dispose();
+    _last4Controller.dispose();
     super.dispose();
   }
 
@@ -241,6 +249,12 @@ class _WebAccountFormDialogV2State extends State<WebAccountFormDialogV2> {
       final rate = optionalAmountValidator(_financeRateController.text);
       if (rate != null) errors['financeRate'] = rate;
     }
+    if (_supportsLast4) {
+      final raw = _last4Controller.text.trim();
+      if (raw.isNotEmpty && raw.length < 3) {
+        errors['last4'] = 'Enter 3–4 digits or leave blank';
+      }
+    }
     setState(() {
       _errors
         ..clear()
@@ -302,6 +316,9 @@ class _WebAccountFormDialogV2State extends State<WebAccountFormDialogV2> {
                 ? financeRatePercent / 100
                 : null,
         creditBrand: _isCredit ? _creditBrand : null,
+        accountLast4: _supportsLast4
+            ? FinancialAccount.normalizeLast4(_last4Controller.text)
+            : null,
         // The web form has no switch for this yet (Plan 072): keep it.
         postsOnReceipt: _isCredit && (widget.existing?.postsOnReceipt ?? false),
         // No sub-limit picker on web yet: keep what the phone set, or saving
@@ -428,6 +445,25 @@ class _WebAccountFormDialogV2State extends State<WebAccountFormDialogV2> {
           ),
           const SizedBox(height: WebInsets.lg),
           _balanceRow(context),
+          if (_supportsLast4) ...[
+            const SizedBox(height: WebInsets.lg),
+            WebField(
+              label: 'Card / account last 4 digits (optional)',
+              helper:
+                  'Used by Capture Inbox and Nudgy to match notifications & receipts',
+              error: _errors['last4'],
+              child: WebInput(
+                controller: _last4Controller,
+                hint: 'e.g. 1637',
+                keyboardType: TextInputType.number,
+                inputFormatters: [
+                  FilteringTextInputFormatter.digitsOnly,
+                  LengthLimitingTextInputFormatter(4),
+                ],
+                error: _errors['last4'] != null,
+              ),
+            ),
+          ],
           const SizedBox(height: WebInsets.lg),
           _lookField(context),
           if (_isTimeDeposit) ...[
