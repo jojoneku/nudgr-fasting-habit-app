@@ -82,7 +82,10 @@ ThemeData buildDarkTheme() {
       modalBackgroundColor: AppColors.sheet,
       surfaceTintColor: Colors.transparent,
     ),
-    snackBarTheme: const SnackBarThemeData(behavior: SnackBarBehavior.floating),
+    snackBarTheme: base.snackBarTheme.copyWith(
+      behavior: SnackBarBehavior.floating,
+      shape: const RoundedRectangleBorder(borderRadius: AppRadii.mdBorder),
+    ),
     // Chips (category / reminder-day / filter pills). Flex's default selected
     // fill lands on the near-black secondaryContainer; override with a legible
     // blue tint and a comfortable height (~44px, meeting the touch target) so
@@ -192,7 +195,10 @@ ThemeData buildLightTheme() {
       modalBackgroundColor: AppColorsLight.sheet,
       surfaceTintColor: Colors.transparent,
     ),
-    snackBarTheme: const SnackBarThemeData(behavior: SnackBarBehavior.floating),
+    snackBarTheme: base.snackBarTheme.copyWith(
+      behavior: SnackBarBehavior.floating,
+      shape: const RoundedRectangleBorder(borderRadius: AppRadii.mdBorder),
+    ),
     // See dark theme: keep chip pills legible (blue tint, not a dark fill) and
     // tall enough to sit proportionately beside the field boxes.
     chipTheme: ChipThemeData(

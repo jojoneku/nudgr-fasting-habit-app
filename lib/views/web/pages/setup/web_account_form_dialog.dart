@@ -112,6 +112,7 @@ class _WebAccountFormDialogState extends State<WebAccountFormDialog> {
   final _creditLimitController = TextEditingController();
   final _financeRateController = TextEditingController();
   final _minimumFixedController = TextEditingController();
+  final _last4Controller = TextEditingController();
 
   AccountCategory _category = AccountCategory.bank;
   String _selectedColor = _colorOptions[0];
@@ -148,6 +149,9 @@ class _WebAccountFormDialogState extends State<WebAccountFormDialog> {
   bool get _isGoal => _category == AccountCategory.goal;
   bool get _isTimeDeposit => _category == AccountCategory.timeDeposit;
   bool get _isCustodian => _category == AccountCategory.custodian;
+  bool get _supportsLast4 =>
+      _category != AccountCategory.cash &&
+      _category != AccountCategory.custodian;
   // Liability categories carry credit details (limit, statement/due dates, rate).
   bool get _isCredit =>
       _category == AccountCategory.creditCard ||
@@ -212,6 +216,9 @@ class _WebAccountFormDialogState extends State<WebAccountFormDialog> {
             existing.minimumFixedAmount!.toStringAsFixed(2);
       }
       _creditBrand = existing.creditBrand;
+      if (existing.accountLast4 != null) {
+        _last4Controller.text = existing.accountLast4!;
+      }
     }
   }
 
@@ -223,6 +230,7 @@ class _WebAccountFormDialogState extends State<WebAccountFormDialog> {
     _creditLimitController.dispose();
     _financeRateController.dispose();
     _minimumFixedController.dispose();
+    _last4Controller.dispose();
     super.dispose();
   }
 
@@ -319,6 +327,9 @@ class _WebAccountFormDialogState extends State<WebAccountFormDialog> {
                 ? financeRatePercent / 100
                 : null,
         creditBrand: _isCredit ? _creditBrand : null,
+        accountLast4: _supportsLast4
+            ? FinancialAccount.normalizeLast4(_last4Controller.text)
+            : null,
         // The web form has no switch for this yet (Plan 072): keep it.
         postsOnReceipt: _isCredit && (widget.existing?.postsOnReceipt ?? false),
         // No sub-limit picker on web yet: keep what the phone set, or saving
@@ -510,6 +521,34 @@ class _WebAccountFormDialogState extends State<WebAccountFormDialog> {
                           ),
                         ],
                       ),
+                      if (_supportsLast4) ...[
+                        const SizedBox(height: WebInsets.lg),
+                        TextFormField(
+                          controller: _last4Controller,
+                          keyboardType: TextInputType.number,
+                          inputFormatters: [
+                            FilteringTextInputFormatter.digitsOnly,
+                            LengthLimitingTextInputFormatter(4),
+                          ],
+                          decoration: const InputDecoration(
+                            labelText:
+                                'Card / Account Last 4 Digits (Optional)',
+                            hintText: 'e.g. 1637',
+                            prefixText: '•••• ',
+                            helperText:
+                                'Used by Capture Inbox and Nudgy to match notifications & receipts',
+                            isDense: true,
+                            border: OutlineInputBorder(),
+                          ),
+                          validator: (v) {
+                            final t = v?.trim() ?? '';
+                            if (t.isEmpty) return null;
+                            return t.length < 3
+                                ? 'Enter 3–4 digits or leave blank'
+                                : null;
+                          },
+                        ),
+                      ],
                       const SizedBox(height: WebInsets.lg),
                       // Icon / monogram picker
                       Text(

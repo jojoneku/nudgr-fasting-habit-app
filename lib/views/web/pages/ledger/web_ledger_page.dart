@@ -351,20 +351,11 @@ class _WebLedgerPageState extends State<WebLedgerPage> {
   }
 
   void _offerUndo(String message, List<TransactionRecord> removed) {
-    final cs = Theme.of(context).colorScheme;
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(
-        behavior: SnackBarBehavior.floating,
-        width: 420,
-        duration: const Duration(seconds: 6),
-        content: Text(message),
-        action: SnackBarAction(
-          label: 'Undo',
-          textColor: cs.inversePrimary,
-          onPressed: () => _p.restoreTransactions(removed),
-        ),
-      ));
+    AppToast.undo(
+      context,
+      message: message,
+      onUndo: () => _p.restoreTransactions(removed),
+    );
   }
 
   /// Confirms a destructive bulk delete of [count] transactions. (Plan 052 U2)

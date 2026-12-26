@@ -71,16 +71,21 @@ void main() {
       expect(WebDest.fromMobileTabIndex(5), isNull);
     });
 
-    test('round-trips every destination through its mobile index', () {
+    test('round-trips every primary destination through its mobile index', () {
       for (final d in WebDest.values) {
-        expect(WebDest.fromMobileTabIndex(d.mobileTabIndex), d);
+        if (d == WebDest.inbox) {
+          // On narrow web, Capture Inbox lives inside the Ledger tab.
+          expect(WebDest.fromMobileTabIndex(d.mobileTabIndex), WebDest.ledger);
+        } else {
+          expect(WebDest.fromMobileTabIndex(d.mobileTabIndex), d);
+        }
       }
     });
 
-    test('groups: Overview, Money ×3, Plan, Review; Setup in none', () {
+    test('groups: Overview, Money ×4, Plan, Review; Setup in none', () {
       expect(WebDest.inGroup(WebNavGroup.overview), [WebDest.dashboard]);
       expect(WebDest.inGroup(WebNavGroup.money),
-          [WebDest.ledger, WebDest.bills, WebDest.budget]);
+          [WebDest.ledger, WebDest.inbox, WebDest.bills, WebDest.budget]);
       expect(WebDest.inGroup(WebNavGroup.plan), [WebDest.goals]);
       expect(WebDest.inGroup(WebNavGroup.review), [WebDest.history]);
       expect(WebDest.setup.group, isNull);

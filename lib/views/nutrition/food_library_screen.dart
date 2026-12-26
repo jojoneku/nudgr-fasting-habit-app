@@ -962,7 +962,21 @@ class _TemplateRow extends StatelessWidget {
               child: IconButton(
                 icon: Icon(Icons.delete_outline,
                     color: cs.onSurfaceVariant, size: 16),
-                onPressed: () => presenter.deleteFoodTemplate(template.id),
+                tooltip: 'Delete template',
+                onPressed: () async {
+                  final ok = await AppConfirmDialog.confirm(
+                    context: context,
+                    title: 'Delete "${template.name}"?',
+                    body: 'This removes the meal template from your library.',
+                    confirmLabel: 'Delete',
+                    isDestructive: true,
+                  );
+                  if (!ok || !context.mounted) return;
+                  await presenter.deleteFoodTemplate(template.id);
+                  if (context.mounted) {
+                    AppToast.show(context, 'Deleted "${template.name}"');
+                  }
+                },
               ),
             ),
           ],

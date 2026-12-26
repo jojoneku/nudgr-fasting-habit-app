@@ -59,19 +59,25 @@ final Map<String, List<CaptureTemplate>> kCaptureTemplates = {
   // ── GCash ────────────────────────────────────────────────────────────────
   'com.globe.gcash.android': [
     // [real] "You have sent PHP 500.00 to JUAN D. 09171234567. Ref. No. …"
+    // Also covers QR Ph / Express Send / GCredit / GLoan / GGives / GSave payments.
     CaptureTemplate(
-      r'you have (?:sent|paid)\s+' +
+      r'you have (?:sent|paid|transferred)\s+' +
           kAmountGroup +
-          r'\s+(?:of gcash\s+)?to\s+' +
+          r'\s+(?:of gcash\s+)?(?:via\s+\w+\s+)?to\s+' +
           kCounterpartyGroup,
       TransactionType.outflow,
     ),
     // [guess] "Your payment of PHP 1,250.00 to JOLLIBEE via QR …"
     CaptureTemplate(
-      r'(?:your )?payment of\s+' +
+      r'(?:your )?(?:bills?\s+|qr\s+)?payment of\s+' +
           kAmountGroup +
-          r'\s+to\s+' +
+          r'\s+(?:to|for)\s+' +
           kCounterpartyGroup,
+      TransactionType.outflow,
+    ),
+    // [guess] "You bought PHP 100.00 load for 0917…"
+    CaptureTemplate(
+      r'you (?:have )?bought\s+' + kAmountGroup + r'\s+(?:worth of\s+)?load',
       TransactionType.outflow,
     ),
     // [real] "Cash out of PHP 200.00 successful."
@@ -115,8 +121,27 @@ final Map<String, List<CaptureTemplate>> kCaptureTemplates = {
   'com.paymaya': [
     // [guess] "You paid PHP 350.00 to Grab Philippines using your Maya card ending in 1234 …"
     CaptureTemplate(
-      r'you (?:paid|sent)\s+' + kAmountGroup + r'\s+to\s+' + kCounterpartyGroup,
+      r'you (?:have )?(?:paid|sent|transferred)\s+' +
+          kAmountGroup +
+          r'\s+(?:to|at)\s+' +
+          kCounterpartyGroup,
       TransactionType.outflow,
+    ),
+    // [guess] "Your Maya Card ending in 1234 was used for PHP 450.00 at JOLLIBEE"
+    CaptureTemplate(
+      r'your maya.*?' +
+          kLast4Group +
+          r'\s+was (?:used|charged)(?:\s+for)?\s+' +
+          kAmountGroup +
+          r'(?:\s+(?:at|to)\s+' +
+          kCounterpartyGroup +
+          r')?',
+      TransactionType.outflow,
+    ),
+    // [guess] "Interest of PHP 12.34 has been credited to your Maya Savings"
+    CaptureTemplate(
+      r'interest of\s+' + kAmountGroup + r'\s+(?:has been |was )?credited',
+      TransactionType.inflow,
     ),
     // [real] title "Money received", body "You received 500.00 in your wallet via InstaPay"
     CaptureTemplate(
@@ -221,11 +246,31 @@ final Map<String, List<CaptureTemplate>> kCaptureTemplates = {
     ),
     // [guess] "A purchase of PHP 1,500.00 was made on your BPI Credit Card ending in 1234 at SHOPEE …"
     CaptureTemplate(
-      r'purchase of\s+' +
+      r'(?:a )?(?:purchase|transaction) of\s+' +
           kAmountGroup +
-          r'\s+was made on your .*?' +
+          r'\s+was (?:made|charged) (?:on|to) your .*?' +
           kLast4Group +
-          r'\s+at\s+' +
+          r'(?:\s+at\s+' +
+          kCounterpartyGroup +
+          r')?',
+      TransactionType.outflow,
+    ),
+    // [guess] "Your BPI Credit Card ending in 1234 was used for PHP 850.00 at STARBUCKS"
+    CaptureTemplate(
+      r'your bpi.*?' +
+          kLast4Group +
+          r'\s+was (?:used|charged)(?:\s+for)?\s+' +
+          kAmountGroup +
+          r'(?:\s+(?:at|to)\s+' +
+          kCounterpartyGroup +
+          r')?',
+      TransactionType.outflow,
+    ),
+    // [guess] "You have successfully transferred PHP 2,000.00 to …"
+    CaptureTemplate(
+      r'you have (?:successfully )?(?:transferred|sent|paid)\s+' +
+          kAmountGroup +
+          r'\s+to\s+' +
           kCounterpartyGroup,
       TransactionType.outflow,
     ),
@@ -370,6 +415,120 @@ final Map<String, List<CaptureTemplate>> kCaptureTemplates = {
           r')?',
       TransactionType.outflow,
     ),
+    // [guess] "You have received PHP 5,000.00 via InstaPay from …"
+    CaptureTemplate(
+      r'you (?:have )?received\s+' +
+          kAmountGroup +
+          r'(?:\s+via\s+\w+)?(?:\s+from\s+' +
+          kCounterpartyGroup +
+          r')?',
+      TransactionType.inflow,
+    ),
+    // [guess] "You have successfully transferred PHP 1,000.00 to …"
+    CaptureTemplate(
+      r'you have (?:successfully )?(?:transferred|sent)\s+' +
+          kAmountGroup +
+          r'\s+to\s+' +
+          kCounterpartyGroup,
+      TransactionType.outflow,
+    ),
+  ],
+  // ── BDO Online ───────────────────────────────────────────────────────────
+  'ph.com.bdo.retail': [
+    CaptureTemplate(
+      r'you (?:have )?(?:successfully )?(?:sent|transferred|paid)\s+' +
+          kAmountGroup +
+          r'\s+to\s+' +
+          kCounterpartyGroup,
+      TransactionType.outflow,
+    ),
+    CaptureTemplate(
+      r'you (?:have )?received\s+' +
+          kAmountGroup +
+          r'(?:\s+via\s+\w+)?(?:\s+from\s+' +
+          kCounterpartyGroup +
+          r')?',
+      TransactionType.inflow,
+    ),
+    CaptureTemplate(
+      r'(?:a )?(?:purchase|transaction|charge) of\s+' +
+          kAmountGroup +
+          r'.*?' +
+          kLast4Group +
+          r'(?:\s+at\s+' +
+          kCounterpartyGroup +
+          r')?',
+      TransactionType.outflow,
+    ),
+    CaptureTemplate(
+      kAmountGroup +
+          r'\s+(?:was|has been)\s+debited from your .*?' +
+          kLast4Group,
+      TransactionType.outflow,
+    ),
+    CaptureTemplate(
+      kAmountGroup +
+          r'\s+(?:was|has been)\s+credited to your .*?' +
+          kLast4Group,
+      TransactionType.inflow,
+    ),
+  ],
+  // ── BDO Pay ──────────────────────────────────────────────────────────────
+  'ph.com.bdo.pay': [
+    CaptureTemplate(
+      r'you (?:have )?(?:successfully )?(?:sent|transferred|paid)\s+' +
+          kAmountGroup +
+          r'\s+to\s+' +
+          kCounterpartyGroup,
+      TransactionType.outflow,
+    ),
+    CaptureTemplate(
+      r'(?:your )?(?:qr\s+|bills?\s+)?payment of\s+' +
+          kAmountGroup +
+          r'\s+(?:to|at)\s+' +
+          kCounterpartyGroup,
+      TransactionType.outflow,
+    ),
+    CaptureTemplate(
+      r'you (?:have )?received\s+' +
+          kAmountGroup +
+          r'(?:\s+via\s+\w+)?(?:\s+from\s+' +
+          kCounterpartyGroup +
+          r')?',
+      TransactionType.inflow,
+    ),
+  ],
+  // ── Shopee / ShopeePay (payment-only; promos & shipping are rejected) ────
+  'com.shopee.ph': [
+    CaptureTemplate(
+      r'(?:you have paid|shopeepay payment of|payment of)\s+' +
+          kAmountGroup +
+          r'(?:\s+(?:to|at|for)\s+' +
+          kCounterpartyGroup +
+          r')?',
+      TransactionType.outflow,
+    ),
+    CaptureTemplate(
+      r'you (?:have )?(?:sent|transferred)\s+' +
+          kAmountGroup +
+          r'\s+to\s+' +
+          kCounterpartyGroup,
+      TransactionType.outflow,
+    ),
+    CaptureTemplate(
+      r'you (?:have )?received\s+' +
+          kAmountGroup +
+          r'(?:\s+from\s+' +
+          kCounterpartyGroup +
+          r')?',
+      TransactionType.inflow,
+    ),
+    CaptureTemplate(
+      r'(?:shopeepay\s+)?top[- ]?up of\s+' +
+          kAmountGroup +
+          r'\s+(?:was\s+)?successful',
+      TransactionType.inflow,
+    ),
   ],
 };
 
@@ -406,7 +565,19 @@ const String kGmailPackage = 'com.google.android.gm';
 /// Title words a source must carry before the listener keeps it. Seeded when
 /// the source is turned on; the user can change the list in Settings.
 const Map<String, List<String>> kCaptureSenderFilterDefaults = {
-  kGmailPackage: ['BPI'],
+  kGmailPackage: [
+    'BPI',
+    'BDO',
+    'UnionBank',
+    'GCash',
+    'Maya',
+    'GoTyme',
+    'MariBank',
+    'SeaBank',
+    'Metrobank',
+    'RCBC',
+    'EastWest',
+  ],
 };
 
 /// Preset sources offered in Settings before the user adds any. Package names

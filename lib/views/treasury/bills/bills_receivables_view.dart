@@ -474,6 +474,7 @@ class _BillsReceivablesViewState extends State<BillsReceivablesView> {
       b.id,
       applyToFuture: scope == RecurringScope.thisAndFuture,
     );
+    if (mounted) AppToast.show(context, 'Deleted "${b.name}"');
   }
 
   Future<void> _confirmDeleteReceivable(Receivable r) async {
@@ -489,6 +490,7 @@ class _BillsReceivablesViewState extends State<BillsReceivablesView> {
       r.id,
       applyToFuture: scope == RecurringScope.thisAndFuture,
     );
+    if (mounted) AppToast.show(context, 'Deleted "${r.name}"');
   }
 
   Future<void> _confirmDeleteExpense(BudgetedExpense e) async {
@@ -504,13 +506,17 @@ class _BillsReceivablesViewState extends State<BillsReceivablesView> {
       e.id,
       applyToFuture: scope == RecurringScope.thisAndFuture,
     );
+    if (mounted) AppToast.show(context, 'Deleted "${e.name}"');
   }
 
   void _confirmDeleteInstallment(Installment inst) => _confirmDelete(
         title: 'Delete Installment',
         body: 'Delete "${inst.name}"? All linked payment transactions '
             'will also be removed.',
-        onConfirm: () => widget.installmentPresenter.deleteInstallment(inst.id),
+        onConfirm: () async {
+          await widget.installmentPresenter.deleteInstallment(inst.id);
+          if (mounted) AppToast.show(context, 'Deleted "${inst.name}"');
+        },
       );
 
   void _showStatementItems(Bill b) => StatementBreakdownSheet.show(

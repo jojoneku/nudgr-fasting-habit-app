@@ -18,6 +18,8 @@ import '../models/finance/financial_account.dart';
 import '../models/finance/receipt_parse_result.dart';
 import '../models/food_parse_result.dart';
 import '../models/food_search_candidate.dart';
+import '../models/finance/raw_capture.dart';
+import '../utils/capture_ai_classifier.dart';
 import '../utils/finance_classifier_parser.dart';
 import '../utils/food_nlp_parser.dart';
 import '../utils/food_unit_converter.dart';
@@ -1080,6 +1082,48 @@ class OnDeviceAiCoachService implements AiCoachService {
       return step;
     } catch (e) {
       debugPrint('OnDeviceAiCoachService.runFinanceClassifierStep failed: $e');
+      return null;
+    } finally {
+      try {
+        await chat.session.close();
+      } catch (_) {}
+    }
+  }
+
+  /// Offline Nudgy AI decision for an ambiguous captured notification via
+  /// `flutter_gemma`. Returns null if the model is not installed/loaded.
+  Future<CaptureAiDecision?> classifyCapturedNotification({
+    required RawCapture raw,
+    required List<FinancialAccount> accounts,
+    required List<FinanceCategory> categories,
+  }) async {
+    final model = _model;
+    if (model == null || _deviceIncompatible) return null;
+    final chat = await model.createChat(
+      temperature: 0.1,
+      topK: 1,
+      isThinking: false,
+      modelType: ModelType.qwen,
+    );
+    try {
+      final prompt = buildCaptureDecisionPrompt(
+        raw: raw,
+        accounts: accounts,
+        categories: categories,
+      );
+      await chat.addQuery(Message(text: prompt, isUser: true));
+      final response =
+          await chat.generateChatResponse().timeout(const Duration(seconds: 6));
+      final text =
+          response is TextResponse ? response.token : response.toString();
+      return parseCaptureDecisionResponse(
+        text: text,
+        accounts: accounts,
+        categories: categories,
+      );
+    } catch (e) {
+      debugPrint(
+          'OnDeviceAiCoachService.classifyCapturedNotification failed: $e');
       return null;
     } finally {
       try {

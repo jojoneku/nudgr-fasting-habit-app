@@ -311,7 +311,14 @@ const List<AiTool> kFinanceTools = [
         'amount': {'type': 'number', 'description': 'In pesos.'},
         'type': {
           'type': 'string',
-          'enum': ['savings', 'goal', 'sinkingFund', 'gift', 'other'],
+          'enum': [
+            'savings',
+            'goal',
+            'sinkingFund',
+            'gift',
+            'cardPayment',
+            'other'
+          ],
         },
         'destinationAccount': {
           'type': 'string',
@@ -968,7 +975,14 @@ const List<AiTool> kFinanceTools = [
         'amount': {'type': 'number', 'description': 'Updated amount in pesos.'},
         'type': {
           'type': 'string',
-          'enum': ['savings', 'goal', 'sinkingFund', 'gift', 'other'],
+          'enum': [
+            'savings',
+            'goal',
+            'sinkingFund',
+            'gift',
+            'cardPayment',
+            'other'
+          ],
           'description': 'Updated set-aside purpose.',
         },
         'destinationAccount': {

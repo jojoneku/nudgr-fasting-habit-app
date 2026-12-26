@@ -53,6 +53,7 @@ String buildFinanceExtractionPrompt({
             'name': a.name,
             'kind': a.category.name,
             if (a.isLiability) 'liability': true,
+            if (a.accountLast4 != null) 'last4': a.accountLast4,
           })
       .toList(growable: false));
 
@@ -97,8 +98,9 @@ String buildFinanceExtractionPrompt({
       '"in maribank ... all yesterday" sets the account AND the date for every '
       'entry in that message. This is the most important rule here.\n'
       '3. "account" and "category" MUST be an exact "name" from the lists '
-      'above. Never invent one. If nothing fits, set the field null and add its '
-      'name to "missing".\n'
+      'above. Never invent one. If the message cites a card/account ending in '
+      '3-4 digits, match the account whose "last4" ends with those digits. If '
+      'nothing fits, set the field null and add its name to "missing".\n'
       '4. "missing" lists ONLY these structured fields you could not determine: '
       'amount, type, account, transferTo, category. Never list description, '
       'note or owedBy.\n'

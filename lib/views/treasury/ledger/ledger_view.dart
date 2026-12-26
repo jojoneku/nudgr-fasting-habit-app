@@ -1966,13 +1966,12 @@ Widget _buildTxnTile(
       // credited. The removed set comes back so Undo restores every leg.
       final removed = await presenter.deleteTransactionOrGroup(deleted.id);
       if (removed.isEmpty || !context.mounted) return;
-      AppToast.action(
+      AppToast.undo(
         context,
         message: deleted.transferGroupId != null
             ? 'Deleted transfer "${deleted.description}"'
             : 'Deleted "${deleted.description}"',
-        actionLabel: 'Undo',
-        onAction: () => presenter.restoreTransactions(removed),
+        onUndo: () => presenter.restoreTransactions(removed),
       );
     },
   );

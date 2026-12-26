@@ -3,7 +3,7 @@ import 'package:intermittent_fasting/models/finance/bill.dart'
 
 /// Classifies a budgeted set-aside so the UI can group/label it. Replaces the
 /// old reuse of `BillType`, which was bill-oriented and a poor fit here.
-enum SetAsideType { savings, goal, sinkingFund, gift, other }
+enum SetAsideType { savings, goal, sinkingFund, gift, cardPayment, other }
 
 extension SetAsideTypeLabel on SetAsideType {
   String get label => switch (this) {
@@ -11,6 +11,7 @@ extension SetAsideTypeLabel on SetAsideType {
         SetAsideType.goal => 'Goal',
         SetAsideType.sinkingFund => 'Sinking Fund',
         SetAsideType.gift => 'Gift',
+        SetAsideType.cardPayment => 'Card Payment',
         SetAsideType.other => 'Other',
       };
 }

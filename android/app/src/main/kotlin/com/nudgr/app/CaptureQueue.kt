@@ -25,6 +25,7 @@ object CaptureQueue {
     private const val KEY_ALLOWLIST = "allowlist"
     private const val KEY_TITLE_FILTERS = "titleFilters"
     private const val KEY_FINGERPRINTS = "recentFingerprints"
+    private const val KEY_FINGERPRINT_TIMES = "recentFingerprintTimes"
     private const val KEY_RECENT_APPS = "recentApps"
     private const val KEY_LAST_CONNECTED = "lastConnectedAt"
     private const val KEY_LAST_CAPTURE = "lastCaptureAt"
@@ -134,6 +135,35 @@ object CaptureQueue {
         }
         ring.put(fp)
         writeArray(KEY_FINGERPRINTS, trimFront(ring, MAX_FINGERPRINTS))
+        return false
+    }
+
+    /**
+     * Sliding-window dedupe: true if [contentHash] was already captured within
+     * [windowMs] of [postTime]. Unlike a fixed epoch bucket, notifications
+     * re-posted 2 seconds apart across a minute boundary still collapse.
+     */
+    @Synchronized
+    fun seenWithin(contentHash: String, postTime: Long, windowMs: Long = 120_000L): Boolean {
+        val map = readObject(KEY_FINGERPRINT_TIMES)
+        val prev = map.optLong(contentHash, Long.MIN_VALUE)
+        if (prev != Long.MIN_VALUE && kotlin.math.abs(postTime - prev) <= windowMs) {
+            return true
+        }
+        map.put(contentHash, postTime)
+        while (map.length() > MAX_FINGERPRINTS) {
+            var oldestKey: String? = null
+            var oldestTime = Long.MAX_VALUE
+            for (key in map.keys()) {
+                val ts = map.optLong(key, 0L)
+                if (ts < oldestTime) {
+                    oldestTime = ts
+                    oldestKey = key
+                }
+            }
+            map.remove(oldestKey ?: break)
+        }
+        prefs().edit().putString(KEY_FINGERPRINT_TIMES, map.toString()).apply()
         return false
     }
 

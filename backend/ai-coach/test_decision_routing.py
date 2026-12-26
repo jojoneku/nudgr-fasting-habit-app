@@ -397,3 +397,61 @@ def test_reminder_block_includes_image_type_and_injection_warning():
     assert "SECURITY WARNING:" in text
 
 
+def test_triage_notification_rejects_marketing_and_resolves_transaction(monkeypatch):
+    monkeypatch.setattr(lf, "_GEMINI_DECISION_ENABLED", True)
+    monkeypatch.setattr(lf, "_GEMINI_API_KEY", "test-key")
+
+    # 1. Marketing promo -> is_transaction: False
+    monkeypatch.setattr(
+        lf.urllib.request,
+        "urlopen",
+        lambda req, timeout=None: _FakeHttpResponse({
+            "answers": {
+                "is_transaction": {"noul": 0.08, "confidence": 0.92},
+                "flow_type": {"choice": "none", "confidence": 0.95},
+            }
+        }),
+    )
+    promo_event = _event({
+        "app": "GCash",
+        "title": "GCash Promo",
+        "text": "Spend PHP 2,000 today and earn PHP 500 cashback!",
+        "accounts": ["GCash", "BPI Rewards (ending 1637)"],
+        "categories": ["Food & Drinks"],
+    }, op="triageNotification")
+    promo_resp = lf.lambda_handler(promo_event, None)
+    assert promo_resp["statusCode"] == 200
+    promo_body = json.loads(promo_resp["body"])
+    assert promo_body["enabled"] is True
+    assert promo_body["is_transaction"] is False
+    assert "suggested_account" not in promo_body
+
+    # 2. Real card purchase -> is_transaction: True + account & category resolved
+    monkeypatch.setattr(
+        lf.urllib.request,
+        "urlopen",
+        lambda req, timeout=None: _FakeHttpResponse({
+            "answers": {
+                "is_transaction": {"noul": 0.97, "confidence": 0.97},
+                "flow_type": {"choice": "outflow", "confidence": 0.96},
+                "account": {"choice": "a1", "confidence": 0.94},
+                "category": {"choice": "c0", "confidence": 0.91},
+            }
+        }),
+    )
+    txn_event = _event({
+        "app": "BPI",
+        "title": "Card Alert",
+        "text": "Your card ending in 1637 was charged PHP 450.00 at Starbucks.",
+        "accounts": ["GCash", "BPI Rewards (ending 1637)"],
+        "categories": ["Food & Drinks"],
+    }, op="triageNotification")
+    txn_resp = lf.lambda_handler(txn_event, None)
+    assert txn_resp["statusCode"] == 200
+    txn_body = json.loads(txn_resp["body"])
+    assert txn_body["enabled"] is True
+    assert txn_body["is_transaction"] is True
+    assert txn_body["flow_type"] == "outflow"
+    assert txn_body["suggested_account"] == "BPI Rewards (ending 1637)"
+    assert txn_body["suggested_category"] == "Food & Drinks"
+

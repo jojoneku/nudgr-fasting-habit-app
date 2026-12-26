@@ -937,4 +937,65 @@ void main() {
       expect(back.fingerprint, c.fingerprint);
     });
   });
+
+  group('marketing rejection & accountLast4', () {
+    test('rejects GCash, Shopee, and bank marketing promos with peso figures',
+        () {
+      expect(
+        tryParse(_gcash, 'Spend PHP 2,000 to earn PHP 500 cashback today!'),
+        isNull,
+      );
+      expect(
+        tryParse(_shopee, 'Flash sale! Free shipping on orders PHP 199+'),
+        isNull,
+      );
+      expect(
+        tryParse(
+            _bpi, 'Enjoy 0% installment on your BPI Credit Card for PHP 5,000'),
+        isNull,
+      );
+      expect(
+        tryParse(_bpi,
+            'Your eStatement is now ready. Minimum amount due PHP 850.00'),
+        isNull,
+      );
+      expect(
+        tryParse(_maya, 'Earn up to 15% p.a. interest rate on Maya Savings!'),
+        isNull,
+      );
+    });
+
+    test('still parses real completed GCredit / GSave payments via template',
+        () {
+      final c = parse(_gcash, 'You have paid PHP 1,500.00 to GCredit.');
+      expect(c.draft.amount, 1500.0);
+      expect(c.draft.type, TransactionType.outflow);
+    });
+
+    test(
+        'resolves account via FinancialAccount.accountLast4 (including 3-digit suffix)',
+        () {
+      final accountsWithLast4 = [
+        FinancialAccount(
+          id: 'bpi_card',
+          name: 'BPI Rewards',
+          category: AccountCategory.creditCard,
+          balance: 0,
+          colorHex: '#9B2C2C',
+          icon: 'creditCard',
+          accountLast4: '1637',
+        ),
+      ];
+      final c = parseCapture(
+        _raw(_bpi,
+            'Your BPI Credit Card ending in 1637 was used for PHP 450.00 at STARBUCKS'),
+        settings: const CaptureSettings(enabled: true, sources: {_bpi}),
+        accounts: accountsWithLast4,
+        categories: categories,
+      )!;
+      expect(c.draft.accountId, 'bpi_card');
+      expect(c.draft.amount, 450.0);
+      expect(accountForSuffixInAccounts(accountsWithLast4, '637'), 'bpi_card');
+    });
+  });
 }

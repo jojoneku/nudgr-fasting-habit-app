@@ -903,6 +903,28 @@ String? _matchAccountInText(
   final pool = accounts.where((a) => a.isLiability == liability).toList();
   final lower = text.toLowerCase();
 
+  // Explicit card/account suffix cue ("ending in 1637", "card 1637", "****1637").
+  final suffixMatch = RegExp(
+    r'(?:ending\s+(?:in\s+)?|(?:card|acct|account)\s+#?|[*xX•]{2,}\s?)(\d{3,4})\b',
+    caseSensitive: false,
+  ).firstMatch(text);
+  if (suffixMatch != null) {
+    final suffix = suffixMatch.group(1)!;
+    String? hit;
+    for (final a in pool) {
+      final l4 = a.accountLast4;
+      if (l4 == null || l4.isEmpty) continue;
+      if (l4 == suffix || l4.endsWith(suffix) || suffix.endsWith(l4)) {
+        if (hit != null && hit != a.id) {
+          hit = null;
+          break;
+        }
+        hit = a.id;
+      }
+    }
+    if (hit != null) return hit;
+  }
+
   String? bestId;
   var bestLen = 0;
   for (final a in pool) {

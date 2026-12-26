@@ -20,6 +20,9 @@ import '../models/finance/financial_account.dart';
 import '../models/finance/receipt_parse_result.dart';
 import '../models/food_parse_result.dart';
 import '../models/food_search_candidate.dart';
+import '../models/finance/raw_capture.dart';
+import '../models/finance/transaction_record.dart';
+import '../utils/capture_ai_classifier.dart';
 import '../utils/finance_classifier_parser.dart';
 import 'advisor_telemetry.dart';
 import 'ai_coach_service.dart';
@@ -1095,6 +1098,95 @@ class CloudAiCoachService
       categories: categories,
       now: clock,
     );
+  }
+
+  /// Nudgy's Gemini Decision triage for a captured Android notification.
+  /// Uses `op: triageNotification` (`gemini-decision-1`, 0 output tokens,
+  /// outside the Bedrock daily cap) to decide real transaction vs. marketing
+  /// noise and suggest flow type, account (using `accountLast4`), and category.
+  Future<CaptureAiDecision?> classifyCapturedNotification({
+    required RawCapture raw,
+    required List<FinancialAccount> accounts,
+    required List<FinanceCategory> categories,
+  }) async {
+    if (!_hasTransport) return null;
+    final activeAccounts = accounts
+        .where((a) => a.isActive && !a.isCustodian)
+        .toList(growable: false);
+    final labelToAccountId = <String, String>{};
+    final accountLabels = <String>[];
+    for (final a in activeAccounts) {
+      final label = a.accountLast4 != null
+          ? '${a.name} (ending ${a.accountLast4})'
+          : a.name;
+      accountLabels.add(label);
+      labelToAccountId[label.toLowerCase()] = a.id;
+      labelToAccountId[a.name.toLowerCase()] = a.id;
+    }
+    final activeCategories = categories
+        .where((c) => c.type != CategoryType.transfer)
+        .toList(growable: false);
+    final catNameToId = <String, String>{
+      for (final c in activeCategories) c.name.toLowerCase(): c.id,
+    };
+
+    try {
+      final response = await http
+          .post(
+            Uri.parse(_endpoint),
+            headers: _headers,
+            body: jsonEncode({
+              'op': 'triageNotification',
+              'payload': {
+                'app': raw.appLabel.isNotEmpty ? raw.appLabel : raw.packageName,
+                'title': raw.title,
+                'text': raw.text,
+                if (accountLabels.isNotEmpty) 'accounts': accountLabels,
+                if (activeCategories.isNotEmpty)
+                  'categories': [for (final c in activeCategories) c.name],
+              },
+            }),
+          )
+          .timeout(_routeTimeout);
+      if (response.statusCode != 200) return null;
+      final body = jsonDecode(response.body);
+      if (body is! Map<String, dynamic> || body['enabled'] != true) {
+        return null;
+      }
+      final isTxn = body['is_transaction'];
+      if (isTxn is! bool) return null;
+      if (!isTxn) return const CaptureAiDecision(isTransaction: false);
+
+      TransactionType? flowType;
+      final rawFlow = (body['flow_type'] as String?)?.toLowerCase().trim();
+      if (rawFlow == 'outflow') {
+        flowType = TransactionType.outflow;
+      } else if (rawFlow == 'inflow') {
+        flowType = TransactionType.inflow;
+      } else if (rawFlow == 'transfer') {
+        flowType = TransactionType.transfer;
+      }
+
+      final rawAcc =
+          (body['suggested_account'] as String?)?.toLowerCase().trim();
+      final accountId = rawAcc != null ? labelToAccountId[rawAcc] : null;
+
+      final rawCat =
+          (body['suggested_category'] as String?)?.toLowerCase().trim();
+      final categoryId = flowType == TransactionType.transfer
+          ? FinanceCategory.transferCategoryId
+          : (rawCat != null ? catNameToId[rawCat] : null);
+
+      return CaptureAiDecision(
+        isTransaction: true,
+        type: flowType,
+        accountId: accountId,
+        categoryId: categoryId,
+      );
+    } catch (e) {
+      debugPrint('CloudAiCoachService[triageNotification] error: $e');
+      return null;
+    }
   }
 
   // ── Internals ─────────────────────────────────────────────────────────────

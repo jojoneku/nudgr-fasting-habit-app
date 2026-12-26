@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import '../../../../utils/app_motion.dart';
 import '../../../../utils/app_radii.dart';
 import '../../../../utils/app_spacing.dart';
 import '../../../../utils/app_text_styles.dart';
@@ -26,10 +25,6 @@ class AppBottomSheet {
       useSafeArea: true,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(AppRadii.xl)),
-      ),
-      transitionAnimationController: AnimationController(
-        vsync: Navigator.of(context),
-        duration: AppMotion.modal,
       ),
       builder: (ctx) {
         final hasActions = primaryAction != null || secondaryAction != null;
