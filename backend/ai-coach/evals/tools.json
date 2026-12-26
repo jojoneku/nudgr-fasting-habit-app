@@ -252,6 +252,7 @@
             "goal",
             "sinkingFund",
             "gift",
+            "cardPayment",
             "other"
           ]
         },
@@ -822,6 +823,7 @@
             "goal",
             "sinkingFund",
             "gift",
+            "cardPayment",
             "other"
           ],
           "description": "Updated set-aside purpose."

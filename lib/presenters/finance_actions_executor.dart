@@ -3742,8 +3742,11 @@ class FinanceActionsExecutor extends ChangeNotifier
         if (f.into == null &&
             e.budgetedType != SetAsideType.gift &&
             e.budgetedType != SetAsideType.other) {
-          return '"${e.name}" is ${e.budgetedType.name} money, so it moves '
-              'into a savings or goal account, but none is set. Ask the user '
+          final targetKind = e.budgetedType == SetAsideType.cardPayment
+              ? 'credit card or account'
+              : 'savings or goal account';
+          return '"${e.name}" is ${e.budgetedType.label.toLowerCase()} money, '
+              'so it moves into a $targetKind, but none is set. Ask the user '
               'which account it goes into.';
         }
         if (f.into != null && f.into!.id == f.from!.id) {

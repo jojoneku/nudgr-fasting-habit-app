@@ -2815,23 +2815,25 @@ class BillsReceivablesPresenter extends ChangeNotifier with SafeNotifier {
   List<FinancialAccount> get setAsideFundingAccounts =>
       _ledger.accounts.where((a) => a.isActive && a.isLiquid).toList();
 
-  /// Accounts a set-aside can be parked *into*, savings/goal pockets first —
-  /// the "BPI → Maya" destination. Liabilities are excluded: money set aside is
-  /// still yours, so parking it can never mean paying down a card.
+  /// Accounts a set-aside can be funded *into*: savings/goal pockets first,
+  /// then credit cards/lines/BNPL (for setting aside cash to pay off card
+  /// purchases directly), then liquid accounts. Custodian holdings are excluded.
   ///
   /// Lives here (rather than in each sheet) so mobile, web, and the batch flow
-  /// offer the same list; they had already drifted once over the same question
-  /// for receivables.
+  /// offer the same list.
   List<FinancialAccount> get setAsideDestinationAccounts {
     final list =
-        _ledger.accounts.where((a) => a.isActive && !a.isLiability).toList()
+        _ledger.accounts.where((a) => a.isActive && !a.isCustodian).toList()
           ..sort((a, b) {
             int rank(FinancialAccount x) => switch (x.category) {
                   AccountCategory.savings => 0,
                   AccountCategory.goal => 1,
                   AccountCategory.timeDeposit => 2,
                   AccountCategory.investment => 3,
-                  _ => 4,
+                  AccountCategory.creditCard => 4,
+                  AccountCategory.creditLine => 4,
+                  AccountCategory.bnpl => 4,
+                  _ => 5,
                 };
             return rank(a).compareTo(rank(b));
           });

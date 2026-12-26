@@ -407,18 +407,70 @@ void main() {
       );
     });
 
-    test('destinations exclude liabilities and lead with savings/goals',
+    test(
+        'destinations include credit cards after savings/goals and exclude custodian',
         () async {
       when(mockStorage.loadAccounts()).thenAnswer((_) async => [
             _account(id: 'bpi'),
             _account(id: 'cc', category: AccountCategory.creditCard),
+            _account(id: 'cust', category: AccountCategory.custodian),
             _account(id: 'goal', category: AccountCategory.goal),
             _account(id: 'maya', category: AccountCategory.savings),
           ]);
       final (_, presenter) = await build();
 
       expect(presenter.setAsideDestinationAccounts.map((a) => a.id),
-          ['maya', 'goal', 'bpi']);
+          ['maya', 'goal', 'cc', 'bpi']);
+    });
+
+    test(
+        'funding a cardPayment set-aside transfers into the credit card and reduces balance',
+        () async {
+      final bpi = _account(id: 'bpi', balance: 10000);
+      final cc = _account(
+        id: 'cc',
+        category: AccountCategory.creditCard,
+        balance: 3500,
+      );
+      final setAside = BudgetedExpense(
+        id: 'sa_cc',
+        name: 'BPI Card Payment',
+        budgetedType: SetAsideType.cardPayment,
+        month: _month,
+        allocatedAmount: 1500,
+        categoryId: 'cat_transfer',
+        accountId: 'bpi',
+        destinationAccountId: 'cc',
+      );
+      when(mockStorage.loadAccounts()).thenAnswer((_) async => [bpi, cc]);
+      when(mockStorage.loadBudgetedExpenses())
+          .thenAnswer((_) async => [setAside]);
+
+      final (ledger, presenter) = await build();
+      expect(
+        presenter.preferredSetAsideDestinationId(setAside,
+            fromAccountId: 'bpi'),
+        'cc',
+      );
+
+      await presenter.markExpensePaid(
+        'sa_cc',
+        paidAmount: 1500,
+        accountId: 'bpi',
+        toAccountId: 'cc',
+      );
+
+      final updatedBpi = ledger.accounts.firstWhere((a) => a.id == 'bpi');
+      final updatedCc = ledger.accounts.firstWhere((a) => a.id == 'cc');
+      expect(updatedBpi.balance, 8500);
+      expect(updatedCc.balance, 2000);
+      expect(presenter.budgetedExpenses.single.isPaid, isTrue);
+
+      // Reversing funding restores both bank and credit card balances.
+      await presenter.markExpenseUnpaid('sa_cc');
+      expect(ledger.accounts.firstWhere((a) => a.id == 'bpi').balance, 10000);
+      expect(ledger.accounts.firstWhere((a) => a.id == 'cc').balance, 3500);
+      expect(presenter.budgetedExpenses.single.isPaid, isFalse);
     });
   });
 }
