@@ -47,12 +47,16 @@ CapturedTransaction? parseCapture(
   required List<FinancialAccount> accounts,
   required List<FinanceCategory> categories,
   FinancePersonalDictionary? dict,
+  List<TransactionRecord>? recentTransactions,
   DateTime? now,
 }) {
   final text = _collapse('${raw.title}. ${raw.text}');
   final body = _collapse(raw.text);
 
-  if (captureRejectReason(text) != null) return null;
+  // Hard reject first: OTP/security, failed/pending/reversed, and unmistakable
+  // marketing / shipping / statement-ready / loan-offer notices never become
+  // rows even if they mention a peso figure.
+  if (_hardRejectReason(text) != null) return null;
 
   double? amount;
   TransactionType? type;
@@ -77,7 +81,8 @@ CapturedTransaction? parseCapture(
     scanBodyForTransfer = false;
   }
 
-  // 1. Template.
+  // 1. Template. Evaluated before soft promo cues (e.g. GSave/GCredit/GLoan)
+  //    so explicit completed payments to/from those products still parse.
   var templateHit = false;
   for (final t
       in kCaptureTemplates[raw.packageName] ?? const <CaptureTemplate>[]) {
@@ -98,14 +103,19 @@ CapturedTransaction? parseCapture(
     break;
   }
 
+  // Soft promo reject: if no explicit completed-transaction template matched,
+  // reject product nudges and promotional/imperative copy (GCash GSave/GCredit
+  // promos, Shopee deals, bank marketing).
+  if (!templateHit && raw.packageName != kGoogleWalletPackage) {
+    if (_softPromoCue.hasMatch(text)) return null;
+  }
+
   // 2. Generic pass. No template and no amount: the text has to hold a
-  //    digit *and* a direction cue or the user's own card suffix to be a
-  //    money alert at all. A digit alone is not enough — "Over 50% OFF!",
-  //    "70% OFF holiday deals" and "expires in 2 hours" all hold one (seen
-  //    on device from Shopee, 2026-11-03); a cue alone is not either —
-  //    "Transfer funds from Maya Easy Credit" has the verb and no figure.
+  //    digit *and* a completed-event direction cue or the user's own card
+  //    suffix to be a candidate row (ambiguous rows with confidence < 1.0 are
+  //    then verified by Gemini Decision in CaptureInboxPresenter).
   amount ??= _firstTransactionAmount(body) ?? _firstTransactionAmount(text);
-  type ??= _directionOf(text);
+  type ??= templateHit ? _directionOf(text) : _completedDirectionOf(text);
   last4 ??= _ownLast4(text);
   if (!templateHit &&
       amount == null &&
@@ -117,11 +127,12 @@ CapturedTransaction? parseCapture(
     confidence = type == null ? 0.3 : 0.6;
   }
 
-  // 3. Account: the learned suffix, else the card label's own name
-  //    ("Visa BPI •••• 1234" → the BPI card), else the per-source default.
+  // 3. Account: first check FinancialAccount.accountLast4 (synced across
+  //    devices), then learned local suffix, then card label, then per-source.
   String? accountId;
   if (last4 != null) {
-    accountId = accountForSuffix(settings.accountByLast4, last4);
+    accountId = accountForSuffixInAccounts(accounts, last4) ??
+        accountForSuffix(settings.accountByLast4, last4);
   }
   if (accountId == null && cardLabel != null) {
     // "BPI Debit Mastercard" is the BPI bank account, not the BPI credit
@@ -164,7 +175,13 @@ CapturedTransaction? parseCapture(
 
   // 5. Category.
   if (categoryId == null && type != null && type != TransactionType.transfer) {
-    categoryId = _categoryFor(counterparty, type, categories, dict);
+    categoryId = _categoryFor(
+      counterparty,
+      type,
+      categories,
+      dict,
+      recentTransactions,
+    );
   }
 
   // Mail: the title is the sender, so the row is labelled by it and a row
@@ -214,6 +231,32 @@ CapturedTransaction? parseCapture(
 
 final RegExp _debitLabel =
     RegExp(r'\b(?:debit|savings|prepaid|atm)\b', caseSensitive: false);
+
+/// Resolves [suffix] (3 or 4 digits) against active accounts that have
+/// [FinancialAccount.accountLast4] configured. Exact match first; otherwise a
+/// unique suffix match (e.g. BPI 3-digit `637` → `1637`). Returns null when
+/// ambiguous.
+String? accountForSuffixInAccounts(
+  List<FinancialAccount> accounts,
+  String suffix,
+) {
+  final clean = suffix.replaceAll(RegExp(r'\D'), '');
+  if (clean.length < 3) return null;
+  final map = <String, String>{};
+  for (final a in accounts) {
+    if (!a.isActive) continue;
+    final l4 = a.accountLast4?.replaceAll(RegExp(r'\D'), '');
+    if (l4 == null || l4.length < 3) continue;
+    // Duplicate last-4 across two active accounts is ambiguous; drop it.
+    if (map.containsKey(l4) && map[l4] != a.id) {
+      map[l4] = '';
+    } else {
+      map[l4] = a.id;
+    }
+  }
+  map.removeWhere((_, v) => v.isEmpty);
+  return accountForSuffix(map, clean);
+}
 
 /// The account learned for a masked suffix. Exact first; otherwise the one
 /// entry whose digits end with [suffix] (or that [suffix] ends with), so the
@@ -342,17 +385,23 @@ double? _parseWalletAmount(String? raw) {
 // Reject-first filter
 // ─────────────────────────────────────────────────────────────────────────────
 
+String? _hardRejectReason(String text) {
+  if (_otpCue.hasMatch(text)) return 'otp';
+  if (_failedCue.hasMatch(text)) return 'failed';
+  if (_hardPromoCue.hasMatch(text)) return 'promo';
+  return null;
+}
+
 /// Why a notification is not a money movement, or `null` when it may be one.
 ///
 /// Reasons: `otp` (a code or security prompt — never kept, never shown),
-/// `promo` (marketing, product nudges, bill reminders), `failed` (a
-/// transaction that did not or has not yet happened). Word lists follow the
-/// reject-first classifier in danrave1234/paytsek, trimmed to what PH apps
-/// actually send; `cashback` and `refund` stay out because those are money in.
+/// `promo` (marketing, product nudges, shipping alerts, statement-ready
+/// notices, bill reminders), `failed` (a transaction that did not or has not
+/// yet happened).
 String? captureRejectReason(String text) {
-  if (_otpCue.hasMatch(text)) return 'otp';
-  if (_failedCue.hasMatch(text)) return 'failed';
-  if (_promoCue.hasMatch(text)) return 'promo';
+  final hard = _hardRejectReason(text);
+  if (hard != null) return hard;
+  if (_softPromoCue.hasMatch(text)) return 'promo';
   return null;
 }
 
@@ -364,16 +413,30 @@ final RegExp _failedCue = RegExp(
   r'\bfailed\b|\bunsuccessful\b|\bdeclined\b|\bpending\b|\bprocessing\b|\breversed\b|\bcancel(?:led|ed)?\b|\bexpired\b|\bnot\s+(?:be\s+)?completed\b',
   caseSensitive: false,
 );
-final RegExp _promoCue = RegExp(
-  r'\bpromo\b|\bvoucher\b|\bdiscount\b|\braffle\b|\bwin\b|\bGForest\b|\bGLife\b|\bGInvest\b|\bGCredit\b|\bGLoan\b|\bGGives\b|\bGSave\b|\bGInsure\b|\bexclusive\b|\blimited\s+time\b|\bapply\s+now\b|\btap\s+to\s+(?:start|learn|apply|claim|try|join|explore|get)\b|\bget\s+started\b|\bturn\s+on\b|\bneeds?\s+a\s+(?:refill|top[- ]?up)\b|\breminder\b|\bis\s+due\b|\bdue\s+(?:on|today|tomorrow)\b'
-  // Marketing shapes seen on device 2026-11-03 (Shopee "Over 50% OFF!",
-  // "70% OFF holiday deals", "unlock your Lucky Draw before it expires in…";
-  // MariBank "Don't let your Wi-Fi drop!"; Maya "earn up to ₱4,000"). A
-  // percentage or an amount followed by "off", a sale or deal, "up to", an
-  // expiry, a lucky draw, an unlock / claim call-to-action, a "don't let /
-  // miss" hook, and parcel tracking are never a posted transaction. "free"
-  // stays out: "Transfer fee: Free" is printed on real GCash sends.
-  r'|(?<=\d|%)\s*off\b|\d\s?%|\bsale\b|\bdeals?\b|\bup\s+to\b|\bexpir(?:e|es|ing|y)\b|\blucky\s+draw\b|\bunlock\b|\bclaim\s+(?:your|now|it)\b|\bdon(?:\u2019|\x27)?t\s+(?:let|miss|forget)\b|\bmiss\s+out\b|\bparcel\b|\btrack\s+your\b|\bshop\s+now\b|\bbuy\s+now\b|\bhurry\b|\blast\s+(?:chance|day)\b|\btoday\s+only\b|\bt&cs?\s+apply\b|\bterms\s+apply\b|\bcongrat(?:s|ulations)\b|\brefer(?:ral)?\s+(?:a|your|now)\b|\bsurvey\b|\bintroducing\b',
+
+/// Unmistakable marketing, shipping, statement-ready, and loan-offer alerts
+/// that are never a posted money movement even when they contain a peso figure.
+final RegExp _hardPromoCue = RegExp(
+  r'\bpromo\b|\bvoucher\b|\bdiscount\b|\braffle\b|\bwin\b|\bexclusive\b|\blimited\s+time\b|\bapply\s+now\b'
+  r'|\btap\s+to\s+(?:start|learn|apply|claim|try|join|explore|get|activate|upgrade|shop|pay|send)\b'
+  r'|\bget\s+started\b|\bturn\s+on\b|\bneeds?\s+a\s+(?:refill|top[- ]?up)\b|\breminder\b|\bis\s+due\b|\bdue\s+(?:on|today|tomorrow)\b'
+  r'|(?<=\d|%)\s*off\b|\d\s?%|\bsale\b|\bdeals?\b|\bup\s+to\b|\bexpir(?:e|es|ing|y)\b|\blucky\s+draw\b|\bunlock\b'
+  r'|\bclaim\s+(?:your|now|it)\b|\bdon(?:\u2019|\x27)?t\s+(?:let|miss|forget)\b|\bmiss\s+out\b'
+  r'|\bparcel\b|\btrack\s+your\b|\bout\s+for\s+delivery\b|\bhas\s+been\s+shipped\b|\bready\s+to\s+ship\b|\border\s+(?:is\s+)?delivered\b|\brate\s+your\s+order\b|\bin\s+your\s+cart\b|\bcheck\s*out\s+now\b|\bfree\s+shipping\b|\bflash\s+sale\b|\bshopee\s+coins?\b|\blivestream\b'
+  r'|\bshop\s+now\b|\bbuy\s+now\b|\bhurry\b|\blast\s+(?:chance|day)\b|\btoday\s+only\b|\bt&cs?\s+apply\b|\bterms\s+apply\b|\bcongrat(?:s|ulations)\b|\brefer(?:ral)?\s+(?:a|your|now)\b|\bsurvey\b|\bintroducing\b'
+  r'|\b(?:e-?statement|statement\s+of\s+account|\bSOA\b|billing\s+statement)\b|\bstatement\s+is\s+(?:now\s+)?ready\b|\bminimum\s+amount\s+due\b'
+  r'|\bp\.?\s*a\.?\b|\binterest\s+rate\b|\b0%\s+installment\b|\bpre-?approved\b|\bcredit\s+limit\s+increase\b|\bcash\s+loan\b|\bborrow\b'
+  r'|\bspend\s+(?:at\s+least\s+)?(?:PHP|Php|₱|P)?\s*\d|\bearn\s+(?:up\s+to\s+)?(?:PHP|Php|₱|P)?\s*\d|\bget\s+(?:a\s+|an\s+)?(?:PHP|Php|₱|P)?\s*\d+\s+(?:cashback|rebate|bonus|off|voucher|reward)'
+  r'|\benjoy\s+(?:up\s+to|zero|free|0%|instant|extra)\b|\btreat\s+yourself\b|\brewards?\s+points?\b|\bactivate\s+your\b|\bupgrade\s+your\b',
+  caseSensitive: false,
+);
+
+/// Soft promo cues: rejected when no explicit completed-transaction template
+/// matched. Kept separate from [_hardPromoCue] so real payments like
+/// "You have paid PHP 1,500.00 to GCredit" still parse via their template.
+final RegExp _softPromoCue = RegExp(
+  r'\bGForest\b|\bGLife\b|\bGInvest\b|\bGCredit\b|\bGLoan\b|\bGGives\b|\bGSave\b|\bGInsure\b'
+  r'|\bpay\s+your\s+bills?\b|\bsend\s+money\s+(?:now|today|for\s+free)\b|\btransfer\s+funds\s+(?:now|for\s+free|from)\b|\bsave\s+up\s+to\b|\bswitch\s+to\b',
   caseSensitive: false,
 );
 
@@ -396,9 +459,10 @@ final RegExp _bareAmountAfterVerbRe = RegExp(
   caseSensitive: false,
 );
 
-/// Words that mark an amount as a *balance*, not the movement.
+/// Words that mark an amount as a *balance*, fee, or promo/reward figure
+/// rather than the principal movement.
 final RegExp _balanceCue = RegExp(
-  r'(balance|bal\.|available|limit|remaining|outstanding|total due)',
+  r'(balance|bal\.|available|limit|remaining|outstanding|total due|\bfee\b|convenience\s+fee|service\s+charge|cashback|rebate|reward|bonus|minimum|min\.)',
   caseSensitive: false,
 );
 
@@ -408,6 +472,18 @@ final RegExp _outCue = RegExp(
 );
 final RegExp _inCue = RegExp(
   r'\b(received|credited|credit|refund|refunded|cash[- ]?in|cashed in|deposited|deposit|reimburse(?:d|ment)?|salary|payout|incoming)\b',
+  caseSensitive: false,
+);
+
+/// Completed-event (past-tense) direction cues used by the generic fallback so
+/// imperative/marketing notifications ("Pay your bill!", "Transfer funds!")
+/// never pass as transactions.
+final RegExp _completedOutCue = RegExp(
+  r'\b(sent|paid|purchased|debited|withdrawn|transferred|cashed[- ]?out|spent|charged|deducted|bought|was\s+used|has\s+been\s+charged|payment\s+(?:of|to|was\s+successful|posted|confirmed))\b',
+  caseSensitive: false,
+);
+final RegExp _completedInCue = RegExp(
+  r'\b(received|credited|refunded|cashed[- ]?in|deposited|reimbursed|payout\s+(?:of|sent|credited)|incoming\s+(?:transfer|funds))\b',
   caseSensitive: false,
 );
 
@@ -464,6 +540,19 @@ double? _firstTransactionAmount(String text) {
   if (fallback != null) return fallback;
   final bare = _bareAmountAfterVerbRe.firstMatch(text);
   return bare == null ? null : _parseAmount(bare.group(1));
+}
+
+/// Direction from whichever completed-event cue word comes first.
+TransactionType? _completedDirectionOf(String text) {
+  final out = _completedOutCue.firstMatch(text);
+  final inn = _completedInCue.firstMatch(text);
+  if (out == null && inn == null) return null;
+  if (out == null) return TransactionType.inflow;
+  if (inn == null) return TransactionType.outflow;
+  if ((inn.start - out.end).abs() <= 2) return TransactionType.inflow;
+  return out.start < inn.start
+      ? TransactionType.outflow
+      : TransactionType.inflow;
 }
 
 /// Direction from whichever cue word comes first.
@@ -625,6 +714,7 @@ String? _categoryFor(
   TransactionType type,
   List<FinanceCategory> categories,
   FinancePersonalDictionary? dict,
+  List<TransactionRecord>? recentTransactions,
 ) {
   if (counterparty == null) return null;
   final wantType = type == TransactionType.inflow
@@ -645,6 +735,22 @@ String? _categoryFor(
   for (final w in words) {
     final byName = resolveCategoryByName(w, pool);
     if (byName != null) return byName;
+  }
+  // Fallback: reuse the category from the most recent ledger transaction with
+  // the same normalized merchant/description and direction.
+  if (recentTransactions != null && recentTransactions.isNotEmpty) {
+    final needle = FinancePersonalDictionary.normalizeToken(counterparty);
+    if (needle.length >= 3) {
+      TransactionRecord? best;
+      for (final t in recentTransactions) {
+        if (t.type != type || !poolIds.contains(t.categoryId)) continue;
+        final descKey = FinancePersonalDictionary.normalizeToken(t.description);
+        if (descKey == needle && (best == null || t.date.isAfter(best.date))) {
+          best = t;
+        }
+      }
+      if (best != null) return best.categoryId;
+    }
   }
   return null;
 }

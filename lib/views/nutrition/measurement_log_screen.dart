@@ -973,33 +973,21 @@ class _EntryRow extends StatelessWidget {
     );
   }
 
-  void _confirmDelete(BuildContext context) {
+  Future<void> _confirmDelete(BuildContext context) async {
     final waist = entry.waistCm;
-    showDialog<bool>(
+    final confirmed = await AppConfirmDialog.confirm(
       context: context,
-      builder: (_) => AlertDialog(
-        title: const Text('Delete entry?'),
-        content: Text(
-          waist != null
-              ? 'Waist ${presenter.formatMeasurement(waist)} on '
-                  '${DateFormat('EEE, MMM d, yyyy').format(entry.loggedAt)}'
-              : DateFormat('EEE, MMM d, yyyy').format(entry.loggedAt),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () {
-              Navigator.pop(context);
-              onDelete();
-            },
-            child: const Text('Delete'),
-          ),
-        ],
-      ),
+      title: 'Delete measurement?',
+      body: waist != null
+          ? 'Waist ${presenter.formatMeasurement(waist)} on '
+              '${DateFormat('EEE, MMM d, yyyy').format(entry.loggedAt)}'
+          : DateFormat('EEE, MMM d, yyyy').format(entry.loggedAt),
+      confirmLabel: 'Delete',
+      isDestructive: true,
     );
+    if (!confirmed || !context.mounted) return;
+    onDelete();
+    AppToast.show(context, 'Deleted measurement');
   }
 }
 

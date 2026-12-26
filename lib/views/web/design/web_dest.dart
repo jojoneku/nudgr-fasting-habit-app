@@ -36,6 +36,13 @@ enum WebDest {
     group: WebNavGroup.money,
     mobileTabIndex: 1,
   ),
+  inbox(
+    label: 'Inbox',
+    icon: Icons.inbox_outlined,
+    selectedIcon: Icons.inbox_rounded,
+    group: WebNavGroup.money,
+    mobileTabIndex: 1,
+  ),
   bills(
     label: 'Bills',
     icon: Icons.receipt_long_outlined,

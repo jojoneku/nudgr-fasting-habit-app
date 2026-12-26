@@ -15,6 +15,8 @@ import 'package:intermittent_fasting/presenters/treasury_month_scope.dart';
 import 'package:intermittent_fasting/services/ai_coach_service.dart';
 import 'package:intermittent_fasting/services/finance_personal_dictionary.dart';
 import 'package:intermittent_fasting/services/storage_service.dart';
+import 'package:intermittent_fasting/utils/capture_parser.dart'
+    show accountForSuffixInAccounts;
 import 'package:intermittent_fasting/utils/category_colors.dart';
 import 'package:intermittent_fasting/utils/credit_cycle.dart';
 import 'package:intermittent_fasting/utils/finance_flows.dart';
@@ -2958,12 +2960,16 @@ class LedgerPresenter extends ChangeNotifier with SafeNotifier {
     final total = result.total;
     if (total == null || total <= 0) return ReceiptScanOutcome.notReceipt;
 
-    // Auto-fill the account only when there's exactly one loggable one (same
-    // filter the classifier uses); otherwise let it ask.
+    // Match the receipt's printed card/account last-4 digits if present;
+    // otherwise auto-fill only when there's a single loggable account.
     final loggable = _accounts
         .where((a) => a.isActive && !a.isSubAccount && !a.isCustodian)
         .toList();
-    final soleAccountId = loggable.length == 1 ? loggable.first.id : null;
+    final matchedByLast4 = result.cardLast4 != null
+        ? accountForSuffixInAccounts(loggable, result.cardLast4!)
+        : null;
+    final soleAccountId =
+        matchedByLast4 ?? (loggable.length == 1 ? loggable.first.id : null);
 
     final merchant = result.merchant?.trim() ?? '';
     final draft = ParsedTransaction(

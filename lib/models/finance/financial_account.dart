@@ -164,6 +164,11 @@ class FinancialAccount {
   final double? financeChargeRate; // monthly NOMINAL rate, e.g. 0.03 = 3%
   final String? creditBrand; // preset key, e.g. 'bpi_rewards'; null = manual
 
+  /// Optional last 3–4 digits of the card or bank account number (e.g. "1637").
+  /// Stored as digits only, synced via `finance_accounts`, and used by Capture
+  /// Inbox, Nudgy (chat + receipt photos), and Quick Add to identify accounts.
+  final String? accountLast4;
+
   /// Credit only: makes this account a SUB-LIMIT of the card with this id — a
   /// second limit on the same physical card, such as BPI's installment-only
   /// "Madness" limit. Its installment plans hold their unbilled months against
@@ -210,6 +215,7 @@ class FinancialAccount {
     this.minimumFixedAmount,
     this.financeChargeRate,
     this.creditBrand,
+    this.accountLast4,
     this.billedWithAccountId,
     this.unbilledInstallments = 0.0,
     DateTime? updatedAt,
@@ -261,6 +267,20 @@ class FinancialAccount {
   /// statement to be settled in full.
   CreditMinimumRule get effectiveMinimumRule =>
       minimumRule ?? defaultMinimumRuleFor(category);
+
+  /// True when a card/account last-4 digit suffix makes sense for this account
+  /// (banks, cards, e-wallets, savings, BNPL — not physical cash or custodian).
+  bool get supportsAccountLast4 =>
+      category != AccountCategory.cash && category != AccountCategory.custodian;
+
+  /// Strips non-digits and keeps up to the last 4 digits; returns null if fewer
+  /// than 3 digits remain.
+  static String? normalizeLast4(String? raw) {
+    if (raw == null) return null;
+    final digits = raw.replaceAll(RegExp(r'\D'), '');
+    if (digits.length < 3) return null;
+    return digits.length > 4 ? digits.substring(digits.length - 4) : digits;
+  }
 
   // balance = funds held for others — excluded from net worth and liquid cash
   bool get isCustodian => category == AccountCategory.custodian;
@@ -361,6 +381,7 @@ class FinancialAccount {
       minimumFixedAmount: (json['minimumFixedAmount'] as num?)?.toDouble(),
       financeChargeRate: (json['financeChargeRate'] as num?)?.toDouble(),
       creditBrand: json['creditBrand'] as String?,
+      accountLast4: normalizeLast4(json['accountLast4'] as String?),
       billedWithAccountId: json['billedWithAccountId'] as String?,
       // `unbilledInstallments` is derived from the live plans, never read
       // back: older builds stored it, one write behind the plans, and trusting
@@ -395,6 +416,7 @@ class FinancialAccount {
         'minimumFixedAmount': minimumFixedAmount,
         'financeChargeRate': financeChargeRate,
         'creditBrand': creditBrand,
+        if (accountLast4 != null) 'accountLast4': accountLast4,
         if (billedWithAccountId != null)
           'billedWithAccountId': billedWithAccountId,
         // No `unbilledInstallments`: derived, see the field.
@@ -429,6 +451,7 @@ class FinancialAccount {
     Object? minimumFixedAmount = _kUnset,
     double? financeChargeRate,
     String? creditBrand,
+    Object? accountLast4 = _kUnset,
     // Sentinel-guarded: turning a sub-limit back into its own card clears it.
     Object? billedWithAccountId = _kUnset,
     double? unbilledInstallments,
@@ -471,6 +494,9 @@ class FinancialAccount {
           : minimumFixedAmount as double?,
       financeChargeRate: financeChargeRate ?? this.financeChargeRate,
       creditBrand: creditBrand ?? this.creditBrand,
+      accountLast4: identical(accountLast4, _kUnset)
+          ? this.accountLast4
+          : accountLast4 as String?,
       billedWithAccountId: identical(billedWithAccountId, _kUnset)
           ? this.billedWithAccountId
           : billedWithAccountId as String?,

@@ -59,12 +59,20 @@ class WebLedgerPageV2 extends StatefulWidget {
   /// Opens Setup & Accounts from the "no accounts" empty state.
   final VoidCallback? onOpenSetup;
 
+  /// Pending mobile notification captures waiting in the Inbox.
+  final int inboxPendingCount;
+
+  /// Jumps to the Capture Inbox destination.
+  final VoidCallback? onOpenInbox;
+
   const WebLedgerPageV2({
     super.key,
     required this.presenter,
     this.filters,
     this.trailing,
     this.onOpenSetup,
+    this.inboxPendingCount = 0,
+    this.onOpenInbox,
   });
 
   @override
@@ -357,13 +365,10 @@ class _WebLedgerPageV2State extends State<WebLedgerPageV2> {
   }
 
   void _offerUndo(String message, List<TransactionRecord> removed) {
-    AppToast.action(
+    AppToast.undo(
       context,
       message: message,
-      actionLabel: 'Undo',
-      icon: Icons.delete_outline_rounded,
-      duration: const Duration(seconds: 6),
-      onAction: () => _p.restoreTransactions(removed),
+      onUndo: () => _p.restoreTransactions(removed),
     );
   }
 
@@ -518,6 +523,12 @@ class _WebLedgerPageV2State extends State<WebLedgerPageV2> {
                   onNext: () => _p.setMonth(nextMonth(_p.selectedMonth)),
                 ),
           actions: [
+            if (widget.inboxPendingCount > 0 && widget.onOpenInbox != null)
+              OutlinedButton.icon(
+                onPressed: widget.onOpenInbox,
+                icon: const Icon(Icons.inbox_rounded, size: 16),
+                label: Text('Inbox (${widget.inboxPendingCount})'),
+              ),
             OutlinedButton.icon(
               key: WebKeys.ledgerScanReceipt,
               onPressed: () => showWebReceiptDialog(context, ledger: _p),

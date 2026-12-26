@@ -517,30 +517,19 @@ class _EntryRow extends StatelessWidget {
     );
   }
 
-  void _confirmDelete(BuildContext context) {
+  Future<void> _confirmDelete(BuildContext context) async {
     final fmt = DateFormat('EEE, MMM d, yyyy');
-    showDialog<bool>(
+    final confirmed = await AppConfirmDialog.confirm(
       context: context,
-      builder: (_) => AlertDialog(
-        title: const Text('Delete entry?'),
-        content: Text(
+      title: 'Delete weight entry?',
+      body:
           '${entry.weightKg.toStringAsFixed(1)} kg on ${fmt.format(entry.loggedAt)}',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () {
-              Navigator.pop(context);
-              onDelete();
-            },
-            child: const Text('Delete'),
-          ),
-        ],
-      ),
+      confirmLabel: 'Delete',
+      isDestructive: true,
     );
+    if (!confirmed || !context.mounted) return;
+    onDelete();
+    AppToast.show(context, 'Deleted weight entry');
   }
 }
 

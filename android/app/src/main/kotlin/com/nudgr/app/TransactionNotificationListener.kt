@@ -99,27 +99,50 @@ class TransactionNotificationListener : NotificationListenerService() {
         if (notification.flags and skipFlags != 0) return
 
         val extras = notification.extras ?: return
-        val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString() ?: ""
+        val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim() ?: ""
+        val subText = extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString()?.trim() ?: ""
 
-        // A sender-filtered source (Gmail) keeps only titles that name an
-        // allowed sender; everything else is dropped here, unstored.
+        // A sender-filtered source (Gmail) keeps only titles/subTexts that name
+        // an allowed sender; everything else is dropped here, unstored.
         val required = CaptureQueue.titleFilters(pkg)
-        if (required.isNotEmpty() && required.none { title.contains(it, ignoreCase = true) }) return
-        val text = extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()
-            ?.takeIf { it.isNotBlank() }
-            ?: extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()
-                ?.takeIf { it.isNotBlank() }
-            ?: extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)
-                ?.mapNotNull { it?.toString()?.trim()?.takeIf(String::isNotEmpty) }
-                ?.joinToString(" ")
+        if (required.isNotEmpty() &&
+            required.none {
+                title.contains(it, ignoreCase = true) || subText.contains(it, ignoreCase = true)
+            }
+        ) {
+            return
+        }
+
+        val bigText = extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()?.trim() ?: ""
+        val smallText = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim() ?: ""
+        val linesText = extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)
+            ?.mapNotNull { it?.toString()?.trim()?.takeIf(String::isNotEmpty) }
+            ?.joinToString(" ")
             ?: ""
+
+        // Prefer the richest body, and combine non-redundant fields (e.g. Gmail
+        // subject in EXTRA_TEXT + snippet in EXTRA_BIG_TEXT / EXTRA_TEXT_LINES)
+        // so amounts below the first line aren't truncated.
+        val parts = ArrayList<String>(3)
+        fun addIfDistinct(candidate: String) {
+            if (candidate.isBlank()) return
+            if (parts.any { it.contains(candidate, ignoreCase = true) }) return
+            parts.removeAll { candidate.contains(it, ignoreCase = true) }
+            parts.add(candidate)
+        }
+        addIfDistinct(bigText)
+        addIfDistinct(smallText)
+        addIfDistinct(linesText)
+        val text = parts.joinToString(" ").trim()
         if (text.isBlank()) return
 
-        // Two-minute bucket: the same text re-posted (progress updates, group
-        // re-renders) collapses to one capture without hiding a genuine repeat
-        // purchase minutes later.
-        val fp = sha1Hex("$pkg|$text|${sbn.postTime / 120_000}")
-        if (CaptureQueue.seen(fp)) return
+        // Sliding 2-minute window: the same text re-posted (progress updates,
+        // group re-renders, or re-post across a minute boundary) collapses to
+        // one capture without hiding a genuine repeat purchase minutes later.
+        val normalized = text.replace(Regex("\\s+"), " ").trim()
+        val contentHash = sha1Hex("$pkg|$normalized")
+        if (CaptureQueue.seenWithin(contentHash, sbn.postTime)) return
+        val fp = sha1Hex("$pkg|$normalized|${sbn.postTime}")
 
         CaptureQueue.append(
             mapOf(

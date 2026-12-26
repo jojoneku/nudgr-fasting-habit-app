@@ -12,8 +12,10 @@ import 'package:intermittent_fasting/presenters/treasury_history_presenter.dart'
 import 'package:intermittent_fasting/presenters/treasury_month_scope.dart';
 import 'package:intermittent_fasting/services/ai_coach_service.dart';
 import 'package:intermittent_fasting/services/capture_bridge_service.dart';
+import 'package:intermittent_fasting/services/cloud_ai_coach_service.dart';
 import 'package:intermittent_fasting/services/finance_personal_dictionary.dart';
 import 'package:intermittent_fasting/services/notification_service.dart';
+import 'package:intermittent_fasting/services/on_device_ai_coach_service.dart';
 import 'package:intermittent_fasting/services/storage_service.dart';
 
 /// The Treasury presenter graph, assembled and wired in one place.
@@ -182,6 +184,27 @@ class TreasuryPresenters {
       ledger,
       captureBridge ?? const NullCaptureBridge(),
       dict: financeDict,
+      aiDecider:
+          (cloudAi is CloudAiCoachService || ai is OnDeviceAiCoachService)
+              ? (raw, accounts, categories) async {
+                  if (cloudAi is CloudAiCoachService) {
+                    final cloud = await cloudAi.classifyCapturedNotification(
+                      raw: raw,
+                      accounts: accounts,
+                      categories: categories,
+                    );
+                    if (cloud != null) return cloud;
+                  }
+                  if (ai is OnDeviceAiCoachService) {
+                    return ai.classifyCapturedNotification(
+                      raw: raw,
+                      accounts: accounts,
+                      categories: categories,
+                    );
+                  }
+                  return null;
+                }
+              : null,
     );
 
     return TreasuryPresenters._(

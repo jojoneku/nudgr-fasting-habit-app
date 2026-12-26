@@ -6,6 +6,7 @@ import '../../app_colors.dart'; // context.appColors
 import '../../models/fasting_phase.dart';
 import '../../presenters/fasting_presenter.dart';
 import '../../models/fasting_log.dart';
+import '../widgets/system/system.dart';
 
 class HistoryList extends StatefulWidget {
   final FastingPresenter presenter;
@@ -736,24 +737,17 @@ class _HistoryListState extends State<HistoryList> {
   }
 
   Future<void> _deleteHistoryItem(int index) async {
-    final confirm = await showDialog<bool>(
+    final confirm = await AppConfirmDialog.confirm(
       context: context,
-      builder: (context) => AlertDialog(
-        title: const Text("Delete Record"),
-        content: const Text("Are you sure you want to delete this record?"),
-        actions: [
-          TextButton(
-              onPressed: () => Navigator.pop(context, false),
-              child: const Text("Cancel")),
-          TextButton(
-              onPressed: () => Navigator.pop(context, true),
-              child: const Text("Delete")),
-        ],
-      ),
+      title: 'Delete fasting record?',
+      body: 'This removes the fasting log from your history.',
+      confirmLabel: 'Delete',
+      isDestructive: true,
     );
 
-    if (confirm == true) {
+    if (confirm && mounted) {
       presenter.deleteLog(index);
+      AppToast.show(context, 'Deleted fasting record');
     }
   }
 }

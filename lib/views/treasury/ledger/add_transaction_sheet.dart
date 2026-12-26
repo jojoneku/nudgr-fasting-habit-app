@@ -328,13 +328,12 @@ class _AddTransactionSheetState extends State<AddTransactionSheet> {
     final removed = await presenter.deleteTransactionOrGroup(existing.id);
     if (!mounted) return;
     if (removed.isNotEmpty) {
-      AppToast.action(
+      AppToast.undo(
         context,
         message: existing.transferGroupId != null
             ? 'Deleted transfer "${existing.description}"'
             : 'Deleted "${existing.description}"',
-        actionLabel: 'Undo',
-        onAction: () => presenter.restoreTransactions(removed),
+        onUndo: () => presenter.restoreTransactions(removed),
       );
     }
     nav.pop();

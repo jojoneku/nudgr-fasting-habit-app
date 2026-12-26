@@ -1,6 +1,7 @@
 import 'dart:math';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:intermittent_fasting/utils/amount_input_formatter.dart';
 import 'package:flutter_colorpicker/flutter_colorpicker.dart';
 import 'package:intermittent_fasting/models/finance/credit_brand_presets.dart';
@@ -41,6 +42,7 @@ class _AccountSetupViewState extends State<AccountSetupView> {
   final _creditLimitController = TextEditingController();
   final _financeRateController = TextEditingController();
   final _minimumFixedController = TextEditingController();
+  final _last4Controller = TextEditingController();
 
   AccountCategory _category = AccountCategory.bank;
   String _selectedColor = kAccountColorOptions[0];
@@ -90,6 +92,9 @@ class _AccountSetupViewState extends State<AccountSetupView> {
   bool get _isGoal => _category == AccountCategory.goal;
   bool get _isTimeDeposit => _category == AccountCategory.timeDeposit;
   bool get _isCustodian => _category == AccountCategory.custodian;
+  bool get _supportsLast4 =>
+      _category != AccountCategory.cash &&
+      _category != AccountCategory.custodian;
   // Liability categories carry credit details (limit, statement/due dates, rate).
   bool get _isCredit =>
       _category == AccountCategory.creditCard ||
@@ -161,6 +166,9 @@ class _AccountSetupViewState extends State<AccountSetupView> {
             existing.minimumFixedAmount!.toStringAsFixed(2);
       }
       _creditBrand = existing.creditBrand;
+      if (existing.accountLast4 != null) {
+        _last4Controller.text = existing.accountLast4!;
+      }
     }
   }
 
@@ -197,6 +205,7 @@ class _AccountSetupViewState extends State<AccountSetupView> {
     _creditLimitController.dispose();
     _financeRateController.dispose();
     _minimumFixedController.dispose();
+    _last4Controller.dispose();
     super.dispose();
   }
 
@@ -268,6 +277,9 @@ class _AccountSetupViewState extends State<AccountSetupView> {
                 ? financeRatePercent / 100
                 : null,
         creditBrand: _isCredit ? _creditBrand : null,
+        accountLast4: _supportsLast4
+            ? FinancialAccount.normalizeLast4(_last4Controller.text)
+            : null,
         postsOnReceipt: _isCredit && _postsOnReceipt,
         billedWithAccountId: _isCredit ? _billedWithAccountId : null,
       );
@@ -441,6 +453,8 @@ class _AccountSetupViewState extends State<AccountSetupView> {
             isTimeDeposit: _isTimeDeposit,
             isCustodian: _isCustodian,
             isCredit: _isCredit,
+            supportsLast4: _supportsLast4,
+            last4Controller: _last4Controller,
             isEdit: isEdit,
             isSubmitting: _isSubmitting,
             onSubmit: _submit,
@@ -466,6 +480,8 @@ class _AccountSetupForm extends StatelessWidget {
   final TextEditingController goalTargetController;
   final TextEditingController creditLimitController;
   final TextEditingController financeRateController;
+  final TextEditingController last4Controller;
+  final bool supportsLast4;
   final List<AccountCategory> availableCategories;
   final AccountCategory category;
   final ValueChanged<AccountCategory?> onCategoryChanged;
@@ -561,6 +577,8 @@ class _AccountSetupForm extends StatelessWidget {
     required this.isTimeDeposit,
     required this.isCustodian,
     required this.isCredit,
+    required this.supportsLast4,
+    required this.last4Controller,
     required this.isEdit,
     required this.isSubmitting,
     required this.onSubmit,
@@ -624,6 +642,35 @@ class _AccountSetupForm extends StatelessWidget {
                       ),
                     ],
                   ),
+                  if (supportsLast4) ...[
+                    const SizedBox(height: 12),
+                    SheetLabeledField(
+                      label: 'Card / Account Last 4 Digits (Optional)',
+                      child: TextFormField(
+                        controller: last4Controller,
+                        keyboardType: TextInputType.number,
+                        inputFormatters: [
+                          FilteringTextInputFormatter.digitsOnly,
+                          LengthLimitingTextInputFormatter(4),
+                        ],
+                        decoration: sheetFieldDecoration(
+                          context,
+                          prefixText: '•••• ',
+                          hint: '1234',
+                          helperText:
+                              'Used by Capture Inbox and Nudgy to match notifications & receipts',
+                        ).copyWith(helperMaxLines: 2),
+                        validator: (v) {
+                          final trimmed = v?.trim() ?? '';
+                          if (trimmed.isEmpty) return null;
+                          if (trimmed.length < 3) {
+                            return 'Enter 3–4 digits or leave blank';
+                          }
+                          return null;
+                        },
+                      ),
+                    ),
+                  ],
                 ],
               ),
             ),

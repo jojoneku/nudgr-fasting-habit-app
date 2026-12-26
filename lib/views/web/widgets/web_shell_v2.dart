@@ -51,6 +51,9 @@ class WebShellV2 extends StatelessWidget {
   /// Unpaid bills this month, shown as a pill on the Bills item. Hidden at 0.
   final int billsDueCount;
 
+  /// Pending notification captures waiting for review, shown on the Inbox item.
+  final int inboxPendingCount;
+
   /// Sync state for the foot of the rail. Null hides the row (sync not
   /// running, or it failed to start).
   final SyncPresenter? sync;
@@ -77,6 +80,7 @@ class WebShellV2 extends StatelessWidget {
     this.rightRailWidth,
     this.dock,
     this.billsDueCount = 0,
+    this.inboxPendingCount = 0,
     this.sync,
     this.email,
     this.displayName,
@@ -122,6 +126,7 @@ class WebShellV2 extends StatelessWidget {
             selected: selected,
             onSelect: onSelect,
             billsDueCount: billsDueCount,
+            inboxPendingCount: inboxPendingCount,
             sync: sync,
             email: email,
             displayName: displayName,
@@ -172,6 +177,7 @@ class _NavRail extends StatelessWidget {
   final WebDest selected;
   final ValueChanged<WebDest> onSelect;
   final int billsDueCount;
+  final int inboxPendingCount;
   final SyncPresenter? sync;
   final String? email;
   final String? displayName;
@@ -187,6 +193,7 @@ class _NavRail extends StatelessWidget {
     required this.selected,
     required this.onSelect,
     required this.billsDueCount,
+    required this.inboxPendingCount,
     required this.sync,
     required this.email,
     required this.displayName,
@@ -224,7 +231,11 @@ class _NavRail extends StatelessWidget {
                             dest: dest,
                             selected: dest == selected,
                             onTap: () => onSelect(dest),
-                            count: dest == WebDest.bills ? billsDueCount : 0,
+                            count: dest == WebDest.bills
+                                ? billsDueCount
+                                : dest == WebDest.inbox
+                                    ? inboxPendingCount
+                                    : 0,
                           ),
                       ],
                     ],
@@ -343,6 +354,7 @@ class _NavItem extends StatefulWidget {
   static Key keyFor(WebDest dest) => switch (dest) {
         WebDest.dashboard => WebKeys.navDashboard,
         WebDest.ledger => WebKeys.navLedger,
+        WebDest.inbox => WebKeys.navInbox,
         WebDest.bills => WebKeys.navBills,
         WebDest.budget => WebKeys.navBudget,
         WebDest.history => WebKeys.navHistory,

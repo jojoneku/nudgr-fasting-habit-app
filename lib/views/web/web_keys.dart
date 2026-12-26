@@ -13,6 +13,7 @@ abstract final class WebKeys {
   // ── Shell ────────────────────────────────────────────────────────────────
   static const navDashboard = ValueKey('web.nav.dashboard');
   static const navLedger = ValueKey('web.nav.ledger');
+  static const navInbox = ValueKey('web.nav.inbox');
   static const navBills = ValueKey('web.nav.bills');
   static const navBudget = ValueKey('web.nav.budget');
   static const navHistory = ValueKey('web.nav.history');
