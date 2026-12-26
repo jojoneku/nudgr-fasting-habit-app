@@ -13,6 +13,13 @@ distributed via `manifest.json`.
 
 ## [Unreleased]
 
+## [1.1.142] - 2026-12-26
+
+### Added
+- allow funding set-asides directly into credit card accounts
+- overhaul AppToast, add Gemini Decision capture triage, account last-4, Web Capture Inbox, and Nudgy 10-photo multi-capture
+- add local WASM Whisper dictation fallback for Brave and Firefox
+
 ## [1.1.141] - 2026-12-17
 
 ### Added
@@ -1216,7 +1223,7 @@ distributed via `manifest.json`.
 - narrow on-device step SPN match to documented phone prefix
 - merge on-device step labels so Health Connect relabels don't drop data
 
-[Unreleased]: https://github.com/jojoneku/nudgr-fasting-habit-app/compare/v1.1.141...HEAD
+[Unreleased]: https://github.com/jojoneku/nudgr-fasting-habit-app/compare/v1.1.142...HEAD
 [1.1.0]: https://github.com/jojoneku/nudgr-fasting-habit-app/releases/tag/v1.1.0
 [1.1.1]: https://github.com/jojoneku/nudgr-fasting-habit-app/releases/tag/v1.1.1
 [1.1.2]: https://github.com/jojoneku/nudgr-fasting-habit-app/releases/tag/v1.1.2
@@ -1359,3 +1366,4 @@ distributed via `manifest.json`.
 [1.1.139]: https://github.com/jojoneku/nudgr-fasting-habit-app/releases/tag/v1.1.139
 [1.1.140]: https://github.com/jojoneku/nudgr-fasting-habit-app/releases/tag/v1.1.140
 [1.1.141]: https://github.com/jojoneku/nudgr-fasting-habit-app/releases/tag/v1.1.141
+[1.1.142]: https://github.com/jojoneku/nudgr-fasting-habit-app/releases/tag/v1.1.142
