@@ -16,6 +16,7 @@ import '../app_lock/app_lock_exemption.dart';
 import 'advisor_log_card.dart';
 import 'advisor_memory_sheet.dart';
 import 'chat_markdown.dart';
+import 'on_device_model_picker.dart';
 import 'system/system.dart';
 import 'voice_mic_button.dart';
 
@@ -2392,13 +2393,13 @@ class _DownloadPrompt extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
-    return Padding(
-      padding: const EdgeInsets.all(32),
+    return SingleChildScrollView(
+      padding: const EdgeInsets.all(24),
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          Icon(Icons.psychology_outlined, color: cs.primary, size: 48),
-          const SizedBox(height: 20),
+          Icon(Icons.psychology_outlined, color: cs.primary, size: 44),
+          const SizedBox(height: 16),
           Text(
             'AI Coach',
             style: TextStyle(
@@ -2417,17 +2418,8 @@ class _DownloadPrompt extends StatelessWidget {
               height: 1.5,
             ),
           ),
-          const SizedBox(height: 6),
-          Text(
-            '~586 MB • One-time download • Private',
-            style: TextStyle(color: cs.onSurfaceVariant, fontSize: 11),
-          ),
-          const SizedBox(height: 28),
-          AppPrimaryButton(
-            label: 'Download AI Coach',
-            onPressed: presenter.downloadModel,
-            height: 48,
-          ),
+          const SizedBox(height: 16),
+          OnDeviceModelPicker(presenter: presenter),
         ],
       ),
     );

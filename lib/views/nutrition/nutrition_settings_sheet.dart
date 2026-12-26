@@ -5,6 +5,7 @@ import '../../models/nutrition_goals.dart';
 import '../../presenters/ai_coach_presenter.dart';
 import '../../presenters/nutrition_presenter.dart';
 import 'tdee_setup_screen.dart';
+import '../widgets/on_device_model_picker.dart';
 import '../widgets/system/system.dart';
 
 /// Bottom sheet: tracking mode, daily calorie goal, macro targets, TDEE wizard link, overshoot penalty.
@@ -352,8 +353,7 @@ class _AiCoachDownloadCard extends StatelessWidget {
       listenable: presenter,
       builder: (_, __) {
         final available = presenter.isModelAvailable;
-        final downloading = presenter.isDownloading;
-        final progress = presenter.downloadProgress ?? 0;
+        final active = presenter.activeModel;
 
         return AppCard(
           color: theme.colorScheme.surfaceContainerHigh,
@@ -376,14 +376,14 @@ class _AiCoachDownloadCard extends StatelessWidget {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          'Qwen3 0.6B',
+                          active.displayName,
                           style: theme.textTheme.bodySmall
                               ?.copyWith(fontWeight: FontWeight.w600),
                         ),
                         Text(
                           available
                               ? 'Ready — meal parsing & coaching active'
-                              : 'On-device · ~586 MB · Private',
+                              : 'On-device · ${active.sizeLabel} · Private',
                           style: TextStyle(
                               color: theme.colorScheme.onSurfaceVariant,
                               fontSize: 11),
@@ -399,41 +399,8 @@ class _AiCoachDownloadCard extends StatelessWidget {
                     ),
                 ],
               ),
-              if (downloading) ...[
-                const SizedBox(height: 14),
-                AppLinearProgress(
-                  value: progress / 100.0,
-                  height: 6,
-                  color: theme.colorScheme.primary,
-                ),
-                const SizedBox(height: 6),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Text(
-                      'Downloading...',
-                      style: TextStyle(
-                          color: theme.colorScheme.onSurfaceVariant,
-                          fontSize: 11),
-                    ),
-                    Text(
-                      '$progress%',
-                      style: TextStyle(
-                          color: theme.colorScheme.primary,
-                          fontSize: 11,
-                          fontWeight: FontWeight.w600),
-                    ),
-                  ],
-                ),
-              ] else if (!available) ...[
-                const SizedBox(height: 12),
-                AppPrimaryButton(
-                  label: 'Download AI Coach',
-                  leading: Icons.download_outlined,
-                  onPressed: presenter.downloadModel,
-                  height: 44,
-                ),
-              ],
+              const SizedBox(height: 12),
+              OnDeviceModelPicker(presenter: presenter),
             ],
           ),
         );

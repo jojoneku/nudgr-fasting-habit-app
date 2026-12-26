@@ -130,6 +130,8 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     final remoteSecrets = RemoteSecretsService();
     _onDeviceAi = OnDeviceAiCoachService(
       tokenProvider: remoteSecrets.getHuggingFaceToken,
+      loadSavedModelKey: _storage.loadOnDeviceModelId,
+      saveModelKey: _storage.saveOnDeviceModelId,
     );
     _cloudAi = CloudAiCoachService(
       tokenProvider: () => _authService.currentAccessToken,

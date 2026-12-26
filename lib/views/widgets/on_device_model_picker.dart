@@ -1,0 +1,265 @@
+import 'package:flutter/material.dart';
+
+import '../../app_colors.dart';
+import '../../models/on_device_model_spec.dart';
+import '../../presenters/ai_coach_presenter.dart';
+import 'system/system.dart';
+
+/// Spec-aware selector for the on-device LiteRT-LM model (Gemma 4 E4B / E2B /
+/// Qwen3 0.6B). Reusable across Settings and the AI Coach download prompt.
+class OnDeviceModelPicker extends StatelessWidget {
+  final AiCoachPresenter presenter;
+
+  const OnDeviceModelPicker({
+    super.key,
+    required this.presenter,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    final selected = presenter.selectedModel;
+    final recommended = presenter.recommendedModel;
+    final installed = presenter.installedModel;
+    final downloading = presenter.isDownloading;
+    final progress = presenter.downloadProgress ?? 0;
+    final warning = presenter.modelWarning(selected);
+    final canDownload = presenter.canDownloadModel(selected);
+    final isSelectedInstalled =
+        installed?.id == selected.id && presenter.isModelAvailable;
+    final deviceSummary = presenter.deviceSpecs.summaryLabel;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (deviceSummary != null) ...[
+          Row(
+            children: [
+              Icon(
+                Icons.memory_outlined,
+                size: 14,
+                color: cs.onSurfaceVariant,
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  'This phone: $deviceSummary',
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: cs.onSurfaceVariant,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+        ],
+        for (final spec in presenter.availableModels) ...[
+          _ModelOptionTile(
+            spec: spec,
+            isSelected: selected.id == spec.id,
+            isRecommended: recommended.id == spec.id,
+            isInstalled: installed?.id == spec.id && presenter.isModelAvailable,
+            enabled: !downloading,
+            onTap: () => presenter.selectOnDeviceModel(spec),
+          ),
+          const SizedBox(height: 8),
+        ],
+        if (warning != null) ...[
+          const SizedBox(height: 2),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(
+                canDownload ? Icons.info_outline : Icons.warning_amber_rounded,
+                size: 15,
+                color: canDownload ? cs.onSurfaceVariant : cs.error,
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  warning,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: canDownload ? cs.onSurfaceVariant : cs.error,
+                    fontSize: 11,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+        ],
+        if (presenter.errorMessage != null) ...[
+          Text(
+            presenter.errorMessage!,
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: cs.error,
+              fontSize: 11,
+            ),
+          ),
+          const SizedBox(height: 8),
+        ],
+        if (downloading) ...[
+          const SizedBox(height: 4),
+          AppLinearProgress(
+            value: progress / 100.0,
+            height: 6,
+            color: cs.primary,
+          ),
+          const SizedBox(height: 6),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(
+                progress >= 100
+                    ? 'Loading ${selected.displayName}…'
+                    : 'Downloading ${selected.displayName}…',
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: cs.onSurfaceVariant,
+                  fontSize: 11,
+                ),
+              ),
+              Text(
+                '$progress%',
+                style: theme.textTheme.labelSmall?.copyWith(
+                  color: cs.primary,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
+          ),
+        ] else if (isSelectedInstalled) ...[
+          const SizedBox(height: 4),
+          SizedBox(
+            height: 44,
+            child: OutlinedButton.icon(
+              onPressed: presenter.deleteOnDeviceModel,
+              icon: const Icon(Icons.delete_outline, size: 18),
+              label: Text(
+                  'Remove ${selected.displayName} (${selected.sizeLabel})'),
+            ),
+          ),
+        ] else ...[
+          const SizedBox(height: 4),
+          AppPrimaryButton(
+            label: installed != null
+                ? 'Switch to ${selected.displayName} (${selected.sizeLabel})'
+                : 'Download ${selected.displayName} (${selected.sizeLabel})',
+            leading: Icons.download_outlined,
+            onPressed: canDownload ? presenter.downloadModel : null,
+            height: 46,
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+class _ModelOptionTile extends StatelessWidget {
+  final OnDeviceModelSpec spec;
+  final bool isSelected;
+  final bool isRecommended;
+  final bool isInstalled;
+  final bool enabled;
+  final VoidCallback onTap;
+
+  const _ModelOptionTile({
+    required this.spec,
+    required this.isSelected,
+    required this.isRecommended,
+    required this.isInstalled,
+    required this.enabled,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+
+    return Material(
+      color: isSelected
+          ? cs.primary.withValues(alpha: 0.10)
+          : cs.surfaceContainerHighest.withValues(alpha: 0.45),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(12),
+        side: BorderSide(
+          color: isSelected
+              ? cs.primary
+              : cs.outlineVariant.withValues(alpha: 0.5),
+          width: isSelected ? 1.5 : 1,
+        ),
+      ),
+      child: InkWell(
+        onTap: enabled ? onTap : null,
+        borderRadius: BorderRadius.circular(12),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 54),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            child: Row(
+              children: [
+                Icon(
+                  isSelected
+                      ? Icons.radio_button_checked
+                      : Icons.radio_button_off,
+                  size: 18,
+                  color: isSelected ? cs.primary : cs.onSurfaceVariant,
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 4,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          Text(
+                            spec.displayName,
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              fontWeight: FontWeight.w600,
+                              color: cs.onSurface,
+                            ),
+                          ),
+                          Text(
+                            spec.sizeLabel,
+                            style: theme.textTheme.labelSmall?.copyWith(
+                              color: cs.onSurfaceVariant,
+                            ),
+                          ),
+                          if (isRecommended)
+                            AppBadge(
+                              text: 'Recommended',
+                              color: cs.primary,
+                              variant: AppBadgeVariant.tonal,
+                            ),
+                          if (isInstalled)
+                            AppBadge(
+                              text: 'Ready',
+                              color: context.appColors.success,
+                              variant: AppBadgeVariant.tonal,
+                            ),
+                        ],
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        spec.tagline,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: cs.onSurfaceVariant,
+                          fontSize: 11,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}

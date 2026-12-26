@@ -22,6 +22,7 @@ import '../models/finance/finance_parse_result.dart';
 import '../models/finance/financial_account.dart';
 import '../models/food_db_entry.dart';
 import '../models/food_parse_result.dart';
+import '../models/on_device_model_spec.dart';
 import '../presenters/activity_presenter.dart';
 import '../presenters/budget_presenter.dart';
 import '../presenters/fasting_presenter.dart';
@@ -1826,19 +1827,76 @@ class AiCoachPresenter extends ChangeNotifier with SafeNotifier {
     );
   }
 
+  // ── On-device model catalog & spec-based recommendation ──────────────────
+
+  OnDeviceAiCoachService? get _onDeviceService =>
+      _service is OnDeviceAiCoachService
+          ? _service as OnDeviceAiCoachService
+          : null;
+
+  List<OnDeviceModelSpec> get availableModels => OnDeviceModelSpec.catalog;
+
+  DeviceSpecs get deviceSpecs =>
+      _onDeviceService?.deviceSpecs ?? const DeviceSpecs();
+
+  OnDeviceModelSpec get recommendedModel =>
+      _onDeviceService?.recommendedSpec ?? OnDeviceModelSpec.gemma4E2b;
+
+  OnDeviceModelSpec get selectedModel =>
+      _onDeviceService?.selectedSpec ?? recommendedModel;
+
+  OnDeviceModelSpec? get installedModel => _onDeviceService?.installedSpec;
+
+  OnDeviceModelSpec get activeModel =>
+      _onDeviceService?.activeSpec ?? selectedModel;
+
+  String? modelWarning(OnDeviceModelSpec spec) =>
+      OnDeviceModelSpec.warningFor(spec, deviceSpecs);
+
+  bool canDownloadModel(OnDeviceModelSpec spec) =>
+      OnDeviceModelSpec.hasEnoughStorage(spec, deviceSpecs);
+
+  void selectOnDeviceModel(OnDeviceModelSpec spec) {
+    final svc = _onDeviceService;
+    if (svc == null) return;
+    if (svc.selectedSpec.id == spec.id) return;
+    svc.selectModel(spec);
+    _errorMessage = null;
+    safeNotify();
+  }
+
   // ── Download ──────────────────────────────────────────────────────────────
 
-  Future<void> downloadModel() async {
+  Future<void> downloadModel({OnDeviceModelSpec? spec}) async {
     if (_service is! OnDeviceAiCoachService) {
       _service = OnDeviceAiCoachService();
     }
+    final onDevice = _service as OnDeviceAiCoachService;
+    if (spec != null) {
+      onDevice.selectModel(spec);
+    }
+    _errorMessage = null;
     safeNotify();
     try {
-      await _service.downloadModel(onProgress: (_) => notifyListeners());
+      await onDevice.downloadModel(
+        spec: spec,
+        onProgress: (_) => notifyListeners(),
+      );
+    } on StateError catch (e) {
+      _errorMessage = e.message;
+      debugPrint('AiCoachPresenter.downloadModel blocked: $e');
     } catch (e) {
       _errorMessage = 'Download failed. Check your connection and try again.';
       debugPrint('AiCoachPresenter.downloadModel error: $e');
     }
+    safeNotify();
+  }
+
+  Future<void> deleteOnDeviceModel() async {
+    final svc = _onDeviceService;
+    if (svc == null) return;
+    _errorMessage = null;
+    await svc.deleteModel();
     safeNotify();
   }
 
