@@ -29,6 +29,7 @@ class BudgetedExpenseTile extends StatelessWidget {
         SetAsideType.goal => 'GOAL',
         SetAsideType.sinkingFund => 'SINKING',
         SetAsideType.gift => 'GIFT',
+        SetAsideType.cardPayment => 'CARD',
         SetAsideType.other => 'BUDGETED',
       };
 
@@ -49,7 +50,9 @@ class BudgetedExpenseTile extends StatelessWidget {
         child: AppListTile(
           key: ValueKey('tile_${expense.id}'),
           leading: AppIconBadge(
-            icon: Icons.savings_outlined,
+            icon: expense.budgetedType == SetAsideType.cardPayment
+                ? Icons.credit_card_outlined
+                : Icons.savings_outlined,
             color: goldColor,
           ),
           title: Row(
