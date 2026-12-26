@@ -24,6 +24,9 @@ class NullAiCoachService implements AiCoachService {
   bool get isAvailable => false;
 
   @override
+  bool get supportsVision => false;
+
+  @override
   int? get downloadProgress => null;
 
   @override

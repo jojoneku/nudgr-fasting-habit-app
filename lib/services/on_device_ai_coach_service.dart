@@ -26,6 +26,7 @@ import '../utils/capture_ai_classifier.dart';
 import '../utils/finance_classifier_parser.dart';
 import '../utils/food_nlp_parser.dart';
 import '../utils/food_unit_converter.dart';
+import '../utils/on_device_vision_parser.dart';
 import 'ai_coach_service.dart';
 import 'device_specs_service.dart';
 import '../utils/finance_entry_extraction.dart';
@@ -78,6 +79,9 @@ class OnDeviceAiCoachService implements AiCoachService {
 
   @override
   bool get isAvailable => _model != null && !_deviceIncompatible;
+
+  @override
+  bool get supportsVision => isAvailable && activeSpec.supportsVision;
 
   bool get isDeviceIncompatible => _deviceIncompatible;
 
@@ -245,16 +249,21 @@ class OnDeviceAiCoachService implements AiCoachService {
   }
 
   Future<void> _loadModel() async {
+    final enableVision = activeSpec.supportsVision;
     try {
       _model = await FlutterGemma.getActiveModel(
         maxTokens: 4096,
         preferredBackend: PreferredBackend.gpu,
+        supportImage: enableVision,
+        maxNumImages: enableVision ? 1 : null,
       );
     } catch (gpuError) {
       try {
         _model = await FlutterGemma.getActiveModel(
           maxTokens: 4096,
           preferredBackend: PreferredBackend.cpu,
+          supportImage: enableVision,
+          maxNumImages: enableVision ? 1 : null,
         );
       } catch (cpuError) {
         final msg = cpuError.toString().toLowerCase();
@@ -590,24 +599,81 @@ class OnDeviceAiCoachService implements AiCoachService {
     return FoodParseResult(items: items, usedModel: true);
   }
 
-  // ── Parse food from image (Plan 029) ──────────────────────────────────────
-  // No on-device vision model in V1 — photo logging is cloud-only.
+  // ── Parse food & receipt from image (Gemma 4 on-device vision) ───────────
 
   @override
   Future<PhotoParseResult> parseFoodFromImage(
     Uint8List imageBytes,
     String mimeType,
     String? caption,
-  ) async =>
-      const PhotoParseResult(PhotoParseStatus.unavailable);
+  ) async {
+    final model = _model;
+    if (model == null || !activeSpec.supportsVision) {
+      return const PhotoParseResult(PhotoParseStatus.unavailable);
+    }
+    try {
+      final raw = await _runVisionPrompt(
+        model: model,
+        prompt: OnDeviceVisionParser.buildFoodPhotoPrompt(caption),
+        imageBytes: imageBytes,
+      );
+      return OnDeviceVisionParser.parseFoodPhotoResponse(raw);
+    } catch (e) {
+      debugPrint('OnDeviceAiCoachService.parseFoodFromImage failed: $e');
+      return PhotoParseResult(PhotoParseStatus.failed, detail: '$e');
+    }
+  }
 
   @override
   Future<ReceiptParseResult> parseReceiptFromImage(
     Uint8List imageBytes,
     String mimeType,
     String? note,
-  ) async =>
-      const ReceiptParseResult(ReceiptParseStatus.unavailable);
+  ) async {
+    final model = _model;
+    if (model == null || !activeSpec.supportsVision) {
+      return const ReceiptParseResult(ReceiptParseStatus.unavailable);
+    }
+    try {
+      final raw = await _runVisionPrompt(
+        model: model,
+        prompt: OnDeviceVisionParser.buildReceiptPhotoPrompt(note),
+        imageBytes: imageBytes,
+      );
+      return OnDeviceVisionParser.parseReceiptPhotoResponse(raw);
+    } catch (e) {
+      debugPrint('OnDeviceAiCoachService.parseReceiptFromImage failed: $e');
+      return ReceiptParseResult(ReceiptParseStatus.failed, detail: '$e');
+    }
+  }
+
+  Future<String> _runVisionPrompt({
+    required InferenceModel model,
+    required String prompt,
+    required Uint8List imageBytes,
+  }) async {
+    final chat = await model.createChat(
+      temperature: 0.1,
+      topK: 10,
+      isThinking: false,
+      modelType: _activeModelType,
+      supportImage: true,
+    );
+    await chat.addQuery(
+      Message.withImage(
+        text: prompt,
+        imageBytes: imageBytes,
+        isUser: true,
+      ),
+    );
+    final buf = StringBuffer();
+    await for (final response in chat.generateChatResponseAsync()) {
+      if (response is TextResponse) {
+        buf.write(response.token);
+      }
+    }
+    return buf.toString();
+  }
 
   @override
   Future<PhotoClassifyResult> classifyPhoto({

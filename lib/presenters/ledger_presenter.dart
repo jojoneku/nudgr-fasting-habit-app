@@ -3042,12 +3042,28 @@ class LedgerPresenter extends ChangeNotifier with SafeNotifier {
     String mimeType, {
     String? note,
   }) async {
-    // Prefer whichever tier can actually do vision (cloud). The on-device tier
-    // returns `unavailable`, so trying it too costs nothing and future-proofs.
-    final service = _cloudAi ?? _ai;
-    if (service == null) return ReceiptScanOutcome.unavailable;
+    // Prefer cloud vision when available, falling back to on-device Gemma 4
+    // vision when offline or when Cloud AI is disabled.
+    final cloud = _cloudAi;
+    final local = _ai;
+    final cloudReady = cloud != null && cloud.supportsVision;
+    final localReady = local != null && local.supportsVision;
 
-    final result = await service.parseReceiptFromImage(bytes, mimeType, note);
+    ReceiptParseResult result;
+    if (cloudReady) {
+      result = await cloud.parseReceiptFromImage(bytes, mimeType, note);
+      if (localReady &&
+          (result.status == ReceiptParseStatus.networkError ||
+              result.status == ReceiptParseStatus.unavailable)) {
+        result = await local.parseReceiptFromImage(bytes, mimeType, note);
+      }
+    } else if (localReady) {
+      result = await local.parseReceiptFromImage(bytes, mimeType, note);
+    } else {
+      final fallback = cloud ?? local;
+      if (fallback == null) return ReceiptScanOutcome.unavailable;
+      result = await fallback.parseReceiptFromImage(bytes, mimeType, note);
+    }
     switch (result.status) {
       case ReceiptParseStatus.rateLimited:
         return ReceiptScanOutcome.rateLimited;

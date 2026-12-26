@@ -39,6 +39,9 @@ class FakeAiCoachService implements AiCoachService {
   final List<ClassifierStep?> _script;
   int callCount = 0;
 
+  @override
+  bool get supportsVision => false;
+
   FakeAiCoachService(this._script);
 
   @override

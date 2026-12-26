@@ -117,6 +117,9 @@ class CloudAiCoachService
   bool get isAvailable => _hasTransport && _enabled;
 
   @override
+  bool get supportsVision => isAvailable;
+
+  @override
   int? get downloadProgress => null;
 
   @override

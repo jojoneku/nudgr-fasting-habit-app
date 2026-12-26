@@ -1509,9 +1509,11 @@ class NutritionPresenter extends ChangeNotifier with SafeNotifier {
       {String? caption}) async {
     if (_isPhotoParsing) return;
     final cloud = _cloudAi;
-    if (cloud == null || !cloud.isAvailable) {
+    final cloudReady = cloud != null && cloud.supportsVision;
+    final localReady = _ai.supportsVision;
+    if (!cloudReady && !localReady) {
       _photoParseError =
-          'Photo logging needs Cloud AI. Enable it in Settings and sign in.';
+          'Photo logging needs Cloud AI or an on-device Gemma 4 model.';
       safeNotify();
       return;
     }
@@ -1525,10 +1527,28 @@ class NutritionPresenter extends ChangeNotifier with SafeNotifier {
       final upload = await _imageCompressor.compressForUpload(imageBytes);
       if (isDisposed) return;
 
-      final result = await cloud
-          .parseFoodFromImage(upload, 'image/jpeg', caption)
-          .timeout(const Duration(seconds: 35));
-      if (isDisposed) return;
+      PhotoParseResult result;
+      if (cloudReady) {
+        result = await cloud
+            .parseFoodFromImage(upload, 'image/jpeg', caption)
+            .timeout(const Duration(seconds: 35));
+        if (isDisposed) return;
+        // Seamless offline fallback: if cloud couldn't be reached and Gemma 4
+        // is ready on-device, parse locally instead of failing.
+        if (localReady &&
+            (result.status == PhotoParseStatus.networkError ||
+                result.status == PhotoParseStatus.unavailable)) {
+          result = await _ai
+              .parseFoodFromImage(upload, 'image/jpeg', caption)
+              .timeout(const Duration(seconds: 60));
+          if (isDisposed) return;
+        }
+      } else {
+        result = await _ai
+            .parseFoodFromImage(upload, 'image/jpeg', caption)
+            .timeout(const Duration(seconds: 60));
+        if (isDisposed) return;
+      }
 
       // Log the real outcome before mapping to a user message — the detail
       // (HTTP code / body snippet / exception) is the only breadcrumb we get
