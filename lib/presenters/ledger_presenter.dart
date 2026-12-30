@@ -447,31 +447,18 @@ class LedgerPresenter extends ChangeNotifier with SafeNotifier {
     final cached = _heldAccounts;
     if (cached != null &&
         identical(_heldAccountsFrom, _accounts) &&
-        identical(_heldAccountsHolds, holds) &&
-        identical(_heldAccountsUsageFrom, _allTransactions) &&
-        _heldAccountsUsageLen == _allTransactions.length &&
-        _heldAccountsSortMode == _accountSortMode) {
+        identical(_heldAccountsHolds, holds)) {
       return cached;
     }
-    final withHolds = [
+    final result = [
       for (final a in _accounts)
         _holdFor(a, holds) == a.unbilledInstallments
             ? a
             : a.copyWith(unbilledInstallments: _holdFor(a, holds)),
     ];
-    final result = sortByFinanceUsage(
-      items: withHolds,
-      idOf: (a) => a.id,
-      nameOf: (a) => a.name,
-      mode: _accountSortMode,
-      usage: accountUsage,
-    );
     _heldAccounts = result;
     _heldAccountsFrom = _accounts;
     _heldAccountsHolds = holds;
-    _heldAccountsUsageFrom = _allTransactions;
-    _heldAccountsUsageLen = _allTransactions.length;
-    _heldAccountsSortMode = _accountSortMode;
     return result;
   }
 
@@ -1762,9 +1749,6 @@ class LedgerPresenter extends ChangeNotifier with SafeNotifier {
   List<FinancialAccount>? _heldAccounts;
   List<FinancialAccount>? _heldAccountsFrom;
   Map<String, double>? _heldAccountsHolds;
-  List<TransactionRecord>? _heldAccountsUsageFrom;
-  int _heldAccountsUsageLen = -1;
-  FinanceListSortMode? _heldAccountsSortMode;
 
   /// Subscribes to [owner], the presenter that owns the installment plans, and
   /// reads them through [plans] from now on. Holds follow the owner from here:

@@ -101,24 +101,23 @@ class _DashboardAccountsListState extends State<DashboardAccountsList> {
 
     return AppSection(
       title: 'Accounts',
-      trailing: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (widget.accounts.length > 1) ...[
-            ListSortButton(mode: sortMode, onChanged: onSortChanged),
-            const SizedBox(width: 8),
-          ],
-          Text(
-            '${formatPeso(widget.totalLiquidCash)} liquid',
-            style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                  color: context.appColors.textMuted,
-                  fontWeight: FontWeight.w700,
-                ),
-          ),
-        ],
+      trailing: Text(
+        '${formatPeso(widget.totalLiquidCash)} liquid',
+        style: Theme.of(context).textTheme.labelMedium?.copyWith(
+              color: context.appColors.textMuted,
+              fontWeight: FontWeight.w700,
+            ),
       ),
       child: Column(
         children: [
+          if (widget.accounts.length > 1)
+            Align(
+              alignment: Alignment.centerRight,
+              child: Padding(
+                padding: const EdgeInsets.only(bottom: 4),
+                child: ListSortButton(mode: sortMode, onChanged: onSortChanged),
+              ),
+            ),
           for (final account in visible)
             Padding(
               padding: const EdgeInsets.only(bottom: 7),
