@@ -2232,64 +2232,89 @@ class TreasuryDashboardPresenter extends ChangeNotifier with SafeNotifier {
   /// the card balance is paid down — zero manual set-asides required.
   double get reimbursableCardReserve {
     var total = 0.0;
-    for (final a in _accounts) {
-      if (!a.isActive || !a.isLiability || a.isSubLimit) continue;
-      total += _reimbursableCardReserveFor(a);
+    for (final v in _reimbursableCardReservesByCard().values) {
+      total += v;
     }
     return total;
   }
 
-  double _reimbursableCardReserveFor(FinancialAccount card) {
-    final onStatements = _bills
-        .where(
-            (b) => b.billType == BillType.creditCard && b.accountId == card.id)
-        .fold(0.0, (sum, b) => sum + creditStatementRemaining(b));
-    final unbilled = card.currentPayable - onStatements;
-    if (unbilled <= 0) return 0.0;
+  /// Single-pass O(A + B + T) computation of unbilled reimbursable reserve per
+  /// billing credit card account id.
+  Map<String, double> _reimbursableCardReservesByCard() {
+    final accountById = <String, FinancialAccount>{
+      for (final a in _accounts) a.id: a,
+    };
 
-    final now = _clock();
-    final today = DateTime(now.year, now.month, now.day);
-    CreditCycle? openCycle;
-    if (card.hasBillingCycle) {
-      for (var k = -1; k <= 1; k++) {
-        final c = card.cycleClosingIn(today.year, today.month + k);
-        if (c != null && c.contains(today)) {
-          openCycle = c;
-          break;
-        }
+    final onStatementsByCard = <String, double>{};
+    for (final b in _bills) {
+      if (b.billType == BillType.creditCard && b.accountId != null) {
+        onStatementsByCard[b.accountId!] =
+            (onStatementsByCard[b.accountId!] ?? 0.0) +
+                creditStatementRemaining(b);
       }
     }
 
-    final pendingReceivableIds = {
+    final now = _clock();
+    final today = DateTime(now.year, now.month, now.day);
+    final unbilledByCard = <String, double>{};
+    final openCycleByCard = <String, CreditCycle>{};
+
+    for (final a in _accounts) {
+      if (!a.isActive || !a.isLiability || a.isSubLimit) continue;
+      final unbilled = a.currentPayable - (onStatementsByCard[a.id] ?? 0.0);
+      if (unbilled <= 0) continue;
+      unbilledByCard[a.id] = unbilled;
+      if (a.hasBillingCycle) {
+        for (var k = -1; k <= 1; k++) {
+          final c = a.cycleClosingIn(today.year, today.month + k);
+          if (c != null && c.contains(today)) {
+            openCycleByCard[a.id] = c;
+            break;
+          }
+        }
+      }
+    }
+    if (unbilledByCard.isEmpty) return const {};
+
+    final pendingReceivableIds = <String>{
       for (final r in _receivables)
         if (!r.isReceived) r.id,
     };
 
-    var reimbursableTotal = 0.0;
+    final reimbursableByCard = <String, double>{};
     for (final t in _transactions) {
       if (!t.reimbursable ||
           t.type != TransactionType.outflow ||
           t.isInstallment) {
         continue;
       }
-      final own = _accounts.where((x) => x.id == t.accountId).firstOrNull;
-      if (own == null || billingAccountOf(own, _accounts).id != card.id) {
-        continue;
-      }
+      final own = accountById[t.accountId];
+      if (own == null) continue;
+      final cardId = billingAccountOf(own, _accounts).id;
+      if (!unbilledByCard.containsKey(cardId)) continue;
+
       final effDate = t.postedDate ?? t.date;
       final d = DateTime(effDate.year, effDate.month, effDate.day);
+      final openCycle = openCycleByCard[cardId];
+      final hasPendingReceivable = t.reimbursementReceivableId != null &&
+          pendingReceivableIds.contains(t.reimbursementReceivableId);
       final inUnbilledWindow = openCycle != null
-          ? !d.isBefore(openCycle.start)
-          : (t.month == _currentMonth ||
-              (t.reimbursementReceivableId != null &&
-                  pendingReceivableIds.contains(t.reimbursementReceivableId)));
+          ? (!d.isBefore(openCycle.start) || hasPendingReceivable)
+          : (t.month == _currentMonth || hasPendingReceivable);
       if (inUnbilledWindow) {
-        reimbursableTotal += t.amount;
+        reimbursableByCard[cardId] =
+            (reimbursableByCard[cardId] ?? 0.0) + t.amount;
       }
     }
 
-    if (reimbursableTotal <= 0) return 0.0;
-    return reimbursableTotal < unbilled ? reimbursableTotal : unbilled;
+    final result = <String, double>{};
+    for (final entry in reimbursableByCard.entries) {
+      final cap = unbilledByCard[entry.key]!;
+      if (entry.value > 0) {
+        result[entry.key] = entry.value < cap ? entry.value : cap;
+      }
+    }
+    return result;
   }
 
   /// Projected month-end cash: current liquid + incoming receivables, minus
@@ -2463,6 +2488,7 @@ class TreasuryDashboardPresenter extends ChangeNotifier with SafeNotifier {
     final current = DateTime.parse('$_currentMonth-01');
     var charges = 0.0;
     var installments = 0.0;
+    final reservesByCard = _reimbursableCardReservesByCard();
 
     for (final a in _accounts) {
       if (!a.isActive || !a.isLiability || !a.hasBillingCycle) continue;
@@ -2493,9 +2519,8 @@ class TreasuryDashboardPresenter extends ChangeNotifier with SafeNotifier {
                 .where((b) =>
                     b.billType == BillType.creditCard && b.accountId == a.id)
                 .fold(0.0, (sum, b) => sum + creditStatementRemaining(b));
-            final unbilled = a.currentPayable -
-                onStatements -
-                _reimbursableCardReserveFor(a);
+            final unbilled =
+                a.currentPayable - onStatements - (reservesByCard[a.id] ?? 0.0);
             if (unbilled > 0) charges += unbilled;
           }
           for (final plan in plans) {
