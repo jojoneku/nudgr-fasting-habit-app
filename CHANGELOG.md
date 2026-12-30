@@ -13,6 +13,11 @@ distributed via `manifest.json`.
 
 ## [Unreleased]
 
+## [1.1.145] - 2026-12-30
+
+### Fixed
+- only reserve credit-card reimbursables whose cash or receivable lands this month
+
 ## [1.1.144] - 2026-12-30
 
 ### Added
@@ -1241,7 +1246,7 @@ distributed via `manifest.json`.
 - narrow on-device step SPN match to documented phone prefix
 - merge on-device step labels so Health Connect relabels don't drop data
 
-[Unreleased]: https://github.com/jojoneku/nudgr-fasting-habit-app/compare/v1.1.144...HEAD
+[Unreleased]: https://github.com/jojoneku/nudgr-fasting-habit-app/compare/v1.1.145...HEAD
 [1.1.0]: https://github.com/jojoneku/nudgr-fasting-habit-app/releases/tag/v1.1.0
 [1.1.1]: https://github.com/jojoneku/nudgr-fasting-habit-app/releases/tag/v1.1.1
 [1.1.2]: https://github.com/jojoneku/nudgr-fasting-habit-app/releases/tag/v1.1.2
@@ -1387,3 +1392,4 @@ distributed via `manifest.json`.
 [1.1.142]: https://github.com/jojoneku/nudgr-fasting-habit-app/releases/tag/v1.1.142
 [1.1.143]: https://github.com/jojoneku/nudgr-fasting-habit-app/releases/tag/v1.1.143
 [1.1.144]: https://github.com/jojoneku/nudgr-fasting-habit-app/releases/tag/v1.1.144
+[1.1.145]: https://github.com/jojoneku/nudgr-fasting-habit-app/releases/tag/v1.1.145
