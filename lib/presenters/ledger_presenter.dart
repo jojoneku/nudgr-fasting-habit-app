@@ -24,6 +24,7 @@ import 'package:intermittent_fasting/utils/credit_cycle.dart';
 import 'package:intermittent_fasting/utils/finance_flows.dart';
 import 'package:intermittent_fasting/utils/finance_entry_extraction.dart';
 import 'package:intermittent_fasting/utils/finance_format.dart';
+import 'package:intermittent_fasting/utils/finance_list_sort.dart';
 import 'package:intermittent_fasting/utils/finance_nlp_parser.dart';
 import 'package:intermittent_fasting/utils/goal_lifecycle.dart';
 import 'package:intermittent_fasting/utils/planning_intent.dart';
@@ -466,11 +467,81 @@ class LedgerPresenter extends ChangeNotifier with SafeNotifier {
 
   List<FinanceCategory> get categories => _categories;
 
-  /// User categories matching [type] (never [CategoryType.transfer]).
-  List<FinanceCategory> categoriesForType(CategoryType type) => [
+  // ── Usage-based ranking & sort modes for account/category lists ────────────
+
+  List<TransactionRecord>? _usageFrom;
+  int _usageLen = -1;
+  ({FinanceUsageStats accounts, FinanceUsageStats categories})? _cachedUsage;
+  FinanceListSortMode _accountSortMode = FinanceListSortMode.mostUsed;
+  FinanceListSortMode _categorySortMode = FinanceListSortMode.mostUsed;
+
+  ({FinanceUsageStats accounts, FinanceUsageStats categories}) get _usage {
+    final cached = _cachedUsage;
+    if (cached != null &&
+        identical(_usageFrom, _allTransactions) &&
+        _usageLen == _allTransactions.length) {
+      return cached;
+    }
+    final computed = FinanceUsageStats.fromTransactions(_allTransactions);
+    _cachedUsage = computed;
+    _usageFrom = _allTransactions;
+    _usageLen = _allTransactions.length;
+    return computed;
+  }
+
+  FinanceUsageStats get accountUsage => _usage.accounts;
+  FinanceUsageStats get categoryUsage => _usage.categories;
+
+  FinanceListSortMode get accountSortMode => _accountSortMode;
+  FinanceListSortMode get categorySortMode => _categorySortMode;
+
+  void setAccountSortMode(FinanceListSortMode mode) {
+    if (_accountSortMode == mode) return;
+    _accountSortMode = mode;
+    safeNotify();
+  }
+
+  void setCategorySortMode(FinanceListSortMode mode) {
+    if (_categorySortMode == mode) return;
+    _categorySortMode = mode;
+    safeNotify();
+  }
+
+  /// Returns [subset] (defaulting to [accounts]) ordered by [mode] (defaulting
+  /// to [accountSortMode]) using transaction history usage stats.
+  List<FinancialAccount> sortedAccounts([
+    List<FinancialAccount>? subset,
+    FinanceListSortMode? mode,
+  ]) =>
+      sortByFinanceUsage(
+        items: subset ?? accounts,
+        idOf: (a) => a.id,
+        nameOf: (a) => a.name,
+        mode: mode ?? _accountSortMode,
+        usage: accountUsage,
+      );
+
+  /// Returns [subset] (defaulting to [categories]) ordered by [mode]
+  /// (defaulting to [categorySortMode]) using transaction history usage stats.
+  List<FinanceCategory> sortedCategories([
+    List<FinanceCategory>? subset,
+    FinanceListSortMode? mode,
+  ]) =>
+      sortByFinanceUsage(
+        items: subset ?? _categories,
+        idOf: (c) => c.id,
+        nameOf: (c) => c.name,
+        mode: mode ?? _categorySortMode,
+        usage: categoryUsage,
+      );
+
+  /// User categories matching [type] (never [CategoryType.transfer]), ranked
+  /// by [categorySortMode].
+  List<FinanceCategory> categoriesForType(CategoryType type) =>
+      sortedCategories([
         for (final c in _categories)
           if (c.type == type) c,
-      ];
+      ]);
 
   /// Selectable categories for a review [entry]: scoped to Expense or Income
   /// once direction is known, or both (with colliding names disambiguated)
@@ -484,8 +555,7 @@ class LedgerPresenter extends ChangeNotifier with SafeNotifier {
           ? CategoryType.income
           : CategoryType.expense;
       return [
-        for (final c in _categories)
-          if (c.type == want) (id: c.id, label: c.name),
+        for (final c in categoriesForType(want)) (id: c.id, label: c.name),
       ];
     }
     final pickable = [

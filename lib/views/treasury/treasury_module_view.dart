@@ -18,6 +18,7 @@ import 'package:intermittent_fasting/views/treasury/dashboard/treasury_dashboard
 import 'package:intermittent_fasting/views/treasury/grocery/grocery_cart_view.dart';
 import 'package:intermittent_fasting/views/treasury/history/treasury_history_view.dart';
 import 'package:intermittent_fasting/views/treasury/ledger/ledger_view.dart';
+import 'package:intermittent_fasting/views/treasury/shared/finance_usage_scope.dart';
 import 'package:intermittent_fasting/views/widgets/ai_chat_sheet.dart';
 
 /// An extra tab appended after the seven built-in Treasury tabs.
@@ -286,44 +287,47 @@ class _TreasuryModuleViewState extends State<TreasuryModuleView>
           ],
         ),
       ),
-      body: TabBarView(
-        controller: _tabController,
-        physics: const NeverScrollableScrollPhysics(),
-        children: [
-          TreasuryDashboardView(
-            presenter: widget.dashPresenter,
-            billsPresenter: widget.billsPresenter,
-            syncPresenter: widget.syncPresenter,
-            onOpenBudget: () => _tabController.animateTo(_budgetTabIndex),
-          ),
-          LedgerView(
-            presenter: widget.ledgerPresenter,
-            nutrition: widget.nutritionPresenter,
-            aiCoach: widget.aiCoachPresenter,
-            captureInbox: widget.captureInboxPresenter,
-          ),
-          BillsReceivablesView(
-            presenter: widget.billsPresenter,
-            installmentPresenter: widget.installmentPresenter,
-            onOpenNudgy: onOpenNudgy,
-          ),
-          BudgetView(
-            presenter: widget.budgetPresenter,
-            onOpenNudgy: onOpenNudgy,
-          ),
-          TreasuryHistoryView(
-            presenter: widget.historyPresenter,
-            onOpenLedgerMonth: _openLedgerMonth,
-            onOpenNudgy: onOpenNudgy,
-          ),
-          GroceryCartView(presenter: widget.groceryCartPresenter),
-          GoalsSavingsScreen(
-            presenter: widget.dashPresenter,
-            onOpenBudget: () => _tabController.animateTo(_budgetTabIndex),
-            onOpenNudgy: onOpenNudgy,
-          ),
-          for (final tab in widget.extraTabs) tab.page,
-        ],
+      body: FinanceUsageScope(
+        ledger: widget.ledgerPresenter,
+        child: TabBarView(
+          controller: _tabController,
+          physics: const NeverScrollableScrollPhysics(),
+          children: [
+            TreasuryDashboardView(
+              presenter: widget.dashPresenter,
+              billsPresenter: widget.billsPresenter,
+              syncPresenter: widget.syncPresenter,
+              onOpenBudget: () => _tabController.animateTo(_budgetTabIndex),
+            ),
+            LedgerView(
+              presenter: widget.ledgerPresenter,
+              nutrition: widget.nutritionPresenter,
+              aiCoach: widget.aiCoachPresenter,
+              captureInbox: widget.captureInboxPresenter,
+            ),
+            BillsReceivablesView(
+              presenter: widget.billsPresenter,
+              installmentPresenter: widget.installmentPresenter,
+              onOpenNudgy: onOpenNudgy,
+            ),
+            BudgetView(
+              presenter: widget.budgetPresenter,
+              onOpenNudgy: onOpenNudgy,
+            ),
+            TreasuryHistoryView(
+              presenter: widget.historyPresenter,
+              onOpenLedgerMonth: _openLedgerMonth,
+              onOpenNudgy: onOpenNudgy,
+            ),
+            GroceryCartView(presenter: widget.groceryCartPresenter),
+            GoalsSavingsScreen(
+              presenter: widget.dashPresenter,
+              onOpenBudget: () => _tabController.animateTo(_budgetTabIndex),
+              onOpenNudgy: onOpenNudgy,
+            ),
+            for (final tab in widget.extraTabs) tab.page,
+          ],
+        ),
       ),
     );
   }

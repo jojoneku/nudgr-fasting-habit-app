@@ -12,6 +12,7 @@ import 'package:intermittent_fasting/presenters/ledger_presenter.dart';
 import 'package:intermittent_fasting/utils/finance_format.dart';
 import 'package:intermittent_fasting/models/finance/finance_parse_result.dart';
 import 'package:intermittent_fasting/views/treasury/shared/category_chips.dart';
+import 'package:intermittent_fasting/views/treasury/shared/finance_usage_scope.dart';
 import 'package:intermittent_fasting/views/treasury/shared/sheet_fields.dart';
 import 'package:intermittent_fasting/views/widgets/system/system.dart';
 
@@ -618,202 +619,208 @@ class _AddTransactionSheetState extends State<AddTransactionSheet> {
   @override
   Widget build(BuildContext context) {
     final isEdit = widget.existing != null;
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Flexible(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.only(bottom: 16),
-            child: Form(
-              key: _formKey,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  _TypeToggle(
-                      selected: _type,
-                      onChanged: (t) => setState(() {
-                            _type = t;
-                            _selectedCategoryId = null;
-                          })),
-                  const SizedBox(height: 20),
-                  // The amount is the hero: a big centered number (reference
-                  // "Log transaction" sheet), with description + date below it.
-                  _BigAmountField(
-                      controller: _amountController, focusNode: _amountFocus),
-                  const SizedBox(height: 18),
-                  _DescriptionField(controller: _descriptionController),
-                  const SizedBox(height: 12),
-                  if (_type == TransactionType.transfer) ...[
-                    _DatePickerRow(date: _date, onTap: _pickDate),
+    return FinanceUsageScope(
+      ledger: widget.presenter,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Flexible(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.only(bottom: 16),
+              child: Form(
+                key: _formKey,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    _TypeToggle(
+                        selected: _type,
+                        onChanged: (t) => setState(() {
+                              _type = t;
+                              _selectedCategoryId = null;
+                            })),
+                    const SizedBox(height: 20),
+                    // The amount is the hero: a big centered number (reference
+                    // "Log transaction" sheet), with description + date below it.
+                    _BigAmountField(
+                        controller: _amountController, focusNode: _amountFocus),
+                    const SizedBox(height: 18),
+                    _DescriptionField(controller: _descriptionController),
                     const SizedBox(height: 12),
-                    _AccountDropdown(
-                      accounts: _accounts,
-                      label: 'From Account',
-                      value: _selectedAccountId,
-                      onChanged: (v) => setState(() => _selectedAccountId = v),
-                      onAddAccount: () => _quickAddAccount(
-                          (id) => setState(() => _selectedAccountId = id)),
-                    ),
-                    const SizedBox(height: 12),
-                    _AccountDropdown(
-                      accounts: _accounts,
-                      label: 'To Account',
-                      value: _transferToAccountId,
-                      onChanged: (v) =>
-                          setState(() => _transferToAccountId = v),
-                      onAddAccount: () => _quickAddAccount(
-                          (id) => setState(() => _transferToAccountId = id)),
-                    ),
-                    const SizedBox(height: 12),
-                    _PaidForSomeoneHint(
-                        onUsePreset: _applyPaidForSomeonePreset),
-                  ] else ...[
-                    // Category + Account side by side (both are picker boxes;
-                    // Category opens a sheet of colored pills). Reference layout.
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Expanded(
-                          child: SheetLabeledField(
-                            label: 'Category',
-                            child: CategoryPickerField(
-                              categories: _filteredCategories,
-                              selectedId: _selectedCategoryId,
-                              onChanged: (id) =>
-                                  setState(() => _selectedCategoryId = id),
+                    if (_type == TransactionType.transfer) ...[
+                      _DatePickerRow(date: _date, onTap: _pickDate),
+                      const SizedBox(height: 12),
+                      _AccountDropdown(
+                        accounts: _accounts,
+                        label: 'From Account',
+                        value: _selectedAccountId,
+                        onChanged: (v) =>
+                            setState(() => _selectedAccountId = v),
+                        onAddAccount: () => _quickAddAccount(
+                            (id) => setState(() => _selectedAccountId = id)),
+                      ),
+                      const SizedBox(height: 12),
+                      _AccountDropdown(
+                        accounts: _accounts,
+                        label: 'To Account',
+                        value: _transferToAccountId,
+                        onChanged: (v) =>
+                            setState(() => _transferToAccountId = v),
+                        onAddAccount: () => _quickAddAccount(
+                            (id) => setState(() => _transferToAccountId = id)),
+                      ),
+                      const SizedBox(height: 12),
+                      _PaidForSomeoneHint(
+                          onUsePreset: _applyPaidForSomeonePreset),
+                    ] else ...[
+                      // Category + Account side by side (both are picker boxes;
+                      // Category opens a sheet of colored pills). Reference layout.
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Expanded(
+                            child: SheetLabeledField(
+                              label: 'Category',
+                              child: CategoryPickerField(
+                                categories: _filteredCategories,
+                                selectedId: _selectedCategoryId,
+                                onChanged: (id) =>
+                                    setState(() => _selectedCategoryId = id),
+                              ),
                             ),
                           ),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: _AccountDropdown(
-                            accounts: _accounts,
-                            label: 'Account',
-                            value: _selectedAccountId,
-                            onChanged: (v) =>
-                                setState(() => _selectedAccountId = v),
-                            onAddAccount: () => _quickAddAccount((id) =>
-                                setState(() => _selectedAccountId = id)),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: _AccountDropdown(
+                              accounts: _accounts,
+                              label: 'Account',
+                              value: _selectedAccountId,
+                              onChanged: (v) =>
+                                  setState(() => _selectedAccountId = v),
+                              onAddAccount: () => _quickAddAccount((id) =>
+                                  setState(() => _selectedAccountId = id)),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 12),
+                      _DatePickerRow(date: _date, onTap: _pickDate),
+                    ],
+                    if (_type == TransactionType.outflow) ...[
+                      if (widget.presenter
+                              .canSplitIntoInstallments(widget.existing) &&
+                          _selectedAccount?.isLiability == true) ...[
+                        const SizedBox(height: 12),
+                        AppFold(
+                          key: const ValueKey('installmentsFold'),
+                          title: 'Installments',
+                          subtitle: isEdit
+                              ? 'Turn this into a monthly plan'
+                              : 'Pay this purchase off monthly',
+                          initiallyOpen: _splitInstallments,
+                          child: _InstallmentField(
+                            value: _splitInstallments,
+                            months: _installmentMonths,
+                            interestRate: _interestRate,
+                            isEdit: isEdit,
+                            amount:
+                                evalAmountExpression(_amountController.text) ??
+                                    0.0,
+                            onChanged: (v) => setState(() => _setSplit(v)),
+                            onMonthsChanged: (m) =>
+                                setState(() => _installmentMonths = m),
+                            onInterestRateChanged: (r) =>
+                                setState(() => _interestRate = r),
                           ),
                         ),
                       ],
-                    ),
+                    ],
                     const SizedBox(height: 12),
-                    _DatePickerRow(date: _date, onTap: _pickDate),
-                  ],
-                  if (_type == TransactionType.outflow) ...[
-                    if (widget.presenter
-                            .canSplitIntoInstallments(widget.existing) &&
-                        _selectedAccount?.isLiability == true) ...[
-                      const SizedBox(height: 12),
-                      AppFold(
-                        key: const ValueKey('installmentsFold'),
-                        title: 'Installments',
-                        subtitle: isEdit
-                            ? 'Turn this into a monthly plan'
-                            : 'Pay this purchase off monthly',
-                        initiallyOpen: _splitInstallments,
-                        child: _InstallmentField(
-                          value: _splitInstallments,
-                          months: _installmentMonths,
-                          interestRate: _interestRate,
-                          isEdit: isEdit,
-                          amount:
-                              evalAmountExpression(_amountController.text) ??
-                                  0.0,
-                          onChanged: (v) => setState(() => _setSplit(v)),
-                          onMonthsChanged: (m) =>
-                              setState(() => _installmentMonths = m),
-                          onInterestRateChanged: (r) =>
-                              setState(() => _interestRate = r),
+                    // Note and "I'll get this back" are optional: fold them so
+                    // Save stays above the keyboard on a small phone. The fold
+                    // opens on its own when either already has a value.
+                    AppFold(
+                      key: const ValueKey('moreOptionsFold'),
+                      title: 'More options',
+                      subtitle: _moreOptionsHint,
+                      initiallyOpen: _moreOptionsHasValue,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (_offersReceivedDate) ...[
+                            _ReceivedDateField(
+                              date: _postedDate,
+                              onPick: _pickReceivedDate,
+                              onClear: () => setState(() => _postedDate = null),
+                            ),
+                            const SizedBox(height: 12),
+                          ],
+                          _NoteField(controller: _noteController),
+                          if (_type == TransactionType.outflow &&
+                              !_splitInstallments) ...[
+                            const SizedBox(height: 12),
+                            _ReimbursableField(
+                              value: _reimbursable,
+                              expectedDate: _expectedReimbursementDate,
+                              owedByController: _owedByController,
+                              onChanged: (v) =>
+                                  setState(() => _reimbursable = v),
+                              onPickDate: _pickExpectedReimbursementDate,
+                              onClearDate: () => setState(
+                                  () => _expectedReimbursementDate = null),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 20),
+                    AppPrimaryButton(
+                      label: isEdit
+                          ? (_splitInstallments
+                              ? 'Convert to Installments'
+                              : 'Save')
+                          : (_splitInstallments
+                              ? 'Log Installment'
+                              : 'Log Transaction'),
+                      isLoading: _isSubmitting,
+                      onPressed: _isSubmitting ? null : _submit,
+                    ),
+                    if (isEdit) ...[
+                      const SizedBox(height: 8),
+                      SizedBox(
+                        width: double.infinity,
+                        child: OutlinedButton.icon(
+                          onPressed: _deleteExisting,
+                          icon: Icon(Icons.delete_outline,
+                              color: Theme.of(context).colorScheme.error),
+                          label: Text('Delete',
+                              style: TextStyle(
+                                  color: Theme.of(context).colorScheme.error)),
+                          style: OutlinedButton.styleFrom(
+                            side: BorderSide(
+                                color: Theme.of(context)
+                                    .colorScheme
+                                    .error
+                                    .withValues(alpha: 0.5)),
+                          ),
                         ),
                       ),
                     ],
-                  ],
-                  const SizedBox(height: 12),
-                  // Note and "I'll get this back" are optional: fold them so
-                  // Save stays above the keyboard on a small phone. The fold
-                  // opens on its own when either already has a value.
-                  AppFold(
-                    key: const ValueKey('moreOptionsFold'),
-                    title: 'More options',
-                    subtitle: _moreOptionsHint,
-                    initiallyOpen: _moreOptionsHasValue,
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        if (_offersReceivedDate) ...[
-                          _ReceivedDateField(
-                            date: _postedDate,
-                            onPick: _pickReceivedDate,
-                            onClear: () => setState(() => _postedDate = null),
-                          ),
-                          const SizedBox(height: 12),
-                        ],
-                        _NoteField(controller: _noteController),
-                        if (_type == TransactionType.outflow &&
-                            !_splitInstallments) ...[
-                          const SizedBox(height: 12),
-                          _ReimbursableField(
-                            value: _reimbursable,
-                            expectedDate: _expectedReimbursementDate,
-                            owedByController: _owedByController,
-                            onChanged: (v) => setState(() => _reimbursable = v),
-                            onPickDate: _pickExpectedReimbursementDate,
-                            onClearDate: () => setState(
-                                () => _expectedReimbursementDate = null),
-                          ),
-                        ],
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 20),
-                  AppPrimaryButton(
-                    label: isEdit
-                        ? (_splitInstallments
-                            ? 'Convert to Installments'
-                            : 'Save')
-                        : (_splitInstallments
-                            ? 'Log Installment'
-                            : 'Log Transaction'),
-                    isLoading: _isSubmitting,
-                    onPressed: _isSubmitting ? null : _submit,
-                  ),
-                  if (isEdit) ...[
                     const SizedBox(height: 8),
-                    SizedBox(
-                      width: double.infinity,
-                      child: OutlinedButton.icon(
-                        onPressed: _deleteExisting,
-                        icon: Icon(Icons.delete_outline,
-                            color: Theme.of(context).colorScheme.error),
-                        label: Text('Delete',
-                            style: TextStyle(
-                                color: Theme.of(context).colorScheme.error)),
-                        style: OutlinedButton.styleFrom(
-                          side: BorderSide(
-                              color: Theme.of(context)
-                                  .colorScheme
-                                  .error
-                                  .withValues(alpha: 0.5)),
-                        ),
-                      ),
-                    ),
                   ],
-                  const SizedBox(height: 8),
-                ],
+                ),
               ),
             ),
           ),
-        ),
-        // Calculator operator strip: a keyboard accessory shown only while the
-        // amount field is focused (the OS numeric keypad has no +−×÷ keys), so
-        // "calculator via keyboard" works without changing the form layout.
-        if (_amountFocus.hasFocus)
-          _OperatorBar(controller: _amountController, focusNode: _amountFocus),
-      ],
+          // Calculator operator strip: a keyboard accessory shown only while the
+          // amount field is focused (the OS numeric keypad has no +−×÷ keys), so
+          // "calculator via keyboard" works without changing the form layout.
+          if (_amountFocus.hasFocus)
+            _OperatorBar(
+                controller: _amountController, focusNode: _amountFocus),
+        ],
+      ),
     );
   }
 }

@@ -5,6 +5,8 @@ import '../../../models/finance/extracted_entry.dart';
 import '../../../models/finance/finance_parse_result.dart';
 import '../../../models/finance/transaction_record.dart';
 import '../../../presenters/ledger_presenter.dart';
+import '../../../utils/finance_list_sort.dart';
+import '../../treasury/shared/finance_usage_scope.dart';
 
 /// The rows the extractor found, shown for review before anything commits.
 ///
@@ -396,6 +398,9 @@ class LedgerReviewRow extends StatelessWidget {
                 icon: Icons.account_balance_wallet_outlined
               ),
         ],
+        usage: ledger.accountUsage,
+        initialSort: ledger.accountSortMode,
+        onSortChanged: ledger.setAccountSortMode,
       ),
     );
     if (chosen == null) return;
@@ -416,6 +421,9 @@ class LedgerReviewRow extends StatelessWidget {
           for (final c in ledger.reviewCategoriesFor(entry))
             (id: c.id, label: c.label, icon: Icons.label_outline),
         ],
+        usage: ledger.categoryUsage,
+        initialSort: ledger.categorySortMode,
+        onSortChanged: ledger.setCategorySortMode,
       ),
     );
     if (chosen != null) ledger.setEntryCategory(index, chosen);
@@ -515,30 +523,69 @@ class ReviewTapTarget extends StatelessWidget {
 
 typedef ReviewPickerOption = ({String id, String label, IconData icon});
 
-class ReviewPickerSheet extends StatelessWidget {
-  const ReviewPickerSheet(
-      {super.key, required this.title, required this.options});
+class ReviewPickerSheet extends StatefulWidget {
+  const ReviewPickerSheet({
+    super.key,
+    required this.title,
+    required this.options,
+    this.usage,
+    this.initialSort = FinanceListSortMode.mostUsed,
+    this.onSortChanged,
+  });
 
   final String title;
   final List<ReviewPickerOption> options;
+  final FinanceUsageStats? usage;
+  final FinanceListSortMode initialSort;
+  final ValueChanged<FinanceListSortMode>? onSortChanged;
+
+  @override
+  State<ReviewPickerSheet> createState() => _ReviewPickerSheetState();
+}
+
+class _ReviewPickerSheetState extends State<ReviewPickerSheet> {
+  late FinanceListSortMode _sortMode = widget.initialSort;
+
+  void _setSort(FinanceListSortMode mode) {
+    setState(() => _sortMode = mode);
+    widget.onSortChanged?.call(mode);
+  }
 
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
+    final options = widget.usage != null
+        ? sortByFinanceUsage(
+            items: widget.options,
+            idOf: (o) => o.id,
+            nameOf: (o) => o.label,
+            mode: _sortMode,
+            usage: widget.usage!,
+          )
+        : widget.options;
+
     return SafeArea(
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
-            child: Text(
-              title,
-              style: TextStyle(
-                color: cs.onSurface,
-                fontSize: 16,
-                fontWeight: FontWeight.w700,
-              ),
+            padding: const EdgeInsets.fromLTRB(20, 0, 16, 8),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    widget.title,
+                    style: TextStyle(
+                      color: cs.onSurface,
+                      fontSize: 16,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+                if (widget.usage != null && widget.options.length > 1)
+                  ListSortButton(mode: _sortMode, onChanged: _setSort),
+              ],
             ),
           ),
           Flexible(
