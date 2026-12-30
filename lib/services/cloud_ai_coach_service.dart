@@ -18,6 +18,8 @@ import '../models/finance/finance_category.dart';
 import '../models/finance/finance_parse_result.dart';
 import '../models/finance/financial_account.dart';
 import '../models/finance/receipt_parse_result.dart';
+import '../models/photo_classify_result.dart';
+import 'image_compressor.dart';
 import '../models/food_parse_result.dart';
 import '../models/food_search_candidate.dart';
 import '../models/finance/raw_capture.dart';
@@ -474,8 +476,14 @@ class CloudAiCoachService
     String? route,
     Map<String, Object?>? turnHints,
   }) {
-    final mime = context.imageMimeType ?? 'image/jpeg';
-    final images = [for (final img in context.images) base64Encode(img)];
+    final fallbackMime = context.imageMimeType ?? 'image/jpeg';
+    final imagePairs = [
+      for (final img in context.images)
+        (
+          base64: base64Encode(img),
+          mime: ImageCompressor.detectMimeType(img, fallback: fallbackMime),
+        ),
+    ];
     return {
       'context': {
         // Read hints point at the tools, so only a request that sends them
@@ -486,16 +494,16 @@ class CloudAiCoachService
         if (historical != null && historical.trim().isNotEmpty)
           'historical': historical.trim(),
       },
-      if (images.isNotEmpty)
+      if (imagePairs.isNotEmpty)
         'images': [
-          for (final b64 in images) {'base64': b64, 'mime_type': mime},
+          for (final p in imagePairs) {'base64': p.base64, 'mime_type': p.mime},
         ],
       // The single-image fields a Lambda from before multi-image send reads.
       // Mirrors the first image so an app that updates before the backend
       // deploys still sends a photo; a current backend ignores these whenever
       // `images` is present. Drop once that deploy is out.
-      if (images.isNotEmpty) 'image_base64': images.first,
-      if (images.isNotEmpty) 'mime_type': mime,
+      if (imagePairs.isNotEmpty) 'image_base64': imagePairs.first.base64,
+      if (imagePairs.isNotEmpty) 'mime_type': imagePairs.first.mime,
       // Groups the server's cost lines for one user message: every hop and
       // retry of it sends the same id. An older Lambda ignores it.
       if (context.traceId != null) 'trace_id': context.traceId,
@@ -935,6 +943,97 @@ class CloudAiCoachService
       // 200 OK but the body wasn't the shape we expected.
       debugPrint('CloudAiCoachService.parseReceiptFromImage parse error: $e');
       return ReceiptParseResult(ReceiptParseStatus.failed, detail: '$e');
+    }
+  }
+
+  // ── Unified photo classifier (receipt / history / meal) ───────────────────
+
+  @override
+  Future<PhotoClassifyResult> classifyPhoto({
+    required List<PhotoUploadImage> images,
+    String? note,
+    List<FinancialAccount> accounts = const [],
+    List<FinanceCategory> categories = const [],
+    DateTime? now,
+  }) async {
+    if (!_hasTransport) {
+      return const PhotoClassifyResult(PhotoClassifyStatus.unavailable);
+    }
+    if (images.isEmpty) {
+      return const PhotoClassifyResult(PhotoClassifyStatus.unrecognized);
+    }
+
+    final clock = now ?? DateTime.now();
+    final today =
+        '${clock.year.toString().padLeft(4, '0')}-${clock.month.toString().padLeft(2, '0')}-${clock.day.toString().padLeft(2, '0')}';
+
+    final payload = <String, dynamic>{
+      'images': [
+        for (final img in images)
+          {
+            'image_base64': base64Encode(img.bytes),
+            'mime_type': ImageCompressor.detectMimeType(
+              img.bytes,
+              fallback: img.mimeType,
+            ),
+          },
+      ],
+      if (note != null && note.trim().isNotEmpty) 'note': note.trim(),
+      if (accounts.isNotEmpty)
+        'accounts': [
+          for (final a in accounts.where((a) => a.isActive))
+            {
+              'name': a.name,
+              'kind': a.category.name,
+              if (a.isLiability) 'liability': true,
+            },
+        ],
+      if (categories.isNotEmpty)
+        'categories': [
+          for (final c
+              in categories.where((c) => c.type != CategoryType.transfer))
+            {'name': c.name, 'type': c.type.name},
+        ],
+      'today': today,
+    };
+
+    http.Response response;
+    try {
+      response = await http
+          .post(
+            Uri.parse(_endpoint),
+            headers: _headers,
+            body: jsonEncode({'op': 'classifyPhoto', 'payload': payload}),
+          )
+          .timeout(const Duration(seconds: 45));
+    } catch (e) {
+      debugPrint('CloudAiCoachService[classifyPhoto] network error: $e');
+      return PhotoClassifyResult(PhotoClassifyStatus.networkError,
+          detail: '$e');
+    }
+
+    if (response.statusCode == 429) {
+      return const PhotoClassifyResult(PhotoClassifyStatus.rateLimited);
+    }
+    if (response.statusCode != 200) {
+      final bodySnippet = response.body.length > 300
+          ? '${response.body.substring(0, 300)}…'
+          : response.body;
+      debugPrint('CloudAiCoachService[classifyPhoto] '
+          'server error HTTP ${response.statusCode}: $bodySnippet');
+      return PhotoClassifyResult(
+        PhotoClassifyStatus.serverError,
+        httpStatus: response.statusCode,
+        detail: bodySnippet,
+      );
+    }
+
+    try {
+      final result = jsonDecode(response.body) as Map<String, dynamic>;
+      return PhotoClassifyResult.fromJson(result);
+    } catch (e) {
+      debugPrint('CloudAiCoachService.classifyPhoto parse error: $e');
+      return PhotoClassifyResult(PhotoClassifyStatus.failed, detail: '$e');
     }
   }
 

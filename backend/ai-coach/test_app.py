@@ -513,7 +513,7 @@ class TestPromptTrustBoundary:
 
     @pytest.mark.parametrize(
         "builder",
-        [lf._parse_food_from_image, lf._parse_receipt_from_image],
+        [lf._parse_food_from_image, lf._parse_receipt_from_image, lf._classify_photo],
     )
     def test_vision_prompts_refuse_instructions_found_in_the_image(
         self, builder, monkeypatch
@@ -790,4 +790,135 @@ class TestRespondOp:
             "Viewing month in UI: 2026-08",
         ):
             assert expected in sys_prompt
+
+
+class TestClassifyPhoto:
+    """Unified photo classifier op (`classifyPhoto`)."""
+
+    @staticmethod
+    def _mock_bedrock(monkeypatch, reply_json):
+        captured = {}
+
+        class _Body:
+            def read(self):
+                return json.dumps({
+                    "content": [{"type": "text", "text": json.dumps(reply_json)}]
+                }).encode("utf-8")
+
+        def _invoke(**kwargs):
+            captured["body"] = json.loads(kwargs["body"])
+            return {"body": _Body()}
+
+        monkeypatch.setattr(lf._bedrock, "invoke_model", _invoke)
+        return captured
+
+    def test_missing_image_returns_400(self):
+        resp = lf._classify_photo({})
+        assert resp["statusCode"] == 400
+
+    def test_transaction_history_multi_image_extracts_all_rows(self, monkeypatch):
+        captured = self._mock_bedrock(monkeypatch, {
+            "kind": "transaction_history",
+            "source_label": "GCash",
+            "transactions": [
+                {
+                    "description": "Shopee Checkout",
+                    "amount": 549.5,
+                    "type": "outflow",
+                    "account": "GCash",
+                    "category": "Shopping",
+                    "category_hint": "shopping",
+                    "date": "2026-12-29",
+                    "confidence": 0.95,
+                },
+                {
+                    "description": "Received from Ana",
+                    "amount": 1200,
+                    "type": "inflow",
+                    "account": "GCash",
+                    "category": None,
+                    "category_hint": "transfer",
+                    "date": "2026-12-28",
+                    "confidence": 0.9,
+                },
+                # Zero/invalid row should be dropped cleanly
+                {"description": "Failed", "amount": 0, "type": "outflow"},
+            ],
+        })
+        resp = lf._classify_photo({
+            "images": [
+                {"image_base64": "YWJj", "mime_type": "image/jpeg"},
+                {"image_base64": "ZGVm", "mime_type": "image/png"},
+            ],
+            "accounts": [{"name": "GCash", "kind": "ewallet"}],
+            "categories": [{"name": "Shopping", "type": "expense"}],
+            "today": "2026-12-30",
+        })
+        assert resp["statusCode"] == 200
+        body = json.loads(resp["body"])
+        assert body["kind"] == "transaction_history"
+        assert body["source_label"] == "GCash"
+        assert len(body["transactions"]) == 2
+        assert body["transactions"][0]["amount"] == 549.5
+        assert body["transactions"][1]["type"] == "inflow"
+        # Both images were sent to Bedrock in one call
+        content = captured["body"]["messages"][0]["content"]
+        image_blocks = [b for b in content if b["type"] == "image"]
+        assert len(image_blocks) == 2
+
+    def test_meal_photo_returns_normalized_food_items(self, monkeypatch):
+        self._mock_bedrock(monkeypatch, {
+            "kind": "meal",
+            "meal_intent": "meal",
+            "items": [
+                {
+                    "name": "Chicken Adobo",
+                    "grams": 180,
+                    "hyde": "braised chicken adobo",
+                    "food_id": "should_be_cleared",
+                    "confidence": 0.85,
+                    "estimated_macros": {
+                        "calories": 320,
+                        "protein_g": 28,
+                        "carbs_g": 6,
+                        "fat_g": 20,
+                    },
+                },
+            ],
+        })
+        resp = lf._classify_photo({"image_base64": "YWJj", "mime_type": "image/jpeg"})
+        assert resp["statusCode"] == 200
+        body = json.loads(resp["body"])
+        assert body["kind"] == "meal"
+        assert len(body["items"]) == 1
+        assert body["items"][0]["food_id"] is None
+        assert body["items"][0]["name"] == "Chicken Adobo"
+
+    def test_other_photo_returns_other(self, monkeypatch):
+        self._mock_bedrock(monkeypatch, {
+            "kind": "other",
+            "reason": "blurry selfie",
+        })
+        resp = lf._classify_photo({"image_base64": "YWJj", "mime_type": "image/jpeg"})
+        assert resp["statusCode"] == 200
+        body = json.loads(resp["body"])
+        assert body["kind"] == "other"
+
+    def test_detect_image_mime_fixes_mismatched_png_labelled_as_jpeg(self):
+        import base64
+        png_b64 = base64.b64encode(b"\x89PNG\r\n\x1a\n" + b"\x00" * 16).decode()
+        webp_b64 = base64.b64encode(b"RIFF\x00\x00\x00\x00WEBP" + b"\x00" * 8).decode()
+        jpeg_b64 = base64.b64encode(b"\xff\xd8\xff\xe0" + b"\x00" * 12).decode()
+
+        assert lf._detect_image_mime(png_b64, "image/jpeg") == "image/png"
+        assert lf._detect_image_mime(webp_b64, "image/jpeg") == "image/webp"
+        assert lf._detect_image_mime(jpeg_b64, "image/png") == "image/jpeg"
+
+        images, err = lf._advisor_images({
+            "images": [{"base64": png_b64, "mime_type": "image/jpeg"}]
+        })
+        assert err is None
+        assert images == [("image/png", png_b64)]
+
+
 

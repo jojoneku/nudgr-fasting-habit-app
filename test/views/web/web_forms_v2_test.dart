@@ -291,7 +291,7 @@ void main() {
       final l = await ledger(tester);
       await pumpHost(
           tester, (context) => showWebReceiptDialog(context, ledger: l));
-      expect(find.text('Scan a receipt'), findsOneWidget);
+      expect(find.text('Scan a receipt or screenshot'), findsOneWidget);
       expect(find.byKey(WebKeys.ledgerReceiptDropZone), findsOneWidget);
       expect(
         tester
