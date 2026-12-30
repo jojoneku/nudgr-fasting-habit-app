@@ -2,6 +2,7 @@ import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 import 'package:intl/intl.dart';
+import 'package:intermittent_fasting/models/extracted_food_item.dart';
 import 'package:intermittent_fasting/models/finance/extracted_entry.dart';
 import 'package:intermittent_fasting/models/finance/finance_category.dart';
 import 'package:intermittent_fasting/models/finance/finance_parse_result.dart';
@@ -9,6 +10,7 @@ import 'package:intermittent_fasting/models/finance/financial_account.dart';
 import 'package:intermittent_fasting/models/finance/installment.dart';
 import 'package:intermittent_fasting/models/finance/receipt_parse_result.dart';
 import 'package:intermittent_fasting/models/finance/transaction_record.dart';
+import 'package:intermittent_fasting/models/photo_classify_result.dart';
 import 'package:intermittent_fasting/presenters/ai_coach_presenter.dart';
 import 'package:intermittent_fasting/presenters/stats_presenter.dart';
 import 'package:intermittent_fasting/presenters/treasury_month_scope.dart';
@@ -42,6 +44,42 @@ enum ReceiptScanOutcome {
   serverError,
   unavailable,
   failed,
+}
+
+/// Outcome status of [LedgerPresenter.classifyAndLogPhotos].
+enum PhotoLogStatus {
+  /// One or more financial transactions (receipt or transaction history) were
+  /// bound and placed on the confirm review card.
+  financeSeeded,
+
+  /// The photo(s) showed a meal — [PhotoLogOutcome.mealResult] holds the
+  /// already-parsed food items so the caller can hand them straight to
+  /// [NutritionPresenter.stagePhotoParseResult] with no second AI call.
+  mealDetected,
+
+  /// Neither readable financial transactions nor food was found.
+  unrecognized,
+
+  rateLimited,
+  networkError,
+  serverError,
+  unavailable,
+  failed,
+}
+
+/// Outcome of [LedgerPresenter.classifyAndLogPhotos].
+class PhotoLogOutcome {
+  const PhotoLogOutcome(
+    this.status, {
+    this.mealResult,
+    this.transactionCount = 0,
+    this.sourceLabel,
+  });
+
+  final PhotoLogStatus status;
+  final PhotoParseResult? mealResult;
+  final int transactionCount;
+  final String? sourceLabel;
 }
 
 /// Which filter a [LedgerFilterChip] stands for.
@@ -3012,6 +3050,199 @@ class LedgerPresenter extends ChangeNotifier with SafeNotifier {
     );
     await _runClassifier(preparse);
     return ReceiptScanOutcome.seeded;
+  }
+
+  /// Unified photo-logging entry point for 1..5 photos.
+  ///
+  /// Classifies the image(s) internally (receipt, bank/Shopee transaction
+  /// history, meal, or other) in one vision call. Financial photos bind every
+  /// extracted transaction against the live accounts and categories and place
+  /// them on the confirm review card (`EntryReviewCard`); meal photos return
+  /// [PhotoLogStatus.mealDetected] with the pre-parsed [PhotoParseResult] so
+  /// the UI can hand it to [NutritionPresenter] with no second API call.
+  Future<PhotoLogOutcome> classifyAndLogPhotos(
+    List<PhotoUploadImage> images, {
+    String? note,
+  }) async {
+    final service = _cloudAi ?? _ai;
+    if (service == null) {
+      return const PhotoLogOutcome(PhotoLogStatus.unavailable);
+    }
+    if (images.isEmpty) {
+      return const PhotoLogOutcome(PhotoLogStatus.unrecognized);
+    }
+
+    final result = await service.classifyPhoto(
+      images: images,
+      note: note,
+      accounts: _accounts,
+      categories: _categories,
+    );
+
+    switch (result.status) {
+      case PhotoClassifyStatus.rateLimited:
+        return const PhotoLogOutcome(PhotoLogStatus.rateLimited);
+      case PhotoClassifyStatus.networkError:
+        return const PhotoLogOutcome(PhotoLogStatus.networkError);
+      case PhotoClassifyStatus.serverError:
+        return const PhotoLogOutcome(PhotoLogStatus.serverError);
+      case PhotoClassifyStatus.unavailable:
+        return const PhotoLogOutcome(PhotoLogStatus.unavailable);
+      case PhotoClassifyStatus.failed:
+        return const PhotoLogOutcome(PhotoLogStatus.failed);
+      case PhotoClassifyStatus.unrecognized:
+        return const PhotoLogOutcome(PhotoLogStatus.unrecognized);
+      case PhotoClassifyStatus.meal:
+        if (!result.isMeal) {
+          return const PhotoLogOutcome(PhotoLogStatus.unrecognized);
+        }
+        return PhotoLogOutcome(
+          PhotoLogStatus.mealDetected,
+          mealResult: result.mealResult,
+        );
+      case PhotoClassifyStatus.receipt:
+      case PhotoClassifyStatus.transactionHistory:
+        break;
+    }
+
+    if (result.transactions.isEmpty) {
+      return const PhotoLogOutcome(PhotoLogStatus.unrecognized);
+    }
+
+    final loggable = _accounts
+        .where((a) => a.isActive && !a.isSubAccount && !a.isCustodian)
+        .toList();
+    final soleAccountId = loggable.length == 1 ? loggable.first.id : null;
+    final dict = _financeDict.snapshot();
+
+    final entries = <ExtractedEntry>[];
+    for (final raw in result.transactions) {
+      final missing = <EntryField>{};
+
+      final accountId = _matchPhotoAccount(raw.accountName, loggable) ??
+          _matchPhotoAccount(result.sourceLabel, loggable) ??
+          soleAccountId;
+      if (accountId == null) missing.add(EntryField.account);
+
+      String? transferToId;
+      String? categoryId;
+      if (raw.type == TransactionType.transfer) {
+        transferToId = _matchPhotoAccount(
+          raw.transferToAccountName,
+          loggable,
+          excludeId: accountId,
+        );
+        if (transferToId == null) missing.add(EntryField.transferTo);
+      } else {
+        final expectedCatType = raw.type == TransactionType.inflow
+            ? CategoryType.income
+            : CategoryType.expense;
+        categoryId = _matchPhotoCategory(
+          categoryName: raw.categoryName,
+          categoryHint: raw.categoryHint,
+          description: raw.description,
+          expectedType: expectedCatType,
+          learnedDict: dict,
+        );
+        if (categoryId == null) missing.add(EntryField.category);
+      }
+
+      final desc = raw.description?.trim() ?? '';
+      final draft = ParsedTransaction(
+        amount: raw.amount,
+        type: raw.type,
+        accountId: accountId,
+        transferToAccountId: transferToId,
+        categoryId: categoryId,
+        description: desc,
+        descriptionIsClean: desc.isNotEmpty,
+        date: raw.date,
+      );
+
+      entries.add(ExtractedEntry(
+        txn: draft,
+        missing: missing,
+        confidence: raw.confidence,
+      ));
+    }
+
+    presentEntriesForReview(entries);
+    return PhotoLogOutcome(
+      PhotoLogStatus.financeSeeded,
+      transactionCount: entries.length,
+      sourceLabel: result.sourceLabel,
+    );
+  }
+
+  String? _matchPhotoAccount(
+    String? name,
+    List<FinancialAccount> loggable, {
+    String? excludeId,
+  }) {
+    final needle = name?.trim().toLowerCase();
+    if (needle == null || needle.isEmpty) return null;
+    // 1. Exact case-insensitive match.
+    for (final a in loggable) {
+      if (a.id == excludeId) continue;
+      if (a.name.trim().toLowerCase() == needle) return a.id;
+    }
+    // 2. Unique substring match (e.g. "GCash" → "GCash Main").
+    final partial = loggable
+        .where((a) =>
+            a.id != excludeId &&
+            (a.name.trim().toLowerCase().contains(needle) ||
+                needle.contains(a.name.trim().toLowerCase())))
+        .toList();
+    if (partial.length == 1) return partial.first.id;
+    return null;
+  }
+
+  String? _matchPhotoCategory({
+    required String? categoryName,
+    required String? categoryHint,
+    required String? description,
+    required CategoryType expectedType,
+    required Map<String, String> learnedDict,
+  }) {
+    final eligible = _categories.where((c) => c.type == expectedType).toList();
+    if (eligible.isEmpty) return null;
+
+    String? findByLabel(String? label) {
+      final needle = label?.trim().toLowerCase();
+      if (needle == null || needle.isEmpty) return null;
+      for (final c in eligible) {
+        if (c.name.trim().toLowerCase() == needle) return c.id;
+      }
+      final partial = eligible
+          .where((c) =>
+              c.name.trim().toLowerCase().contains(needle) ||
+              needle.contains(c.name.trim().toLowerCase()))
+          .toList();
+      if (partial.length == 1) return partial.first.id;
+      return null;
+    }
+
+    // 1. Model's exact category choice.
+    final direct = findByLabel(categoryName);
+    if (direct != null) return direct;
+
+    // 2. User's learned dictionary on description or hint tokens.
+    final tokens = <String>[
+      if (description != null)
+        ...description.toLowerCase().split(RegExp(r'[^a-z0-9]+')),
+      if (categoryHint != null)
+        ...categoryHint.toLowerCase().split(RegExp(r'[^a-z0-9]+')),
+    ];
+    for (final token in tokens) {
+      if (token.length < 3) continue;
+      final mappedId = learnedDict[token];
+      if (mappedId != null && eligible.any((c) => c.id == mappedId)) {
+        return mappedId;
+      }
+    }
+
+    // 3. Fallback: match categoryHint directly against category names.
+    return findByLabel(categoryHint);
   }
 
   /// Handles a message the user typed at the assistant.

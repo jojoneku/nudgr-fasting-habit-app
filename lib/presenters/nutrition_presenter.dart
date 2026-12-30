@@ -1565,80 +1565,7 @@ class NutritionPresenter extends ChangeNotifier with SafeNotifier {
           break;
       }
 
-      // Build a log entry per detected item. food_id is always null for photo,
-      // so macros come from the vision estimate. Tagged photoAi → shown as an
-      // estimate and excluded from personal-dict auto-learn.
-      final entries = <FoodEntry>[];
-      final altsList = <List<ChatFoodAlternative>>[];
-      final rawTexts = <String>[];
-      for (final item in result.items) {
-        final m = item.estimatedMacros;
-        final photoEntry = FoodEntry(
-          id: FoodEntry.generateId(),
-          name: _formatDisplayName(item.name),
-          calories:
-              m?.calories.round() ?? cde.estimateKcal(item.name, item.grams),
-          protein: m?.proteinG,
-          carbs: m?.carbsG,
-          fat: m?.fatG,
-          grams: item.grams,
-          estimationSource: EstimationSource.photoAi,
-          confidence:
-              item.resolverConfidence > 0 ? item.resolverConfidence : 0.6,
-          loggedAt: DateTime.now(),
-        );
-        entries.add(photoEntry);
-        // Photo estimates aren't cached on first sight, but repetition earns it
-        // a spot in the personal dict (see the cloud path / _kLearnAfterLogs).
-        if (m != null &&
-            _priorLogCount(photoEntry.name) + 1 >= _kLearnAfterLogs) {
-          // ignore: unawaited_futures
-          _learnFromEntry(item.name, photoEntry, allowLowConfidence: true);
-        }
-        altsList.add(const []);
-        rawTexts.add(item.name);
-      }
-      if (entries.isEmpty) {
-        _photoParseError = "Couldn't spot any food in that photo. "
-            'Try another shot or describe it in text.';
-        return;
-      }
-
-      final captionLabel = (caption != null && caption.trim().isNotEmpty)
-          ? caption.trim()
-          : 'Photo meal';
-
-      var commitEntries = entries;
-      var commitAlts = altsList;
-      var commitRaw = rawTexts;
-      if (result.intent == ParseIntent.singleDish && entries.length > 1) {
-        final combined = _combineEntriesAsOneDish(entries, captionLabel);
-        commitEntries = [combined];
-        commitAlts = const [[]];
-        commitRaw = [captionLabel];
-      }
-
-      // Persist a thumbnail for the chat row. Best-effort — a failed thumbnail
-      // must not block logging the meal.
-      String? thumbPath;
-      try {
-        final thumbBytes = await _imageCompressor.makeThumbnail(imageBytes);
-        if (isDisposed) return;
-        thumbPath = await _photoStore.saveThumbnail(
-            thumbBytes, ChatMessage.generateId());
-      } catch (e) {
-        debugPrint('NutritionPresenter: thumbnail save failed: $e');
-      }
-      if (isDisposed) return;
-
-      // Stage as the pending estimate for review — commit happens on "Log it".
-      _pendingResolved = (
-        entries: commitEntries,
-        alts: commitAlts,
-        rawTexts: commitRaw,
-      );
-      _pendingText = captionLabel;
-      _pendingThumbPath = thumbPath;
+      await _stageParsedPhoto(result, imageBytes, caption: caption);
     } on TimeoutException {
       if (isDisposed) return;
       _photoParseError = 'Photo analysis timed out. Please try again.';
@@ -1652,6 +1579,101 @@ class NutritionPresenter extends ChangeNotifier with SafeNotifier {
         safeNotify();
       }
     }
+  }
+
+  /// Stages an already-parsed [PhotoParseResult] (from the unified photo
+  /// classifier) into the pending meal estimate for review — no second vision
+  /// API call needed. Returns true when [hasPendingChat] is ready to review.
+  Future<bool> stagePhotoParseResult(
+    PhotoParseResult result,
+    Uint8List imageBytes, {
+    String? caption,
+  }) async {
+    _photoParseError = null;
+    _clearPending();
+    await _stageParsedPhoto(result, imageBytes, caption: caption);
+    if (!isDisposed) safeNotify();
+    return hasPendingChat;
+  }
+
+  Future<void> _stageParsedPhoto(
+    PhotoParseResult result,
+    Uint8List imageBytes, {
+    String? caption,
+  }) async {
+    // Build a log entry per detected item. food_id is always null for photo,
+    // so macros come from the vision estimate. Tagged photoAi → shown as an
+    // estimate and excluded from personal-dict auto-learn.
+    final entries = <FoodEntry>[];
+    final altsList = <List<ChatFoodAlternative>>[];
+    final rawTexts = <String>[];
+    for (final item in result.items) {
+      final m = item.estimatedMacros;
+      final photoEntry = FoodEntry(
+        id: FoodEntry.generateId(),
+        name: _formatDisplayName(item.name),
+        calories:
+            m?.calories.round() ?? cde.estimateKcal(item.name, item.grams),
+        protein: m?.proteinG,
+        carbs: m?.carbsG,
+        fat: m?.fatG,
+        grams: item.grams,
+        estimationSource: EstimationSource.photoAi,
+        confidence: item.resolverConfidence > 0 ? item.resolverConfidence : 0.6,
+        loggedAt: DateTime.now(),
+      );
+      entries.add(photoEntry);
+      // Photo estimates aren't cached on first sight, but repetition earns it
+      // a spot in the personal dict (see the cloud path / _kLearnAfterLogs).
+      if (m != null &&
+          _priorLogCount(photoEntry.name) + 1 >= _kLearnAfterLogs) {
+        // ignore: unawaited_futures
+        _learnFromEntry(item.name, photoEntry, allowLowConfidence: true);
+      }
+      altsList.add(const []);
+      rawTexts.add(item.name);
+    }
+    if (entries.isEmpty) {
+      _photoParseError = "Couldn't spot any food in that photo. "
+          'Try another shot or describe it in text.';
+      return;
+    }
+
+    final captionLabel = (caption != null && caption.trim().isNotEmpty)
+        ? caption.trim()
+        : 'Photo meal';
+
+    var commitEntries = entries;
+    var commitAlts = altsList;
+    var commitRaw = rawTexts;
+    if (result.intent == ParseIntent.singleDish && entries.length > 1) {
+      final combined = _combineEntriesAsOneDish(entries, captionLabel);
+      commitEntries = [combined];
+      commitAlts = const [[]];
+      commitRaw = [captionLabel];
+    }
+
+    // Persist a thumbnail for the chat row. Best-effort — a failed thumbnail
+    // must not block logging the meal.
+    String? thumbPath;
+    try {
+      final thumbBytes = await _imageCompressor.makeThumbnail(imageBytes);
+      if (isDisposed) return;
+      thumbPath =
+          await _photoStore.saveThumbnail(thumbBytes, ChatMessage.generateId());
+    } catch (e) {
+      debugPrint('NutritionPresenter: thumbnail save failed: $e');
+    }
+    if (isDisposed) return;
+
+    // Stage as the pending estimate for review — commit happens on "Log it".
+    _pendingResolved = (
+      entries: commitEntries,
+      alts: commitAlts,
+      rawTexts: commitRaw,
+    );
+    _pendingText = captionLabel;
+    _pendingThumbPath = thumbPath;
   }
 
   /// Resolve [text] into food entries WITHOUT committing — shared by the atomic

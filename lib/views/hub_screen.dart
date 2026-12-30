@@ -1005,7 +1005,7 @@ class _QuickLogBarState extends State<_QuickLogBar> {
                           child: IconButton(
                             icon: const Icon(Icons.photo_camera_outlined),
                             color: cs.primary,
-                            tooltip: 'Snap a receipt or meal',
+                            tooltip: 'Log from photo',
                             onPressed: busy ? null : _openPhotoLog,
                           ),
                         ),

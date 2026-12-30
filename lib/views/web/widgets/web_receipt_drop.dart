@@ -4,6 +4,7 @@ import 'package:desktop_drop/desktop_drop.dart';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 
+import '../../../models/photo_classify_result.dart';
 import '../../../presenters/ledger_presenter.dart';
 import '../../../services/image_compressor.dart';
 import '../../../utils/app_radii.dart';
@@ -44,7 +45,7 @@ class _WebReceiptDialog extends StatefulWidget {
 }
 
 class _WebReceiptDialogState extends State<_WebReceiptDialog> {
-  Uint8List? _bytes;
+  List<Uint8List> _images = const [];
   bool _busy = false;
   String? _error;
   bool _dragging = false;
@@ -52,67 +53,72 @@ class _WebReceiptDialogState extends State<_WebReceiptDialog> {
   Future<void> _pickFile() async {
     setState(() => _error = null);
     try {
-      final picked = await ImagePicker().pickImage(
-        source: ImageSource.gallery,
+      final picked = await ImagePicker().pickMultiImage(
         maxWidth: 2048,
         maxHeight: 2048,
         imageQuality: 90,
+        limit: 10,
       );
-      if (picked == null || !mounted) return;
-      final bytes = await picked.readAsBytes();
+      if (picked.isEmpty || !mounted) return;
+      final bytesList =
+          await Future.wait(picked.take(10).map((f) => f.readAsBytes()));
       if (!mounted) return;
-      setState(() => _bytes = bytes);
+      setState(() => _images = bytesList);
     } catch (_) {
       if (mounted) setState(() => _error = "Couldn't read that file.");
     }
   }
 
   Future<void> _scan() async {
-    final bytes = _bytes;
-    if (bytes == null || _busy) return;
+    if (_images.isEmpty || _busy) return;
     setState(() {
       _busy = true;
       _error = null;
     });
 
-    Uint8List payload = bytes;
-    try {
-      payload = await widget.compressor.compressForUpload(bytes);
-    } catch (_) {
-      // Compression is an optimisation, not a requirement — desktop uploads
-      // aren't bandwidth-constrained, so fall back to the original bytes
-      // rather than failing the scan.
+    final uploads = <PhotoUploadImage>[];
+    for (final bytes in _images) {
+      Uint8List payload = bytes;
+      try {
+        payload = await widget.compressor.compressForUpload(bytes);
+      } catch (_) {
+        payload = bytes;
+      }
+      uploads.add(PhotoUploadImage(
+        bytes: payload,
+        mimeType: ImageCompressor.detectMimeType(payload),
+      ));
     }
 
-    final outcome = await widget.ledger.logReceiptPhoto(payload, 'image/jpeg');
+    final outcome = await widget.ledger.classifyAndLogPhotos(uploads);
     if (!mounted) return;
 
-    if (outcome == ReceiptScanOutcome.seeded) {
-      // The Ledger page's confirm card now holds the pending expense.
+    if (outcome.status == PhotoLogStatus.financeSeeded) {
+      // The Ledger page's confirm card now holds the pending transaction(s).
       Navigator.of(context).pop();
       return;
     }
     setState(() {
       _busy = false;
-      _error = _messageFor(outcome);
+      _error = _messageFor(outcome.status);
     });
   }
 
-  /// Same wording as the mobile receipt sheet, so a failure reads identically
-  /// on both platforms.
-  String _messageFor(ReceiptScanOutcome outcome) => switch (outcome) {
-        ReceiptScanOutcome.notReceipt =>
-          "That doesn't look like a receipt. Try a clearer, straight-on scan.",
-        ReceiptScanOutcome.rateLimited =>
+  String _messageFor(PhotoLogStatus status) => switch (status) {
+        PhotoLogStatus.mealDetected =>
+          'That looks like a meal photo — meal logging is available on the mobile app.',
+        PhotoLogStatus.unrecognized =>
+          "Couldn't find any transactions in that image. Try a clearer screenshot or scan.",
+        PhotoLogStatus.rateLimited =>
           'Daily AI limit reached. Try again tomorrow.',
-        ReceiptScanOutcome.networkError =>
+        PhotoLogStatus.networkError =>
           "Couldn't reach the scanner. Check your connection and try again.",
-        ReceiptScanOutcome.unavailable =>
-          'Receipt scanning needs Cloud AI. Make sure you are signed in.',
-        ReceiptScanOutcome.serverError ||
-        ReceiptScanOutcome.failed =>
-          "Couldn't read that receipt. Try again in a moment.",
-        ReceiptScanOutcome.seeded => '',
+        PhotoLogStatus.unavailable =>
+          'Photo scanning needs Cloud AI. Make sure you are signed in.',
+        PhotoLogStatus.serverError ||
+        PhotoLogStatus.failed =>
+          "Couldn't read that image. Try again in a moment.",
+        PhotoLogStatus.financeSeeded => '',
       };
 
   @override
@@ -121,9 +127,9 @@ class _WebReceiptDialogState extends State<_WebReceiptDialog> {
     final cs = theme.colorScheme;
 
     return WebDialog(
-      title: 'Scan a receipt',
-      subtitle: 'Nudgy reads the total, the store and the date, then asks '
-          'you to confirm before anything is logged.',
+      title: 'Scan a receipt or screenshot',
+      subtitle: 'Drop receipts or bank / Shopee transaction screenshots — '
+          'Nudgy extracts every transaction for you to confirm.',
       body: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -131,10 +137,10 @@ class _WebReceiptDialogState extends State<_WebReceiptDialog> {
           _DropTarget(
             key: WebKeys.ledgerReceiptDropZone,
             dragging: _dragging,
-            bytes: _bytes,
+            images: _images,
             onDraggingChanged: (v) => setState(() => _dragging = v),
-            onDropped: (bytes) => setState(() {
-              _bytes = bytes;
+            onDropped: (images) => setState(() {
+              _images = images;
               _error = null;
             }),
             onBrowse: _pickFile,
@@ -155,31 +161,31 @@ class _WebReceiptDialogState extends State<_WebReceiptDialog> {
       ),
       primary: FilledButton(
         key: WebKeys.ledgerReceiptScan,
-        onPressed: _bytes == null || _busy ? null : _scan,
+        onPressed: _images.isEmpty || _busy ? null : _scan,
         child: _busy
             ? const SizedBox(
                 width: 16,
                 height: 16,
                 child: CircularProgressIndicator(strokeWidth: 2),
               )
-            : const Text('Scan'),
+            : Text(_images.length > 1 ? 'Scan ${_images.length}' : 'Scan'),
       ),
     );
   }
 }
 
-/// The dashed drop zone. Shows a thumbnail once an image is staged.
+/// The dashed drop zone. Shows a thumbnail once image(s) are staged.
 class _DropTarget extends StatelessWidget {
   final bool dragging;
-  final Uint8List? bytes;
+  final List<Uint8List> images;
   final ValueChanged<bool> onDraggingChanged;
-  final ValueChanged<Uint8List> onDropped;
+  final ValueChanged<List<Uint8List>> onDropped;
   final VoidCallback onBrowse;
 
   const _DropTarget({
     super.key,
     required this.dragging,
-    required this.bytes,
+    required this.images,
     required this.onDraggingChanged,
     required this.onDropped,
     required this.onBrowse,
@@ -195,9 +201,11 @@ class _DropTarget extends StatelessWidget {
       onDragExited: (_) => onDraggingChanged(false),
       onDragDone: (detail) async {
         onDraggingChanged(false);
-        final file = detail.files.firstOrNull;
-        if (file == null) return;
-        onDropped(await file.readAsBytes());
+        if (detail.files.isEmpty) return;
+        final loaded = await Future.wait(
+          detail.files.take(10).map((f) => f.readAsBytes()),
+        );
+        if (loaded.isNotEmpty) onDropped(loaded);
       },
       // Self-heal the highlight. desktop_drop's web handler does
       // `item.webkitGetAsEntry()!` and only logs on failure, so dragging
@@ -225,8 +233,35 @@ class _DropTarget extends StatelessWidget {
               ),
             ),
             clipBehavior: Clip.antiAlias,
-            child: bytes != null
-                ? Image.memory(bytes!, fit: BoxFit.contain)
+            child: images.isNotEmpty
+                ? images.length == 1
+                    ? Image.memory(images.first, fit: BoxFit.contain)
+                    : Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          Image.memory(images.first, fit: BoxFit.contain),
+                          Positioned(
+                            right: 10,
+                            bottom: 10,
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 10, vertical: 4),
+                              decoration: BoxDecoration(
+                                color: Colors.black.withValues(alpha: 0.65),
+                                borderRadius: BorderRadius.circular(999),
+                              ),
+                              child: Text(
+                                '${images.length} photos selected',
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      )
                 : Center(
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
@@ -234,13 +269,13 @@ class _DropTarget extends StatelessWidget {
                         Icon(Icons.upload_rounded, size: 28, color: cs.primary),
                         const SizedBox(height: WebInsets.sm),
                         Text(
-                          'Drop a photo here',
+                          'Drop up to 10 photos here',
                           style: theme.textTheme.bodyMedium
                               ?.copyWith(fontWeight: FontWeight.w700),
                         ),
                         const SizedBox(height: WebInsets.xs),
                         Text(
-                          'or click to choose a file · JPG, PNG, HEIC',
+                          'or click to choose files · JPG, PNG, WebP',
                           style: theme.textTheme.bodySmall
                               ?.copyWith(color: cs.onSurfaceVariant),
                         ),

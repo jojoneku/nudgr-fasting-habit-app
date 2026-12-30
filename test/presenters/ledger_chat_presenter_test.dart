@@ -19,6 +19,7 @@ import 'package:intermittent_fasting/models/finance/finance_category.dart';
 import 'package:intermittent_fasting/models/finance/finance_parse_result.dart';
 import 'package:intermittent_fasting/models/finance/financial_account.dart';
 import 'package:intermittent_fasting/models/finance/receipt_parse_result.dart';
+import 'package:intermittent_fasting/models/photo_classify_result.dart';
 import 'package:intermittent_fasting/models/finance/transaction_record.dart';
 import 'package:intermittent_fasting/models/food_parse_result.dart';
 import 'package:intermittent_fasting/models/food_search_candidate.dart';
@@ -136,6 +137,20 @@ class FakeAiCoachService implements AiCoachService {
     String? note,
   ) async =>
       receiptResult;
+
+  /// Scripted unified photo-classifier outcome for [classifyPhoto].
+  PhotoClassifyResult classifyPhotoResult =
+      const PhotoClassifyResult(PhotoClassifyStatus.unavailable);
+
+  @override
+  Future<PhotoClassifyResult> classifyPhoto({
+    required List<PhotoUploadImage> images,
+    String? note,
+    List<FinancialAccount> accounts = const [],
+    List<FinanceCategory> categories = const [],
+    DateTime? now,
+  }) async =>
+      classifyPhotoResult;
 
   @override
   Future<AiMealEstimate?> estimateMacros(String description) async => null;
@@ -605,6 +620,113 @@ void main() {
       );
 
       expect(outcome, ReceiptScanOutcome.unavailable);
+    });
+  });
+
+  group('LedgerPresenter — unified photo classifier (classifyAndLogPhotos)',
+      () {
+    test(
+        'transaction history screenshot seeds multiple bound entries on review card',
+        () async {
+      final ai = FakeAiCoachService([])
+        ..classifyPhotoResult = PhotoClassifyResult(
+          PhotoClassifyStatus.transactionHistory,
+          sourceLabel: 'GCash',
+          transactions: [
+            ClassifiedPhotoTransaction(
+              amount: 549.50,
+              type: TransactionType.outflow,
+              description: 'Shopee Checkout',
+              accountName: 'GCash',
+              categoryName: 'Food',
+              date: DateTime(2026, 12, 29),
+              confidence: 0.92,
+            ),
+            ClassifiedPhotoTransaction(
+              amount: 1200,
+              type: TransactionType.inflow,
+              description: 'Refund from Shopee',
+              accountName: 'GCash',
+              categoryName: null,
+              date: DateTime(2026, 12, 28),
+              confidence: 0.88,
+            ),
+          ],
+        );
+      final presenter = LedgerPresenter(storage, stats, ai: ai);
+      await _waitForLoad(presenter);
+
+      final outcome = await presenter.classifyAndLogPhotos([
+        PhotoUploadImage(bytes: Uint8List.fromList([1, 2, 3])),
+        PhotoUploadImage(bytes: Uint8List.fromList([4, 5, 6])),
+      ]);
+
+      expect(outcome.status, PhotoLogStatus.financeSeeded);
+      expect(outcome.transactionCount, 2);
+      expect(presenter.chatState.phase, ChatPhase.reviewing);
+      expect(presenter.chatState.entries, hasLength(2));
+      expect(presenter.chatState.entries[0].txn.amount, 549.50);
+      expect(presenter.chatState.entries[0].txn.accountId, gcash.id);
+      expect(presenter.chatState.entries[0].txn.categoryId, food.id);
+      expect(presenter.chatState.entries[0].isReady, isTrue);
+      expect(presenter.chatState.entries[1].txn.type, TransactionType.inflow);
+      expect(presenter.chatState.entries[1].txn.accountId, gcash.id);
+      expect(presenter.chatState.entries[1].missing,
+          contains(EntryField.category));
+      // Nothing committed until user confirms on the review card.
+      expect(presenter.allTransactions, isEmpty);
+    });
+
+    test('meal photo returns mealDetected without touching ledger chat state',
+        () async {
+      final ai = FakeAiCoachService([])
+        ..classifyPhotoResult = const PhotoClassifyResult(
+          PhotoClassifyStatus.meal,
+          mealResult: PhotoParseResult(
+            PhotoParseStatus.ok,
+            items: [
+              ExtractedFoodItem(
+                name: 'Chicken Adobo',
+                grams: 180,
+                hydeDescription: 'chicken adobo',
+                rawText: 'Chicken Adobo',
+                estimatedMacros: EstimatedMacros(
+                  calories: 320,
+                  proteinG: 28,
+                  carbsG: 6,
+                  fatG: 20,
+                ),
+              ),
+            ],
+          ),
+        );
+      final presenter = LedgerPresenter(storage, stats, ai: ai);
+      await _waitForLoad(presenter);
+
+      final outcome = await presenter.classifyAndLogPhotos([
+        PhotoUploadImage(bytes: Uint8List.fromList([7, 8, 9])),
+      ]);
+
+      expect(outcome.status, PhotoLogStatus.mealDetected);
+      expect(outcome.mealResult, isNotNull);
+      expect(outcome.mealResult!.items, hasLength(1));
+      expect(presenter.chatState.phase, ChatPhase.idle);
+      expect(presenter.allTransactions, isEmpty);
+    });
+
+    test('unrecognized photo leaves ledger idle', () async {
+      final ai = FakeAiCoachService([])
+        ..classifyPhotoResult =
+            const PhotoClassifyResult(PhotoClassifyStatus.unrecognized);
+      final presenter = LedgerPresenter(storage, stats, ai: ai);
+      await _waitForLoad(presenter);
+
+      final outcome = await presenter.classifyAndLogPhotos([
+        PhotoUploadImage(bytes: Uint8List.fromList([9])),
+      ]);
+
+      expect(outcome.status, PhotoLogStatus.unrecognized);
+      expect(presenter.chatState.phase, ChatPhase.idle);
     });
   });
 

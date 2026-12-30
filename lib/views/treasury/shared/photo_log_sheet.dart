@@ -2,59 +2,40 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 
+import '../../../app_colors.dart';
+import '../../../models/photo_classify_result.dart';
 import '../../../presenters/ledger_presenter.dart';
 import '../../../presenters/nutrition_presenter.dart';
 import '../../../services/image_compressor.dart';
-import '../../nutrition/food_photo_sheet.dart';
-import '../../widgets/system/system.dart';
 import '../../app_lock/app_lock_exemption.dart';
+import '../../widgets/system/system.dart';
 
-/// Unified "snap a photo to log" entry point shared by the ledger and the hub
-/// quick-log bar. Step 1 asks what the photo is: a **receipt** (→ a ledger
-/// expense) or a **meal** (→ the existing nutrition photo flow). Receipts are
-/// scanned into the ledger's confirm-before-commit pipeline, so the inline chat
-/// panel on the parent surface shows the "Log it" card once this sheet closes.
+/// Maximum number of photos uploaded in one batch (matches backend cap).
+const int kMaxPhotoLogBatch = 10;
+
+/// Unified "log from photo" entry point shared by the ledger and the hub
+/// quick-log bar.
 ///
-/// [nutrition] is optional — when absent (finance-only surfaces) the chooser is
-/// skipped and it goes straight to the receipt flow.
+/// No upfront "Receipt or Meal?" question: the user simply takes a photo or
+/// multi-selects up to [kMaxPhotoLogBatch] photos from the gallery (receipts,
+/// digital bank / Shopee transaction histories, or meals). The backend vision
+/// model classifies and extracts in a single pass:
+///
+/// - **Receipt / transaction history** → binds every transaction onto the
+///   ledger's confirm-before-commit review card (`EntryReviewCard`).
+/// - **Meal** (when [nutrition] is provided) → stages the detected food items
+///   in-sheet for review and logging without a second API call.
 Future<void> showPhotoLogSheet(
   BuildContext context, {
   required LedgerPresenter ledger,
   NutritionPresenter? nutrition,
   ImageCompressor compressor = const ImageCompressor(),
 }) async {
-  if (nutrition == null) {
-    await _runReceiptFlow(context, ledger, compressor);
-    return;
-  }
-
-  final kind = await showModalBottomSheet<_PhotoKind>(
-    context: context,
-    showDragHandle: true,
-    builder: (_) => const _KindPicker(),
-  );
-  if (kind == null || !context.mounted) return;
-
-  if (kind == _PhotoKind.meal) {
-    await showFoodPhotoSheet(context, nutrition);
-  } else {
-    await _runReceiptFlow(context, ledger, compressor);
-  }
-}
-
-enum _PhotoKind { receipt, meal }
-
-/// Loops so "Retake" from the preview returns to the source picker.
-Future<void> _runReceiptFlow(
-  BuildContext context,
-  LedgerPresenter ledger,
-  ImageCompressor compressor,
-) async {
   while (true) {
     final source = await showModalBottomSheet<ImageSource>(
       context: context,
       showDragHandle: true,
-      builder: (_) => const _SourcePicker(),
+      builder: (_) => _SourcePicker(allowMeal: nutrition != null),
     );
     if (source == null || !context.mounted) return;
 
@@ -62,60 +43,71 @@ Future<void> _runReceiptFlow(
     final result = await AppLockExemption.run(context, () => _pick(source));
     if (!context.mounted) return;
     if (result.error != null) {
-      // A denied permission, a missing camera, or (on mobile web) no picker
-      // implementation at all used to close the sheet with no explanation —
-      // indistinguishable from the feature being broken.
       AppToast.error(context, result.error!);
       return;
     }
-    final XFile? picked = result.file;
-    if (picked == null || !context.mounted) return; // user cancelled
+    if (result.files.isEmpty || !context.mounted) return; // user cancelled
 
-    final bytes = await picked.readAsBytes();
-    if (!context.mounted) return;
+    final images = await Future.wait(
+      result.files.take(kMaxPhotoLogBatch).map((f) => f.readAsBytes()),
+    );
+    if (!context.mounted || images.isEmpty) return;
 
-    final outcome = await showModalBottomSheet<_ReceiptOutcome>(
+    final outcome = await showModalBottomSheet<_PhotoFlowOutcome>(
       context: context,
       isScrollControlled: true,
       isDismissible: true,
       useSafeArea: true,
-      builder: (_) => _ReceiptPreviewSheet(
-        bytes: bytes,
+      builder: (_) => _PhotoPreviewSheet(
+        initialImages: images,
         ledger: ledger,
+        nutrition: nutrition,
         compressor: compressor,
       ),
     );
-    if (outcome != _ReceiptOutcome.retake) return;
+    if (outcome != _PhotoFlowOutcome.retake) return;
     if (!context.mounted) return;
   }
 }
 
-enum _ReceiptOutcome { retake, done }
+enum _PhotoFlowOutcome { retake, done }
 
-/// A picked file, or the reason there isn't one. `file == null` with no
+/// Picked files, or the reason there aren't any. `files.isEmpty` with no
 /// [error] means the user simply backed out.
-typedef _PickResult = ({XFile? file, String? error});
+typedef _PickResult = ({List<XFile> files, String? error});
 
-Future<_PickResult> _pick(ImageSource source) async {
+Future<_PickResult> _pick(
+  ImageSource source, {
+  int limit = kMaxPhotoLogBatch,
+}) async {
   try {
-    final file = await ImagePicker().pickImage(
+    final picker = ImagePicker();
+    if (source == ImageSource.gallery && limit > 1) {
+      final files = await picker.pickMultiImage(
+        maxWidth: 2048,
+        maxHeight: 2048,
+        imageQuality: 90,
+        limit: limit,
+      );
+      return (files: files, error: null);
+    }
+    final file = await picker.pickImage(
       source: source,
       maxWidth: 2048,
       maxHeight: 2048,
       imageQuality: 90,
     );
-    return (file: file, error: null);
+    return (files: [if (file != null) file], error: null);
   } on MissingPluginException {
-    // No picker on this platform — the case a browser hits.
     return (
-      file: null,
+      files: const <XFile>[],
       error: source == ImageSource.camera
           ? "This browser can't open the camera. Try uploading the photo instead."
           : "This browser can't open the file picker."
     );
-  } catch (e) {
+  } catch (_) {
     return (
-      file: null,
+      files: const <XFile>[],
       error: source == ImageSource.camera
           ? 'Could not open the camera. Check the app has camera permission.'
           : 'Could not open your photos. Check the app has photo permission.'
@@ -123,8 +115,10 @@ Future<_PickResult> _pick(ImageSource source) async {
   }
 }
 
-class _KindPicker extends StatelessWidget {
-  const _KindPicker();
+class _SourcePicker extends StatelessWidget {
+  const _SourcePicker({required this.allowMeal});
+
+  final bool allowMeal;
 
   @override
   Widget build(BuildContext context) {
@@ -136,52 +130,22 @@ class _KindPicker extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           children: [
             Text(
-              "What's in the photo?",
+              'Log from photo',
               style: TextStyle(
                 color: cs.onSurface,
                 fontSize: 15,
                 fontWeight: FontWeight.w800,
               ),
             ),
-            const SizedBox(height: 16),
-            _Tile(
-              icon: Icons.receipt_long_outlined,
-              label: 'Receipt',
-              sub: 'Log an expense from a receipt or bill',
-              onTap: () => Navigator.of(context).pop(_PhotoKind.receipt),
-            ),
-            const SizedBox(height: 9),
-            _Tile(
-              icon: Icons.restaurant_outlined,
-              label: 'Meal',
-              sub: 'Estimate calories from a food photo',
-              onTap: () => Navigator.of(context).pop(_PhotoKind.meal),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _SourcePicker extends StatelessWidget {
-  const _SourcePicker();
-
-  @override
-  Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    return SafeArea(
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(18, 4, 18, 20),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
+            const SizedBox(height: 4),
             Text(
-              'Scan a receipt',
+              allowMeal
+                  ? 'Receipts, bank/Shopee history, or meals — auto-detected'
+                  : 'Receipts or bank/Shopee transaction history — auto-detected',
+              textAlign: TextAlign.center,
               style: TextStyle(
-                color: cs.onSurface,
-                fontSize: 15,
-                fontWeight: FontWeight.w800,
+                color: cs.onSurfaceVariant,
+                fontSize: 12,
               ),
             ),
             const SizedBox(height: 16),
@@ -192,8 +156,9 @@ class _SourcePicker extends StatelessWidget {
             ),
             const SizedBox(height: 9),
             _Tile(
-              icon: Icons.image_outlined,
+              icon: Icons.photo_library_outlined,
               label: 'Choose from gallery',
+              sub: 'Select up to $kMaxPhotoLogBatch photos at once',
               onTap: () => Navigator.of(context).pop(ImageSource.gallery),
             ),
           ],
@@ -268,84 +233,207 @@ class _Tile extends StatelessWidget {
   }
 }
 
-class _ReceiptPreviewSheet extends StatefulWidget {
-  const _ReceiptPreviewSheet({
-    required this.bytes,
+class _PhotoPreviewSheet extends StatefulWidget {
+  const _PhotoPreviewSheet({
+    required this.initialImages,
     required this.ledger,
+    required this.nutrition,
     required this.compressor,
   });
 
-  final Uint8List bytes;
+  final List<Uint8List> initialImages;
   final LedgerPresenter ledger;
+  final NutritionPresenter? nutrition;
   final ImageCompressor compressor;
 
   @override
-  State<_ReceiptPreviewSheet> createState() => _ReceiptPreviewSheetState();
+  State<_PhotoPreviewSheet> createState() => _PhotoPreviewSheetState();
 }
 
-class _ReceiptPreviewSheetState extends State<_ReceiptPreviewSheet> {
+class _PhotoPreviewSheetState extends State<_PhotoPreviewSheet> {
+  late final List<Uint8List> _images;
   final _noteCtrl = TextEditingController();
   bool _scanning = false;
+  bool _showMealEstimate = false;
+  bool _committingMeal = false;
   String? _error;
 
   @override
+  void initState() {
+    super.initState();
+    _images = List<Uint8List>.from(widget.initialImages);
+  }
+
+  @override
   void dispose() {
+    if (_showMealEstimate) {
+      widget.nutrition?.discardPendingChat();
+    }
     _noteCtrl.dispose();
     super.dispose();
   }
 
-  Future<void> _scan() async {
-    if (_scanning) return;
+  Future<void> _addMorePhotos() async {
+    final remaining = kMaxPhotoLogBatch - _images.length;
+    if (remaining <= 0 || _scanning) return;
+    final result = await AppLockExemption.run(
+      context,
+      () => _pick(ImageSource.gallery, limit: remaining),
+    );
+    if (!mounted) return;
+    if (result.error != null) {
+      setState(() => _error = result.error);
+      return;
+    }
+    if (result.files.isEmpty) return;
+    final added = await Future.wait(
+      result.files.take(remaining).map((f) => f.readAsBytes()),
+    );
+    if (!mounted || added.isEmpty) return;
+    setState(() {
+      _images.addAll(added);
+      _error = null;
+    });
+  }
+
+  void _removePhotoAt(int index) {
+    if (_images.length <= 1 || _scanning) return;
+    setState(() {
+      _images.removeAt(index);
+      _error = null;
+    });
+  }
+
+  Future<void> _analyze() async {
+    if (_scanning || _images.isEmpty) return;
     setState(() {
       _scanning = true;
       _error = null;
     });
 
-    Uint8List upload;
-    try {
-      upload = await widget.compressor.compressForUpload(widget.bytes);
-    } catch (_) {
-      upload = widget.bytes; // fall back to the original bytes
+    final uploads = <PhotoUploadImage>[];
+    for (final raw in _images) {
+      Uint8List bytes = raw;
+      try {
+        bytes = await widget.compressor.compressForUpload(raw);
+      } catch (_) {
+        bytes = raw;
+      }
+      uploads.add(PhotoUploadImage(
+        bytes: bytes,
+        mimeType: ImageCompressor.detectMimeType(bytes),
+      ));
     }
     if (!mounted) return;
 
     final note = _noteCtrl.text.trim();
-    final outcome = await widget.ledger.logReceiptPhoto(
-      upload,
-      'image/jpeg',
+    final outcome = await widget.ledger.classifyAndLogPhotos(
+      uploads,
       note: note.isEmpty ? null : note,
     );
     if (!mounted) return;
 
-    if (outcome == ReceiptScanOutcome.seeded) {
-      // The inline chat panel on the parent surface now shows the confirm card.
-      Navigator.of(context).pop(_ReceiptOutcome.done);
+    if (outcome.status == PhotoLogStatus.financeSeeded) {
+      // The inline EntryReviewCard on the parent surface now shows all
+      // extracted transactions for review and confirmation.
+      Navigator.of(context).pop(_PhotoFlowOutcome.done);
       return;
     }
+
+    if (outcome.status == PhotoLogStatus.mealDetected &&
+        outcome.mealResult != null) {
+      final nutrition = widget.nutrition;
+      if (nutrition == null) {
+        setState(() {
+          _scanning = false;
+          _error =
+              "That looks like a meal photo — meal logging isn't available on this screen.";
+        });
+        return;
+      }
+      final ready = await nutrition.stagePhotoParseResult(
+        outcome.mealResult!,
+        _images.first,
+        caption: note.isEmpty ? null : note,
+      );
+      if (!mounted) return;
+      if (ready) {
+        setState(() {
+          _scanning = false;
+          _showMealEstimate = true;
+        });
+      } else {
+        setState(() {
+          _scanning = false;
+          _error = nutrition.photoParseError ??
+              "Couldn't spot any food in that photo. Try another shot.";
+        });
+      }
+      return;
+    }
+
     setState(() {
       _scanning = false;
-      _error = _messageFor(outcome);
+      _error = _messageFor(outcome.status);
     });
   }
 
-  String _messageFor(ReceiptScanOutcome outcome) => switch (outcome) {
-        ReceiptScanOutcome.notReceipt =>
-          "That doesn't look like a receipt. Try a clearer, straight-on photo.",
-        ReceiptScanOutcome.rateLimited =>
+  Future<void> _logMeal() async {
+    final nutrition = widget.nutrition;
+    if (nutrition == null || _committingMeal) return;
+    final messenger = ScaffoldMessenger.of(context);
+    if (nutrition.isLoggingBlockedNow) {
+      AppToast.error(
+        messenger.context,
+        "Outside your eating window — can't log this right now.",
+      );
+      return;
+    }
+    _committingMeal = true;
+    final kcal = nutrition.pendingChatTotalCalories;
+    final id = await nutrition.commitPendingChat();
+    if (!mounted) return;
+    _showMealEstimate = false; // committed — don't discard in dispose()
+    Navigator.of(context).pop(_PhotoFlowOutcome.done);
+    if (id != null) {
+      AppToast.action(
+        messenger.context,
+        message: 'Logged · $kcal kcal',
+        actionLabel: 'Undo',
+        onAction: () => nutrition.removeChatMessage(id),
+      );
+    } else {
+      AppToast.error(
+        messenger.context,
+        "Couldn't log that — outside your eating window.",
+      );
+    }
+  }
+
+  void _editMealPhoto() {
+    widget.nutrition?.discardPendingChat();
+    setState(() => _showMealEstimate = false);
+  }
+
+  String _messageFor(PhotoLogStatus status) => switch (status) {
+        PhotoLogStatus.unrecognized =>
+          "Couldn't find any transactions or food in that photo. Try a clearer shot or add a note.",
+        PhotoLogStatus.rateLimited =>
           'Daily AI limit reached. Try again tomorrow.',
-        ReceiptScanOutcome.networkError =>
-          'Couldn\'t reach the scanner. Check your connection and try again.',
-        ReceiptScanOutcome.unavailable =>
-          'Receipt scanning needs Cloud AI. Sign in and enable it in Settings.',
-        ReceiptScanOutcome.serverError ||
-        ReceiptScanOutcome.failed =>
-          'Couldn\'t read that receipt. Try again in a moment.',
-        ReceiptScanOutcome.seeded => '',
+        PhotoLogStatus.networkError =>
+          "Couldn't reach the analyzer. Check your connection and try again.",
+        PhotoLogStatus.unavailable =>
+          'Photo scanning needs Cloud AI. Sign in and enable it in Settings.',
+        PhotoLogStatus.serverError ||
+        PhotoLogStatus.failed =>
+          "Couldn't read that photo. Try again in a moment.",
+        PhotoLogStatus.financeSeeded || PhotoLogStatus.mealDetected => '',
       };
 
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
+    final nutrition = widget.nutrition;
     return Padding(
       padding: EdgeInsets.only(
         left: 16,
@@ -368,106 +456,420 @@ class _ReceiptPreviewSheetState extends State<_ReceiptPreviewSheet> {
             ),
           ),
           const SizedBox(height: 16),
-          Stack(
-            children: [
-              ClipRRect(
-                borderRadius: BorderRadius.circular(16),
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxHeight: 300),
-                  child: Image.memory(
-                    widget.bytes,
-                    fit: BoxFit.cover,
-                    width: double.infinity,
-                  ),
+          if (_showMealEstimate &&
+              nutrition != null &&
+              nutrition.hasPendingChat)
+            ..._buildMealEstimate(cs, nutrition)
+          else ...[
+            _buildPhotoPreview(cs),
+            const SizedBox(height: 14),
+            TextField(
+              controller: _noteCtrl,
+              enabled: !_scanning,
+              style: TextStyle(color: cs.onSurface, fontSize: 14),
+              textInputAction: TextInputAction.done,
+              decoration: InputDecoration(
+                hintText:
+                    'Add a note (optional) — e.g. "GCash", "split", or "no rice"',
+                hintStyle: TextStyle(color: cs.onSurfaceVariant, fontSize: 13),
+                filled: true,
+                fillColor: cs.surfaceContainerHigh,
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(14),
+                  borderSide: BorderSide.none,
                 ),
+                contentPadding:
+                    const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
               ),
-              Positioned(
-                left: 12,
-                bottom: 10,
-                child: Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                  decoration: BoxDecoration(
-                    color: Colors.black.withValues(alpha: 0.45),
-                    borderRadius: BorderRadius.circular(999),
-                  ),
-                  child: const Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(Icons.receipt_long_outlined,
-                          size: 11, color: Colors.white),
-                      SizedBox(width: 5),
-                      Text('Receipt',
-                          style: TextStyle(
-                              color: Colors.white,
-                              fontSize: 10,
-                              fontWeight: FontWeight.w700)),
-                    ],
-                  ),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 14),
-          TextField(
-            controller: _noteCtrl,
-            enabled: !_scanning,
-            style: TextStyle(color: cs.onSurface, fontSize: 14),
-            textInputAction: TextInputAction.done,
-            decoration: InputDecoration(
-              hintText: 'Add a note (optional) — e.g. "split with a friend"',
-              hintStyle: TextStyle(color: cs.onSurfaceVariant, fontSize: 13),
-              filled: true,
-              fillColor: cs.surfaceContainerHigh,
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(14),
-                borderSide: BorderSide.none,
-              ),
-              contentPadding:
-                  const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+              onSubmitted: (_) => _analyze(),
             ),
-            onSubmitted: (_) => _scan(),
-          ),
-          if (_error != null) ...[
-            const SizedBox(height: 10),
-            Text(_error!, style: TextStyle(color: cs.error, fontSize: 13)),
-          ],
-          const SizedBox(height: 16),
-          Row(
-            children: [
-              SizedBox(
-                width: 96,
-                child: OutlinedButton(
-                  onPressed: _scanning
-                      ? null
-                      : () => Navigator.of(context).pop(_ReceiptOutcome.retake),
-                  style: OutlinedButton.styleFrom(
-                    minimumSize: const Size.fromHeight(50),
-                  ),
-                  child: const Text('Retake'),
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: FilledButton.icon(
-                  onPressed: _scanning ? null : _scan,
-                  style: FilledButton.styleFrom(
-                    minimumSize: const Size.fromHeight(50),
-                  ),
-                  icon: _scanning
-                      ? const SizedBox(
-                          width: 18,
-                          height: 18,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : const Icon(Icons.auto_awesome_outlined, size: 18),
-                  label: Text(_scanning ? 'Reading…' : 'Scan receipt'),
-                ),
-              ),
+            if (_error != null) ...[
+              const SizedBox(height: 10),
+              Text(_error!, style: TextStyle(color: cs.error, fontSize: 13)),
             ],
-          ),
+            const SizedBox(height: 16),
+            Row(
+              children: [
+                SizedBox(
+                  width: 96,
+                  child: OutlinedButton(
+                    onPressed: _scanning
+                        ? null
+                        : () =>
+                            Navigator.of(context).pop(_PhotoFlowOutcome.retake),
+                    style: OutlinedButton.styleFrom(
+                      minimumSize: const Size.fromHeight(50),
+                    ),
+                    child: const Text('Retake'),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: FilledButton.icon(
+                    onPressed: _scanning ? null : _analyze,
+                    style: FilledButton.styleFrom(
+                      minimumSize: const Size.fromHeight(50),
+                    ),
+                    icon: _scanning
+                        ? const SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.auto_awesome_outlined, size: 18),
+                    label: Text(_scanning
+                        ? 'Analyzing…'
+                        : _images.length > 1
+                            ? 'Analyze ${_images.length} photos'
+                            : 'Analyze photo'),
+                  ),
+                ),
+              ],
+            ),
+          ],
         ],
       ),
     );
   }
+
+  Widget _buildPhotoPreview(ColorScheme cs) {
+    if (_images.length == 1) {
+      return Stack(
+        children: [
+          ClipRRect(
+            borderRadius: BorderRadius.circular(16),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 280),
+              child: Image.memory(
+                _images.first,
+                fit: BoxFit.cover,
+                width: double.infinity,
+              ),
+            ),
+          ),
+          Positioned(
+            left: 12,
+            bottom: 10,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+              decoration: BoxDecoration(
+                color: Colors.black.withValues(alpha: 0.5),
+                borderRadius: BorderRadius.circular(999),
+              ),
+              child: const Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.auto_awesome, size: 11, color: Colors.white),
+                  SizedBox(width: 5),
+                  Text(
+                    'Auto-detect',
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontSize: 10,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          if (_images.length < kMaxPhotoLogBatch && !_scanning)
+            Positioned(
+              right: 10,
+              bottom: 8,
+              child: Material(
+                color: Colors.black.withValues(alpha: 0.55),
+                borderRadius: BorderRadius.circular(999),
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(999),
+                  onTap: _addMorePhotos,
+                  child: const Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.add_photo_alternate_outlined,
+                            size: 14, color: Colors.white),
+                        SizedBox(width: 4),
+                        Text(
+                          'Add more',
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ],
+      );
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SizedBox(
+          height: 148,
+          child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            itemCount:
+                _images.length + (_images.length < kMaxPhotoLogBatch ? 1 : 0),
+            separatorBuilder: (_, __) => const SizedBox(width: 10),
+            itemBuilder: (context, index) {
+              if (index == _images.length) {
+                return Material(
+                  color: cs.surfaceContainerHigh,
+                  borderRadius: BorderRadius.circular(14),
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(14),
+                    onTap: _scanning ? null : _addMorePhotos,
+                    child: Container(
+                      width: 96,
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(color: cs.outlineVariant),
+                      ),
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Icon(Icons.add_photo_alternate_outlined,
+                              color: cs.primary, size: 24),
+                          const SizedBox(height: 6),
+                          Text(
+                            'Add',
+                            style: TextStyle(
+                              color: cs.onSurfaceVariant,
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                );
+              }
+              return Stack(
+                children: [
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(14),
+                    child: Image.memory(
+                      _images[index],
+                      width: 116,
+                      height: 148,
+                      fit: BoxFit.cover,
+                    ),
+                  ),
+                  if (!_scanning)
+                    Positioned(
+                      top: 6,
+                      right: 6,
+                      child: Material(
+                        color: Colors.black.withValues(alpha: 0.6),
+                        shape: const CircleBorder(),
+                        child: InkWell(
+                          customBorder: const CircleBorder(),
+                          onTap: () => _removePhotoAt(index),
+                          child: const Padding(
+                            padding: EdgeInsets.all(5),
+                            child: Icon(Icons.close,
+                                size: 14, color: Colors.white),
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              );
+            },
+          ),
+        ),
+        const SizedBox(height: 6),
+        Text(
+          '${_images.length} of $kMaxPhotoLogBatch photos selected · Auto-detect',
+          style: TextStyle(color: cs.onSurfaceVariant, fontSize: 11.5),
+        ),
+      ],
+    );
+  }
+
+  List<Widget> _buildMealEstimate(
+    ColorScheme cs,
+    NutritionPresenter nutrition,
+  ) {
+    final entries = nutrition.pendingChatEntries;
+    final totalKcal = nutrition.pendingChatTotalCalories;
+    final macros = nutrition.pendingChatMacros;
+    final p = macros.protein;
+    final c = macros.carbs;
+    final f = macros.fat;
+
+    return [
+      Row(
+        children: [
+          ClipRRect(
+            borderRadius: BorderRadius.circular(12),
+            child: Image.memory(
+              _images.first,
+              width: 46,
+              height: 46,
+              fit: BoxFit.cover,
+            ),
+          ),
+          const SizedBox(width: 11),
+          Icon(Icons.auto_awesome, size: 13, color: cs.primary),
+          const SizedBox(width: 6),
+          Text(
+            'MEAL DETECTED',
+            style: TextStyle(
+              color: cs.primary,
+              fontSize: 11,
+              fontWeight: FontWeight.w700,
+              letterSpacing: 0.8,
+            ),
+          ),
+        ],
+      ),
+      const SizedBox(height: 14),
+      Container(
+        decoration: BoxDecoration(
+          color: cs.surfaceContainerHigh,
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(color: cs.outlineVariant),
+        ),
+        padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            for (final e in entries)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 10),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            e.name,
+                            style: TextStyle(
+                              color: cs.onSurface,
+                              fontSize: 14,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            _macroSub(e.protein, e.carbs, e.fat),
+                            style: TextStyle(
+                              color: cs.onSurfaceVariant,
+                              fontSize: 10.5,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Text(
+                      '${e.calories}',
+                      style: TextStyle(
+                        color: cs.onSurface,
+                        fontSize: 14,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            Divider(height: 1, color: cs.outlineVariant),
+            const SizedBox(height: 11),
+            Row(
+              children: [
+                _dot(cs, cs.primary, '${p.round()}P'),
+                const SizedBox(width: 11),
+                _dot(cs, context.appColors.gold, '${c.round()}C'),
+                const SizedBox(width: 11),
+                _dot(cs, cs.error, '${f.round()}F'),
+                const Spacer(),
+                Text(
+                  '$totalKcal ',
+                  style: TextStyle(
+                    color: cs.onSurface,
+                    fontSize: 16,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                Text(
+                  'kcal',
+                  style: TextStyle(color: cs.onSurfaceVariant, fontSize: 11),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+      const SizedBox(height: 16),
+      Row(
+        children: [
+          Expanded(
+            child: FilledButton.icon(
+              onPressed: _logMeal,
+              style: FilledButton.styleFrom(
+                minimumSize: const Size.fromHeight(50),
+              ),
+              icon: const Icon(Icons.check, size: 16),
+              label: const Text(
+                'Log it',
+                style: TextStyle(fontWeight: FontWeight.w700),
+              ),
+            ),
+          ),
+          const SizedBox(width: 12),
+          SizedBox(
+            width: 104,
+            child: OutlinedButton.icon(
+              onPressed: _editMealPhoto,
+              style: OutlinedButton.styleFrom(
+                minimumSize: const Size.fromHeight(50),
+              ),
+              icon: const Icon(Icons.edit_outlined, size: 15),
+              label: const Text('Edit'),
+            ),
+          ),
+        ],
+      ),
+    ];
+  }
+
+  String _macroSub(double? p, double? c, double? f) {
+    final parts = <String>[];
+    if (p != null) parts.add('P${p.round()}');
+    if (c != null) parts.add('C${c.round()}');
+    if (f != null) parts.add('F${f.round()}');
+    return parts.join(' · ');
+  }
+
+  Widget _dot(ColorScheme cs, Color color, String label) => Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 7,
+            height: 7,
+            decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+          ),
+          const SizedBox(width: 5),
+          Text(
+            label,
+            style: TextStyle(
+              color: cs.onSurfaceVariant,
+              fontSize: 11,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+        ],
+      );
 }
