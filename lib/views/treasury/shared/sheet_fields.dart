@@ -2,7 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intermittent_fasting/app_colors.dart';
 import 'package:intermittent_fasting/models/finance/financial_account.dart';
+import 'package:intermittent_fasting/utils/finance_list_sort.dart';
 import 'package:intermittent_fasting/views/treasury/shared/account_badge_widget.dart';
+import 'package:intermittent_fasting/views/treasury/shared/finance_usage_scope.dart';
 
 /// Shared building blocks for the reference sheet frames
 /// (`Nutrition Focus Treasury.dc.html`, Frames 9–20): an uppercase field label
@@ -333,6 +335,10 @@ class AccountChoice {
 
 /// A bottom-sheet account list reused by every account field. When [allowNone]
 /// is set, a leading [noneLabel] row returns `AccountChoice(null)`.
+///
+/// Accounts are ranked by usage (`Most used` by default) using [usage] or the
+/// enclosing [FinanceUsageScope], with a header sort button to toggle between
+/// `Most used`, `Recent`, and `A–Z`.
 Future<AccountChoice?> showAccountPicker(
   BuildContext context, {
   required List<FinancialAccount> accounts,
@@ -340,8 +346,19 @@ Future<AccountChoice?> showAccountPicker(
   bool allowNone = false,
   String noneLabel = 'None',
   VoidCallback? onAddAccount,
+  FinanceUsageStats? usage,
+  FinanceListSortMode? initialSort,
+  ValueChanged<FinanceListSortMode>? onSortChanged,
 }) {
   final cs = Theme.of(context).colorScheme;
+  final scopedLedger = FinanceUsageScope.maybeOf(context);
+  final effectiveUsage =
+      usage ?? scopedLedger?.accountUsage ?? FinanceUsageStats.empty;
+  final effectiveSort = initialSort ??
+      scopedLedger?.accountSortMode ??
+      FinanceListSortMode.mostUsed;
+  final handleSortChanged = onSortChanged ?? scopedLedger?.setAccountSortMode;
+
   return showModalBottomSheet<AccountChoice>(
     context: context,
     isScrollControlled: true,
@@ -349,94 +366,156 @@ Future<AccountChoice?> showAccountPicker(
     shape: const RoundedRectangleBorder(
       borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
     ),
-    builder: (ctx) {
-      final theme = Theme.of(ctx);
-      return SafeArea(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 20),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const SheetHandle(),
-              const Padding(
-                padding: EdgeInsets.only(bottom: 8),
-                child: SheetTitle('Account'),
-              ),
-              if (allowNone)
-                _AccountPickerRow(
-                  leading: Icon(Icons.block_rounded,
-                      size: 20, color: theme.colorScheme.onSurfaceVariant),
-                  label: noneLabel,
-                  selected: selectedId == null,
-                  onTap: () => Navigator.of(ctx).pop(const AccountChoice(null)),
-                ),
-              if (accounts.isEmpty && !allowNone)
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 24),
-                  child: Center(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(Icons.account_balance_wallet_outlined,
-                            size: 36,
-                            color: cs.onSurfaceVariant.withValues(alpha: 0.6)),
-                        const SizedBox(height: 8),
-                        Text(
-                          'No accounts yet',
-                          style: TextStyle(
-                            color: cs.onSurfaceVariant,
-                            fontSize: 14,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                        if (onAddAccount != null) ...[
-                          const SizedBox(height: 12),
-                          FilledButton.tonalIcon(
-                            onPressed: () {
-                              Navigator.of(ctx).pop();
-                              onAddAccount();
-                            },
-                            icon: const Icon(Icons.add, size: 18),
-                            label: const Text('Create Account'),
-                          ),
-                        ],
-                      ],
-                    ),
-                  ),
-                ),
-              for (final a in accounts)
-                _AccountPickerRow(
-                  leading: AccountBadge.of(a, size: 28),
-                  label: a.name,
-                  selected: a.id == selectedId,
-                  onTap: () => Navigator.of(ctx).pop(AccountChoice(a.id)),
-                ),
-              if (accounts.isNotEmpty && onAddAccount != null)
-                _AccountPickerRow(
-                  leading: Container(
-                    width: 28,
-                    height: 28,
-                    decoration: BoxDecoration(
-                      color: cs.primaryContainer,
-                      shape: BoxShape.circle,
-                    ),
-                    child:
-                        Icon(Icons.add, size: 18, color: cs.onPrimaryContainer),
-                  ),
-                  label: 'Add Account...',
-                  selected: false,
-                  onTap: () {
-                    Navigator.of(ctx).pop();
-                    onAddAccount();
-                  },
-                ),
-            ],
-          ),
-        ),
-      );
-    },
+    builder: (_) => _AccountPickerSheet(
+      accounts: accounts,
+      selectedId: selectedId,
+      allowNone: allowNone,
+      noneLabel: noneLabel,
+      onAddAccount: onAddAccount,
+      usage: effectiveUsage,
+      initialSort: effectiveSort,
+      onSortChanged: handleSortChanged,
+    ),
   );
+}
+
+class _AccountPickerSheet extends StatefulWidget {
+  const _AccountPickerSheet({
+    required this.accounts,
+    required this.selectedId,
+    required this.allowNone,
+    required this.noneLabel,
+    required this.onAddAccount,
+    required this.usage,
+    required this.initialSort,
+    required this.onSortChanged,
+  });
+
+  final List<FinancialAccount> accounts;
+  final String? selectedId;
+  final bool allowNone;
+  final String noneLabel;
+  final VoidCallback? onAddAccount;
+  final FinanceUsageStats usage;
+  final FinanceListSortMode initialSort;
+  final ValueChanged<FinanceListSortMode>? onSortChanged;
+
+  @override
+  State<_AccountPickerSheet> createState() => _AccountPickerSheetState();
+}
+
+class _AccountPickerSheetState extends State<_AccountPickerSheet> {
+  late FinanceListSortMode _sortMode = widget.initialSort;
+
+  void _setSort(FinanceListSortMode mode) {
+    setState(() => _sortMode = mode);
+    widget.onSortChanged?.call(mode);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    final sorted = sortByFinanceUsage(
+      items: widget.accounts,
+      idOf: (a) => a.id,
+      nameOf: (a) => a.name,
+      mode: _sortMode,
+      usage: widget.usage,
+    );
+
+    return SafeArea(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 20),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const SheetHandle(),
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Row(
+                children: [
+                  const Expanded(child: SheetTitle('Account')),
+                  if (widget.accounts.length > 1)
+                    ListSortButton(mode: _sortMode, onChanged: _setSort),
+                ],
+              ),
+            ),
+            if (widget.allowNone)
+              _AccountPickerRow(
+                leading: Icon(Icons.block_rounded,
+                    size: 20, color: theme.colorScheme.onSurfaceVariant),
+                label: widget.noneLabel,
+                selected: widget.selectedId == null,
+                onTap: () =>
+                    Navigator.of(context).pop(const AccountChoice(null)),
+              ),
+            if (sorted.isEmpty && !widget.allowNone)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 24),
+                child: Center(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.account_balance_wallet_outlined,
+                          size: 36,
+                          color: cs.onSurfaceVariant.withValues(alpha: 0.6)),
+                      const SizedBox(height: 8),
+                      Text(
+                        'No accounts yet',
+                        style: TextStyle(
+                          color: cs.onSurfaceVariant,
+                          fontSize: 14,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      if (widget.onAddAccount != null) ...[
+                        const SizedBox(height: 12),
+                        FilledButton.tonalIcon(
+                          onPressed: () {
+                            Navigator.of(context).pop();
+                            widget.onAddAccount!();
+                          },
+                          icon: const Icon(Icons.add, size: 18),
+                          label: const Text('Create Account'),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+            for (final a in sorted)
+              _AccountPickerRow(
+                leading: AccountBadge.of(a, size: 28),
+                label: a.name,
+                selected: a.id == widget.selectedId,
+                onTap: () => Navigator.of(context).pop(AccountChoice(a.id)),
+              ),
+            if (sorted.isNotEmpty && widget.onAddAccount != null)
+              _AccountPickerRow(
+                leading: Container(
+                  width: 28,
+                  height: 28,
+                  decoration: BoxDecoration(
+                    color: cs.primaryContainer,
+                    shape: BoxShape.circle,
+                  ),
+                  child:
+                      Icon(Icons.add, size: 18, color: cs.onPrimaryContainer),
+                ),
+                label: 'Add Account...',
+                selected: false,
+                onTap: () {
+                  Navigator.of(context).pop();
+                  widget.onAddAccount!();
+                },
+              ),
+          ],
+        ),
+      ),
+    );
+  }
 }
 
 class _AccountPickerRow extends StatelessWidget {

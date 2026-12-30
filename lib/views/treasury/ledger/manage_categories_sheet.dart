@@ -6,6 +6,7 @@ import 'package:intermittent_fasting/presenters/ledger_presenter.dart';
 import 'package:intermittent_fasting/utils/category_colors.dart';
 import 'package:intermittent_fasting/utils/category_icon_catalog.dart';
 import 'package:intermittent_fasting/views/treasury/shared/category_badge_widget.dart';
+import 'package:intermittent_fasting/views/treasury/shared/finance_usage_scope.dart';
 import 'package:intermittent_fasting/views/treasury/shared/sheet_fields.dart';
 import 'package:intermittent_fasting/views/widgets/system/system.dart';
 
@@ -120,12 +121,10 @@ class _ManageCategoriesSheetState extends State<ManageCategoriesSheet> {
     return ListenableBuilder(
       listenable: widget.presenter,
       builder: (context, _) {
-        final expense = widget.presenter.categories
-            .where((c) => c.type == CategoryType.expense)
-            .toList();
-        final income = widget.presenter.categories
-            .where((c) => c.type == CategoryType.income)
-            .toList();
+        final expense =
+            widget.presenter.categoriesForType(CategoryType.expense);
+        final income = widget.presenter.categoriesForType(CategoryType.income);
+        final hasMultiple = expense.length + income.length > 1;
 
         return SingleChildScrollView(
           padding: const EdgeInsets.only(bottom: 24),
@@ -157,6 +156,17 @@ class _ManageCategoriesSheetState extends State<ManageCategoriesSheet> {
                       'Add expense and income labels above\nto start tagging transactions.',
                 )
               else ...[
+                if (hasMultiple)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: Align(
+                      alignment: Alignment.centerRight,
+                      child: ListSortButton(
+                        mode: widget.presenter.categorySortMode,
+                        onChanged: widget.presenter.setCategorySortMode,
+                      ),
+                    ),
+                  ),
                 if (expense.isNotEmpty)
                   AppSection(
                     title: 'Expense',
