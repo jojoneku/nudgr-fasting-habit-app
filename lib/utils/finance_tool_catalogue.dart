@@ -1296,6 +1296,33 @@ const List<AiTool> kFinanceTools = [
     },
   ),
   AiTool(
+    name: 'searchPastChats',
+    kind: AiToolKind.read,
+    description:
+        'Search the user\'s other saved advisor conversations (and Earlier '
+        'messages archive) for past discussions, decisions, or advice. Call '
+        'when the user references an earlier chat ("remember when we talked '
+        'about…", "like last time", "what did we decide about…"). Omit query '
+        'to list summaries of the most recent past chats.',
+    inputSchema: {
+      'type': 'object',
+      'properties': {
+        'query': {
+          'type': 'string',
+          'description':
+              'Keywords to search for (case-insensitive). Optional — omit '
+                  'for summaries of the most recent past chats.',
+        },
+        'limit': {
+          'type': 'integer',
+          'minimum': 1,
+          'maximum': 10,
+          'description': 'Max matching snippets to return (default 5).',
+        },
+      },
+    },
+  ),
+  AiTool(
     name: 'startFast',
     kind: AiToolKind.create,
     description:

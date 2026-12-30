@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math';
 import 'dart:typed_data';
 
@@ -41,6 +42,7 @@ import '../services/message_router.dart';
 import '../services/null_ai_coach_service.dart';
 import '../services/on_device_ai_coach_service.dart';
 import '../services/storage_service.dart';
+import '../utils/advisor_chat_search.dart';
 import '../utils/advisor_client_events.dart';
 import '../utils/advisor_routing.dart';
 import '../utils/credit_cycle.dart';
@@ -901,6 +903,13 @@ class AiCoachPresenter extends ChangeNotifier with SafeNotifier {
       }
     }
 
+    // Carry over photos from a stopped turn when the user follows up without
+    // attaching new ones, so cancelling mid-read doesn't blind the next turn.
+    final effectiveImages =
+        compressed.isNotEmpty ? compressed : _stoppedTurnImages;
+    _stoppedTurnImages = const [];
+    _activeTurnImages = effectiveImages;
+
     if (!promptShown) {
       // With an image but no caption, give the model a natural prompt to react
       // to.
@@ -921,7 +930,7 @@ class AiCoachPresenter extends ChangeNotifier with SafeNotifier {
     safeNotify();
 
     try {
-      final context = _buildContext(images: compressed);
+      final context = _buildContext(images: effectiveImages);
       final buffer = StringBuffer();
 
       if (_entryPoint == AiCoachEntryPoint.financeAdvisor) {
@@ -982,6 +991,7 @@ class AiCoachPresenter extends ChangeNotifier with SafeNotifier {
       _updateLastMessage('', isStreaming: false);
       debugPrint('AiCoachPresenter.send error: $e');
     } finally {
+      _activeTurnImages = const [];
       _isResponding = false;
       _advisorStatus = null;
       if (_entryPoint == AiCoachEntryPoint.financeAdvisor) {
@@ -1002,6 +1012,14 @@ class AiCoachPresenter extends ChangeNotifier with SafeNotifier {
 
   /// Cancels the latest hop's stream. Null outside an advisor turn. Between
   /// hops it points at a finished hop, where calling it does nothing.
+  /// Compressed images sent on the currently running turn.
+  List<Uint8List> _activeTurnImages = const [];
+
+  /// Images from a turn the user stopped before Nudgy finished reading them.
+  /// Carried automatically onto the next message in the same chat if the user
+  /// doesn't attach new photos, so cancelling mid-turn never loses the photo.
+  List<Uint8List> _stoppedTurnImages = const [];
+
   void Function()? _cancelHop;
 
   /// True when the turn must not go on: the sheet went away, or the user
@@ -1025,6 +1043,9 @@ class AiCoachPresenter extends ChangeNotifier with SafeNotifier {
   void stop() {
     if (!canStop) return;
     _stopRequested = true;
+    if (_activeTurnImages.isNotEmpty) {
+      _stoppedTurnImages = _activeTurnImages;
+    }
     _cancelHop?.call();
     _cancelHop = null;
     final proposals = financeProposals;
@@ -1480,6 +1501,8 @@ class AiCoachPresenter extends ChangeNotifier with SafeNotifier {
         return 'Reading your ${call.input['view'] ?? 'finance'} screen…';
       case 'queryHealthStatus':
         return 'Checking your health & fasting…';
+      case 'searchPastChats':
+        return 'Checking past chats…';
     }
     return 'Looking that up…';
   }
@@ -1743,6 +1766,21 @@ class AiCoachPresenter extends ChangeNotifier with SafeNotifier {
 
   /// Dispatch one tool call. Reads run; mutations become proposals.
   Future<AiToolResult> _runTool(AiToolCall call) async {
+    if (call.name == 'searchPastChats') {
+      final query = call.input['query'] as String?;
+      final limit = (call.input['limit'] as num?)?.toInt() ?? 5;
+      final data = searchAdvisorConversations(
+        conversations: _conversations,
+        excludeConversationId: _currentConversationId,
+        query: query,
+        limit: limit,
+      );
+      return AiToolResult(
+        toolUseId: call.id,
+        ok: true,
+        summary: jsonEncode(data),
+      );
+    }
     final executor = _toolExecutor;
     if (executor == null) {
       return AiToolResult.failed(
@@ -1919,6 +1957,7 @@ class AiCoachPresenter extends ChangeNotifier with SafeNotifier {
 
   /// Start a fresh chat, saving the current one first.
   void startNewConversation() {
+    _stoppedTurnImages = const [];
     _persistAdvisor();
     final now = DateTime.now();
     final convo = AdvisorConversation(
@@ -2984,10 +3023,15 @@ class AiCoachPresenter extends ChangeNotifier with SafeNotifier {
         _nutrition != null ||
         _quests != null ||
         _activity != null;
+    final hasPastChats = _conversations.any(
+      (c) => c.id != _currentConversationId && c.messages.isNotEmpty,
+    );
     return kFinanceTools.where((tool) {
       switch (tool.name) {
         case 'queryHealthStatus':
           return hasAnyHealth;
+        case 'searchPastChats':
+          return hasPastChats;
         case 'startFast':
         case 'stopFast':
           return _fasting != null;
