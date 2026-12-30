@@ -1979,6 +1979,7 @@ class AiCoachPresenter extends ChangeNotifier with SafeNotifier {
 
   /// Reopen a saved conversation as the live thread.
   void openConversation(String id) {
+    _stoppedTurnImages = const [];
     if (id == _currentConversationId) return;
     _persistAdvisor();
     final convo = _conversations.where((c) => c.id == id).firstOrNull;
@@ -1995,6 +1996,9 @@ class AiCoachPresenter extends ChangeNotifier with SafeNotifier {
   /// Delete a saved conversation. If it was the current one, fall back to the
   /// newest remaining chat (or a fresh empty one).
   void deleteConversation(String id) {
+    if (id == _currentConversationId) {
+      _stoppedTurnImages = const [];
+    }
     _conversations.removeWhere((c) => c.id == id);
     if (id == _currentConversationId) {
       _currentConversationId = null;

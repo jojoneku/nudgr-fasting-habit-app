@@ -75,16 +75,20 @@ Map<String, Object?> searchAdvisorConversations({
     for (var i = 0; i < visible.length; i++) {
       final m = visible[i];
       final textLower = m.text.toLowerCase();
-      var score = titleHits;
+      var messageHits = 0;
       if (tokens.isEmpty) {
-        if (textLower.contains(needle)) score += 2;
+        if (textLower.contains(needle)) messageHits += 2;
       } else {
         for (final tok in tokens) {
-          if (textLower.contains(tok)) score += 2;
+          if (textLower.contains(tok)) messageHits += 2;
         }
-        if (textLower.contains(needle)) score += 2;
+        if (textLower.contains(needle)) messageHits += 2;
       }
-      if (score <= 0) continue;
+      // Require the message itself to match unless it's the opening message of
+      // a conversation whose title matched — prevents an unrelated "ok thanks"
+      // message from filling result slots just because the chat title matched.
+      if (messageHits == 0 && !(titleHits > 0 && i == 0)) continue;
+      final score = messageHits + titleHits;
 
       // Include the adjacent reply/question for context when available.
       String? pairedContext;
