@@ -2276,9 +2276,8 @@ class TreasuryDashboardPresenter extends ChangeNotifier with SafeNotifier {
     }
     if (unbilledByCard.isEmpty) return const {};
 
-    final pendingReceivableIds = <String>{
-      for (final r in _receivables)
-        if (!r.isReceived) r.id,
+    final receivableById = <String, Receivable>{
+      for (final r in _receivables) r.id: r,
     };
 
     final reimbursableByCard = <String, double>{};
@@ -2293,11 +2292,24 @@ class TreasuryDashboardPresenter extends ChangeNotifier with SafeNotifier {
       final cardId = billingAccountOf(own, _accounts).id;
       if (!unbilledByCard.containsKey(cardId)) continue;
 
+      // Only reserve when the reimbursement actually inflates THIS month's
+      // projected cash: either it's already received (sitting in Liquid now)
+      // or its linked receivable is pending in `_currentMonth` (sitting in
+      // To receive). A receivable landing in a future month (e.g. next month)
+      // is NOT in this month's cash or To receive, so reserving it here would
+      // understate this month's ending cash; it naturally offsets next month's
+      // statement in `nextMonthForecast`.
+      final linked = t.reimbursementReceivableId == null
+          ? null
+          : receivableById[t.reimbursementReceivableId!];
+      final inflatesThisMonth = linked != null &&
+          (linked.isReceived || linked.month == _currentMonth);
+      if (!inflatesThisMonth) continue;
+
       final effDate = t.postedDate ?? t.date;
       final d = DateTime(effDate.year, effDate.month, effDate.day);
       final openCycle = openCycleByCard[cardId];
-      final hasPendingReceivable = t.reimbursementReceivableId != null &&
-          pendingReceivableIds.contains(t.reimbursementReceivableId);
+      final hasPendingReceivable = !linked.isReceived;
       final inUnbilledWindow = openCycle != null
           ? (!d.isBefore(openCycle.start) || hasPendingReceivable)
           : (t.month == _currentMonth || hasPendingReceivable);
