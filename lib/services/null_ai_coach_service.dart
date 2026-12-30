@@ -11,6 +11,7 @@ import '../models/finance/finance_category.dart';
 import '../models/finance/finance_parse_result.dart';
 import '../models/finance/financial_account.dart';
 import '../models/finance/receipt_parse_result.dart';
+import '../models/photo_classify_result.dart';
 import '../models/food_parse_result.dart';
 import '../models/food_search_candidate.dart';
 import 'ai_coach_service.dart';
@@ -82,6 +83,16 @@ class NullAiCoachService implements AiCoachService {
     String? note,
   ) async =>
       const ReceiptParseResult(ReceiptParseStatus.unavailable);
+
+  @override
+  Future<PhotoClassifyResult> classifyPhoto({
+    required List<PhotoUploadImage> images,
+    String? note,
+    List<FinancialAccount> accounts = const [],
+    List<FinanceCategory> categories = const [],
+    DateTime? now,
+  }) async =>
+      const PhotoClassifyResult(PhotoClassifyStatus.unavailable);
 
   @override
   Future<AiMealEstimate?> estimateMacros(String description) async => null;

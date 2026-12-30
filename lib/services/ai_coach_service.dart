@@ -11,6 +11,7 @@ import '../models/finance/finance_category.dart';
 import '../models/finance/finance_parse_result.dart';
 import '../models/finance/financial_account.dart';
 import '../models/finance/receipt_parse_result.dart';
+import '../models/photo_classify_result.dart';
 import '../models/food_parse_result.dart';
 import '../models/food_search_candidate.dart';
 import '../utils/finance_entry_extraction.dart';
@@ -168,6 +169,23 @@ abstract class AiCoachService {
     String mimeType,
     String? note,
   );
+
+  /// Unified vision classifier + extractor for 1..5 photos.
+  ///
+  /// Classifies photos internally as a receipt, transaction history (digital
+  /// bank / Shopee / e-wallet list), meal, or other — without asking the user
+  /// upfront. Passing [accounts] and [categories] lets the model bind directly
+  /// to the user's real names in one pass.
+  ///
+  /// Only the cloud tier implements this; on-device and null tiers return
+  /// [PhotoClassifyStatus.unavailable].
+  Future<PhotoClassifyResult> classifyPhoto({
+    required List<PhotoUploadImage> images,
+    String? note,
+    List<FinancialAccount> accounts = const [],
+    List<FinanceCategory> categories = const [],
+    DateTime? now,
+  });
 
   /// Estimate calories and macros for a natural-language food description.
   /// Used for the standalone estimation UI (estimateMeal flow).

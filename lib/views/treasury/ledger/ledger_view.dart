@@ -526,8 +526,8 @@ class _LedgerChatInputBarState extends State<_LedgerChatInputBar> {
             // Say WHY it's greyed out. A disabled button with an unchanged
             // tooltip reads as broken rather than deliberately unavailable.
             tooltip: canSend
-                ? 'Scan a receipt'
-                : 'Receipts are dated today — use the form to log on this day',
+                ? 'Log from photo'
+                : 'Photo logging is dated today — use the form to log on this day',
             constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
           ),
           // Reference-style input pill: a sparkle glyph hinting at AI parsing +

@@ -33,6 +33,7 @@ import 'package:intermittent_fasting/models/finance/budget_group_def.dart';
 import 'package:intermittent_fasting/models/finance/finance_category.dart';
 import 'package:intermittent_fasting/models/finance/financial_account.dart';
 import 'package:intermittent_fasting/models/finance/receipt_parse_result.dart';
+import 'package:intermittent_fasting/models/photo_classify_result.dart';
 import 'package:intermittent_fasting/models/finance/transaction_record.dart';
 import 'package:intermittent_fasting/models/food_entry.dart';
 import 'package:intermittent_fasting/models/food_parse_result.dart';
@@ -136,6 +137,16 @@ class _NoOpAiCoach implements AiCoachService {
     String? note,
   ) async =>
       const ReceiptParseResult(ReceiptParseStatus.unavailable);
+
+  @override
+  Future<PhotoClassifyResult> classifyPhoto({
+    required List<PhotoUploadImage> images,
+    String? note,
+    List<FinancialAccount> accounts = const [],
+    List<FinanceCategory> categories = const [],
+    DateTime? now,
+  }) async =>
+      const PhotoClassifyResult(PhotoClassifyStatus.unavailable);
 
   @override
   Future<AiMealEstimate?> estimateMacros(String description) async => null;
