@@ -13,6 +13,19 @@ distributed via `manifest.json`.
 
 ## [Unreleased]
 
+## [1.1.144] - 2026-12-30
+
+### Added
+- add searchPastChats tool and carry over stopped-turn photos
+- usage-ranked account/category sort and automatic credit-card reimbursable reserve
+
+### Fixed
+- sync evals/tools.json, clear stopped photos on chat switch, and prevent title-match spam
+- keep LedgerPresenter.accounts order stable and prevent 360dp sort button overflow
+
+### Performance
+- single-pass reimbursable card reserve and statement-close edge case fix
+
 ## [1.1.143] - 2026-12-30
 
 ### Added
@@ -1228,7 +1241,7 @@ distributed via `manifest.json`.
 - narrow on-device step SPN match to documented phone prefix
 - merge on-device step labels so Health Connect relabels don't drop data
 
-[Unreleased]: https://github.com/jojoneku/nudgr-fasting-habit-app/compare/v1.1.143...HEAD
+[Unreleased]: https://github.com/jojoneku/nudgr-fasting-habit-app/compare/v1.1.144...HEAD
 [1.1.0]: https://github.com/jojoneku/nudgr-fasting-habit-app/releases/tag/v1.1.0
 [1.1.1]: https://github.com/jojoneku/nudgr-fasting-habit-app/releases/tag/v1.1.1
 [1.1.2]: https://github.com/jojoneku/nudgr-fasting-habit-app/releases/tag/v1.1.2
@@ -1373,3 +1386,4 @@ distributed via `manifest.json`.
 [1.1.141]: https://github.com/jojoneku/nudgr-fasting-habit-app/releases/tag/v1.1.141
 [1.1.142]: https://github.com/jojoneku/nudgr-fasting-habit-app/releases/tag/v1.1.142
 [1.1.143]: https://github.com/jojoneku/nudgr-fasting-habit-app/releases/tag/v1.1.143
+[1.1.144]: https://github.com/jojoneku/nudgr-fasting-habit-app/releases/tag/v1.1.144
