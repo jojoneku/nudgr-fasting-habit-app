@@ -1101,6 +1101,25 @@
     }
   },
   {
+    "name": "searchPastChats",
+    "description": "Search the user's other saved advisor conversations (and Earlier messages archive) for past discussions, decisions, or advice. Call when the user references an earlier chat (\"remember when we talked about…\", \"like last time\", \"what did we decide about…\"). Omit query to list summaries of the most recent past chats.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "query": {
+          "type": "string",
+          "description": "Keywords to search for (case-insensitive). Optional — omit for summaries of the most recent past chats."
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10,
+          "description": "Max matching snippets to return (default 5)."
+        }
+      }
+    }
+  },
+  {
     "name": "startFast",
     "description": "Propose starting an intermittent fast on the review card. Call when the user asks to start or begin a fast (e.g. \"start my fast\", \"start an 18h fast\"). Refused if a fast is already running. Nothing starts until the user confirms on the review card.",
     "input_schema": {
