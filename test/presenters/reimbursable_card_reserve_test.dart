@@ -164,5 +164,33 @@ void main() {
       // Liquid 9,000 + Receivable 1,000 = 10,000
       expect(p.forecastedNetBalance, 10000);
     });
+
+    test(
+        'does not reserve in current month when linked receivable lands next month',
+        () async {
+      final nextMonthReceivable = Receivable(
+        id: 'rec_1',
+        name: 'Team lunch',
+        receivableType: ReceivableType.reimbursement,
+        amount: 1000,
+        month: '2027-01',
+        categoryId: 'cat_food',
+        reimbursementForTxnId: 'txn_reimb',
+        isReceived: false,
+      );
+      final p = await buildPresenter(
+        accounts: [cashAccount(10000), bpiCard(1000)],
+        transactions: [reimbursableTxn(accountId: 'bpi_cc', amount: 1000)],
+        receivables: [nextMonthReceivable],
+      );
+
+      // Receivable is in Jan, not Dec — so Dec cash & To receive are untouched.
+      expect(p.reimbursableCardReserve, 0);
+      expect(p.forecastedNetBalance, 10000);
+      // Next month forecast: Jan To receive (+1,000) offsets Jan BPI bill (-1,000).
+      expect(p.nextMonthForecast.toReceive, 1000);
+      expect(p.nextMonthForecast.bills, 1000);
+      expect(p.nextMonthForecast.ending, 10000);
+    });
   });
 }
