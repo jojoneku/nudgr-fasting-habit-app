@@ -3,7 +3,9 @@ import 'package:intermittent_fasting/models/finance/finance_category.dart';
 import 'package:intermittent_fasting/utils/app_radii.dart';
 import 'package:intermittent_fasting/utils/category_colors.dart';
 import 'package:intermittent_fasting/utils/category_icon_catalog.dart';
+import 'package:intermittent_fasting/utils/finance_list_sort.dart';
 import 'package:intermittent_fasting/views/treasury/shared/category_badge_widget.dart';
+import 'package:intermittent_fasting/views/treasury/shared/finance_usage_scope.dart';
 import 'package:intermittent_fasting/views/treasury/shared/sheet_fields.dart';
 
 /// A wrap of category pills, each tinted with the category's OWN color and icon
@@ -148,14 +150,29 @@ class CategoryChoice {
 
 /// A bottom sheet of colored category pills (+ an optional "None" row). Reused
 /// by [CategoryPickerField] so a category is chosen the same way everywhere.
+///
+/// Categories are ranked by usage (`Most used` by default) using [usage] or the
+/// enclosing [FinanceUsageScope], with a header sort button to toggle between
+/// `Most used`, `Recent`, and `A–Z`.
 Future<CategoryChoice?> showCategoryPicker(
   BuildContext context, {
   required List<FinanceCategory> categories,
   String? selectedId,
   bool allowNone = true,
   String noneLabel = 'None',
+  FinanceUsageStats? usage,
+  FinanceListSortMode? initialSort,
+  ValueChanged<FinanceListSortMode>? onSortChanged,
 }) {
   final cs = Theme.of(context).colorScheme;
+  final scopedLedger = FinanceUsageScope.maybeOf(context);
+  final effectiveUsage =
+      usage ?? scopedLedger?.categoryUsage ?? FinanceUsageStats.empty;
+  final effectiveSort = initialSort ??
+      scopedLedger?.categorySortMode ??
+      FinanceListSortMode.mostUsed;
+  final handleSortChanged = onSortChanged ?? scopedLedger?.setCategorySortMode;
+
   return showModalBottomSheet<CategoryChoice>(
     context: context,
     isScrollControlled: true,
@@ -163,67 +180,125 @@ Future<CategoryChoice?> showCategoryPicker(
     shape: const RoundedRectangleBorder(
       borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
     ),
-    builder: (ctx) {
-      return SafeArea(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 20),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const SheetHandle(),
-              const Padding(
-                padding: EdgeInsets.only(bottom: 12),
-                child: SheetTitle('Category'),
+    builder: (_) => _CategoryPickerSheet(
+      categories: categories,
+      selectedId: selectedId,
+      allowNone: allowNone,
+      noneLabel: noneLabel,
+      usage: effectiveUsage,
+      initialSort: effectiveSort,
+      onSortChanged: handleSortChanged,
+    ),
+  );
+}
+
+class _CategoryPickerSheet extends StatefulWidget {
+  const _CategoryPickerSheet({
+    required this.categories,
+    required this.selectedId,
+    required this.allowNone,
+    required this.noneLabel,
+    required this.usage,
+    required this.initialSort,
+    required this.onSortChanged,
+  });
+
+  final List<FinanceCategory> categories;
+  final String? selectedId;
+  final bool allowNone;
+  final String noneLabel;
+  final FinanceUsageStats usage;
+  final FinanceListSortMode initialSort;
+  final ValueChanged<FinanceListSortMode>? onSortChanged;
+
+  @override
+  State<_CategoryPickerSheet> createState() => _CategoryPickerSheetState();
+}
+
+class _CategoryPickerSheetState extends State<_CategoryPickerSheet> {
+  late FinanceListSortMode _sortMode = widget.initialSort;
+
+  void _setSort(FinanceListSortMode mode) {
+    setState(() => _sortMode = mode);
+    widget.onSortChanged?.call(mode);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final sorted = sortByFinanceUsage(
+      items: widget.categories,
+      idOf: (c) => c.id,
+      nameOf: (c) => c.name,
+      mode: _sortMode,
+      usage: widget.usage,
+    );
+
+    return SafeArea(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 20),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const SheetHandle(),
+            Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: Row(
+                children: [
+                  const Expanded(child: SheetTitle('Category')),
+                  if (widget.categories.length > 1)
+                    ListSortButton(mode: _sortMode, onChanged: _setSort),
+                ],
               ),
-              if (allowNone)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 12),
-                  child: InkWell(
-                    onTap: () =>
-                        Navigator.of(ctx).pop(const CategoryChoice(null)),
-                    borderRadius: AppRadii.smBorder,
-                    child: Container(
-                      height: 44,
-                      padding: const EdgeInsets.symmetric(horizontal: 14),
-                      decoration: BoxDecoration(
-                        color: cs.surfaceContainerHigh,
-                        borderRadius: AppRadii.smBorder,
-                        border: Border.all(
-                          color: selectedId == null
-                              ? cs.primary
-                              : cs.outlineVariant.withValues(alpha: 0.6),
-                          width: selectedId == null ? 1.6 : 1.2,
-                        ),
+            ),
+            if (widget.allowNone)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: InkWell(
+                  onTap: () =>
+                      Navigator.of(context).pop(const CategoryChoice(null)),
+                  borderRadius: AppRadii.smBorder,
+                  child: Container(
+                    height: 44,
+                    padding: const EdgeInsets.symmetric(horizontal: 14),
+                    decoration: BoxDecoration(
+                      color: cs.surfaceContainerHigh,
+                      borderRadius: AppRadii.smBorder,
+                      border: Border.all(
+                        color: widget.selectedId == null
+                            ? cs.primary
+                            : cs.outlineVariant.withValues(alpha: 0.6),
+                        width: widget.selectedId == null ? 1.6 : 1.2,
                       ),
-                      child: Row(
-                        children: [
-                          Icon(Icons.block_rounded,
-                              size: 16, color: cs.onSurfaceVariant),
-                          const SizedBox(width: 8),
-                          Text(noneLabel,
-                              style: TextStyle(
-                                  color: cs.onSurface,
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w600)),
-                        ],
-                      ),
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(Icons.block_rounded,
+                            size: 16, color: cs.onSurfaceVariant),
+                        const SizedBox(width: 8),
+                        Text(widget.noneLabel,
+                            style: TextStyle(
+                                color: cs.onSurface,
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600)),
+                      ],
                     ),
                   ),
                 ),
-              CategoryChoiceChips(
-                categories: categories,
-                selectedId: selectedId,
-                // Pop with the chosen id (tapping a pill = commit).
-                onSelected: (id) => Navigator.of(ctx).pop(CategoryChoice(id)),
-                maxHeight: 320,
               ),
-            ],
-          ),
+            CategoryChoiceChips(
+              categories: sorted,
+              selectedId: widget.selectedId,
+              // Pop with the chosen id (tapping a pill = commit).
+              onSelected: (id) => Navigator.of(context).pop(CategoryChoice(id)),
+              maxHeight: 320,
+            ),
+          ],
         ),
-      );
-    },
-  );
+      ),
+    );
+  }
 }
 
 /// A compact category "field box" (color dot + name, or a placeholder) that

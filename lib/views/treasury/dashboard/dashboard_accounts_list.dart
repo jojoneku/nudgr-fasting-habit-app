@@ -4,7 +4,9 @@ import 'package:intermittent_fasting/utils/account_category_label.dart';
 import 'package:intermittent_fasting/app_colors.dart';
 import 'package:intermittent_fasting/models/finance/financial_account.dart';
 import 'package:intermittent_fasting/utils/finance_format.dart';
+import 'package:intermittent_fasting/utils/finance_list_sort.dart';
 import 'package:intermittent_fasting/views/treasury/shared/account_badge_widget.dart';
+import 'package:intermittent_fasting/views/treasury/shared/finance_usage_scope.dart';
 import 'package:intermittent_fasting/views/widgets/system/system.dart';
 
 /// The redesigned Accounts section (`Nutrition Focus Treasury.dc.html`, Frame 1):
@@ -51,28 +53,69 @@ class DashboardAccountsList extends StatefulWidget {
 
 class _DashboardAccountsListState extends State<DashboardAccountsList> {
   bool _expanded = false;
+  FinanceListSortMode _localSortMode = FinanceListSortMode.mostUsed;
 
   bool get _hasOverflow => widget.accounts.length > widget.collapsedCount;
-
-  List<FinancialAccount> get _visible => (!_hasOverflow || _expanded)
-      ? widget.accounts
-      : widget.accounts.take(widget.collapsedCount).toList();
 
   String get _expanderLabel =>
       _expanded ? 'Show less' : 'All ${widget.accounts.length} accounts';
 
   @override
   Widget build(BuildContext context) {
-    final visible = _visible;
+    final scopedLedger = FinanceUsageScope.maybeOf(context);
+    if (scopedLedger != null) {
+      return ListenableBuilder(
+        listenable: scopedLedger,
+        builder: (context, _) => _buildSection(
+          context,
+          usage: scopedLedger.accountUsage,
+          sortMode: scopedLedger.accountSortMode,
+          onSortChanged: scopedLedger.setAccountSortMode,
+        ),
+      );
+    }
+    return _buildSection(
+      context,
+      usage: FinanceUsageStats.empty,
+      sortMode: _localSortMode,
+      onSortChanged: (m) => setState(() => _localSortMode = m),
+    );
+  }
+
+  Widget _buildSection(
+    BuildContext context, {
+    required FinanceUsageStats usage,
+    required FinanceListSortMode sortMode,
+    required ValueChanged<FinanceListSortMode> onSortChanged,
+  }) {
+    final sorted = sortByFinanceUsage(
+      items: widget.accounts,
+      idOf: (a) => a.id,
+      nameOf: (a) => a.name,
+      mode: sortMode,
+      usage: usage,
+    );
+    final visible = (!_hasOverflow || _expanded)
+        ? sorted
+        : sorted.take(widget.collapsedCount).toList();
 
     return AppSection(
       title: 'Accounts',
-      trailing: Text(
-        '${formatPeso(widget.totalLiquidCash)} liquid',
-        style: Theme.of(context).textTheme.labelMedium?.copyWith(
-              color: context.appColors.textMuted,
-              fontWeight: FontWeight.w700,
-            ),
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (widget.accounts.length > 1) ...[
+            ListSortButton(mode: sortMode, onChanged: onSortChanged),
+            const SizedBox(width: 8),
+          ],
+          Text(
+            '${formatPeso(widget.totalLiquidCash)} liquid',
+            style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                  color: context.appColors.textMuted,
+                  fontWeight: FontWeight.w700,
+                ),
+          ),
+        ],
       ),
       child: Column(
         children: [

@@ -279,6 +279,7 @@ class MonthEndOutlook {
   final double toReceive;
   final double upcomingBills;
   final double setAsidesDue;
+  final double reimbursableCardReserve;
   final double budgetLeft;
 
   /// [TreasuryDashboardPresenter.forecastedNetBalance].
@@ -289,6 +290,7 @@ class MonthEndOutlook {
     required this.toReceive,
     required this.upcomingBills,
     required this.setAsidesDue,
+    this.reimbursableCardReserve = 0,
     required this.budgetLeft,
     required this.projected,
   });
@@ -318,6 +320,13 @@ class MonthEndOutlook {
           amount: '−${formatPeso(setAsidesDue)}',
           tone: StatementTone.setAside,
         ),
+        if (reimbursableCardReserve > 0)
+          StatementLine(
+            label: 'Card reimbursables',
+            caption: 'Reserved for unbilled card payback',
+            amount: '−${formatPeso(reimbursableCardReserve)}',
+            tone: StatementTone.setAside,
+          ),
         StatementLine(
           label: 'Budget left',
           caption: 'Still budgeted to spend',
@@ -1459,6 +1468,7 @@ class TreasuryDashboardPresenter extends ChangeNotifier with SafeNotifier {
         toReceive: pendingReceivables,
         upcomingBills: monthUnpaidBills,
         setAsidesDue: budgetedExpensesRemaining,
+        reimbursableCardReserve: reimbursableCardReserve,
         budgetLeft: budgetRemainingNetOfObligations,
         projected: forecastedNetBalance,
       );
@@ -2214,10 +2224,79 @@ class TreasuryDashboardPresenter extends ChangeNotifier with SafeNotifier {
   double get budgetRemainingNetOfObligations =>
       totalBudgetRemaining - _obligationBudgetOverlap;
 
+  /// Unbilled credit-card reimbursable charges reserved so their incoming
+  /// reimbursement receivable (or received cash) does not inflate
+  /// [forecastedNetBalance] before the card statement closes.
+  ///
+  /// Automatically drops to zero once the statement bill covers the charge or
+  /// the card balance is paid down — zero manual set-asides required.
+  double get reimbursableCardReserve {
+    var total = 0.0;
+    for (final a in _accounts) {
+      if (!a.isActive || !a.isLiability || a.isSubLimit) continue;
+      total += _reimbursableCardReserveFor(a);
+    }
+    return total;
+  }
+
+  double _reimbursableCardReserveFor(FinancialAccount card) {
+    final onStatements = _bills
+        .where(
+            (b) => b.billType == BillType.creditCard && b.accountId == card.id)
+        .fold(0.0, (sum, b) => sum + creditStatementRemaining(b));
+    final unbilled = card.currentPayable - onStatements;
+    if (unbilled <= 0) return 0.0;
+
+    final now = _clock();
+    final today = DateTime(now.year, now.month, now.day);
+    CreditCycle? openCycle;
+    if (card.hasBillingCycle) {
+      for (var k = -1; k <= 1; k++) {
+        final c = card.cycleClosingIn(today.year, today.month + k);
+        if (c != null && c.contains(today)) {
+          openCycle = c;
+          break;
+        }
+      }
+    }
+
+    final pendingReceivableIds = {
+      for (final r in _receivables)
+        if (!r.isReceived) r.id,
+    };
+
+    var reimbursableTotal = 0.0;
+    for (final t in _transactions) {
+      if (!t.reimbursable ||
+          t.type != TransactionType.outflow ||
+          t.isInstallment) {
+        continue;
+      }
+      final own = _accounts.where((x) => x.id == t.accountId).firstOrNull;
+      if (own == null || billingAccountOf(own, _accounts).id != card.id) {
+        continue;
+      }
+      final effDate = t.postedDate ?? t.date;
+      final d = DateTime(effDate.year, effDate.month, effDate.day);
+      final inUnbilledWindow = openCycle != null
+          ? !d.isBefore(openCycle.start)
+          : (t.month == _currentMonth ||
+              (t.reimbursementReceivableId != null &&
+                  pendingReceivableIds.contains(t.reimbursementReceivableId)));
+      if (inUnbilledWindow) {
+        reimbursableTotal += t.amount;
+      }
+    }
+
+    if (reimbursableTotal <= 0) return 0.0;
+    return reimbursableTotal < unbilled ? reimbursableTotal : unbilled;
+  }
+
   /// Projected month-end cash: current liquid + incoming receivables, minus
   /// everything still expected to leave this month —
   ///   • unpaid bills (already netted in [endingCash]),
   ///   • budgeted set-asides not yet funded ([budgetedExpensesRemaining]),
+  ///   • unbilled credit-card reimbursable charges ([reimbursableCardReserve]),
   ///   • the remaining monthly category budget you still plan to spend
   ///     ([totalBudgetRemaining]) — which shrinks as actual spending accrues,
   ///   • less [_obligationBudgetOverlap], so a bill or set-aside whose category
@@ -2228,6 +2307,7 @@ class TreasuryDashboardPresenter extends ChangeNotifier with SafeNotifier {
   double get forecastedNetBalance =>
       endingCash -
       budgetedExpensesRemaining -
+      reimbursableCardReserve -
       totalBudgetRemaining +
       _obligationBudgetOverlap;
 
@@ -2413,7 +2493,9 @@ class TreasuryDashboardPresenter extends ChangeNotifier with SafeNotifier {
                 .where((b) =>
                     b.billType == BillType.creditCard && b.accountId == a.id)
                 .fold(0.0, (sum, b) => sum + creditStatementRemaining(b));
-            final unbilled = a.currentPayable - onStatements;
+            final unbilled = a.currentPayable -
+                onStatements -
+                _reimbursableCardReserveFor(a);
             if (unbilled > 0) charges += unbilled;
           }
           for (final plan in plans) {
