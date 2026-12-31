@@ -13,6 +13,18 @@ distributed via `manifest.json`.
 
 ## [Unreleased]
 
+## [1.1.147] - 2026-12-31
+
+### Added
+- add offline Gemma 4 vision for food photos and receipt scanning
+- replace Fast/Think pill with Claude/Gemini-style model switcher and mid-convo guardrails
+- add Cloud vs Offline AI Engine toggle in Settings
+- support Gemma 4 E4B & E2B on-device models with phone-spec recommendations
+
+### Fixed
+- stub supportsVision on MockAiCoachService and check cloud.isAvailable
+- notify AiCoachPresenter after on-device init and refresh notice after download
+
 ## [1.1.146] - 2026-12-31
 
 ### Fixed
@@ -1251,7 +1263,7 @@ distributed via `manifest.json`.
 - narrow on-device step SPN match to documented phone prefix
 - merge on-device step labels so Health Connect relabels don't drop data
 
-[Unreleased]: https://github.com/jojoneku/nudgr-fasting-habit-app/compare/v1.1.146...HEAD
+[Unreleased]: https://github.com/jojoneku/nudgr-fasting-habit-app/compare/v1.1.147...HEAD
 [1.1.0]: https://github.com/jojoneku/nudgr-fasting-habit-app/releases/tag/v1.1.0
 [1.1.1]: https://github.com/jojoneku/nudgr-fasting-habit-app/releases/tag/v1.1.1
 [1.1.2]: https://github.com/jojoneku/nudgr-fasting-habit-app/releases/tag/v1.1.2
@@ -1399,3 +1411,4 @@ distributed via `manifest.json`.
 [1.1.144]: https://github.com/jojoneku/nudgr-fasting-habit-app/releases/tag/v1.1.144
 [1.1.145]: https://github.com/jojoneku/nudgr-fasting-habit-app/releases/tag/v1.1.145
 [1.1.146]: https://github.com/jojoneku/nudgr-fasting-habit-app/releases/tag/v1.1.146
+[1.1.147]: https://github.com/jojoneku/nudgr-fasting-habit-app/releases/tag/v1.1.147
