@@ -1916,6 +1916,14 @@ class AiCoachPresenter extends ChangeNotifier with SafeNotifier {
         spec: spec,
         onProgress: (_) => notifyListeners(),
       );
+      // Clear or refresh any "no offline model downloaded" guardrail banner
+      // once the download finishes.
+      if (_preferOffline && isOfflineModelAvailable) {
+        _modelSwitchNotice = _entryPoint == AiCoachEntryPoint.financeAdvisor
+            ? 'Offline mode (${activeModel.displayName}): read-only answers '
+                'from your snapshot. Ledger edits & deep lookups need Cloud.'
+            : null;
+      }
     } on StateError catch (e) {
       _errorMessage = e.message;
       debugPrint('AiCoachPresenter.downloadModel blocked: $e');
@@ -1925,6 +1933,8 @@ class AiCoachPresenter extends ChangeNotifier with SafeNotifier {
     }
     safeNotify();
   }
+
+  void notifyOnDeviceReady() => safeNotify();
 
   Future<void> deleteOnDeviceModel() async {
     final svc = _onDeviceService;

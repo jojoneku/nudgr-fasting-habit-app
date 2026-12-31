@@ -250,8 +250,9 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         _deepLinkRoute.value = initialLaunch;
       }
       await _foodDb.init(); // copy asset → documents dir if needed
-      await _onDeviceAi.init(); // silently loads Qwen if already installed
+      await _onDeviceAi.init(); // reads device specs & loads installed model
       _nutritionPresenter?.initAi(); // notifies UI when AI state changes
+      _aiCoachPresenter.notifyOnDeviceReady();
       await _insightsPresenter.init(); // load persisted insights/baseline
       unawaited(_insightsPresenter
           .generateDailyBriefIfDue()); // once-per-day, off the build path
