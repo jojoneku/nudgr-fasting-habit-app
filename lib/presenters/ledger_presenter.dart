@@ -3046,7 +3046,7 @@ class LedgerPresenter extends ChangeNotifier with SafeNotifier {
     // vision when offline or when Cloud AI is disabled.
     final cloud = _cloudAi;
     final local = _ai;
-    final cloudReady = cloud != null && cloud.supportsVision;
+    final cloudReady = cloud != null && cloud.isAvailable;
     final localReady = local != null && local.supportsVision;
 
     ReceiptParseResult result;

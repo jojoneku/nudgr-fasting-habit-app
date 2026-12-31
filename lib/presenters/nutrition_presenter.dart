@@ -1509,7 +1509,7 @@ class NutritionPresenter extends ChangeNotifier with SafeNotifier {
       {String? caption}) async {
     if (_isPhotoParsing) return;
     final cloud = _cloudAi;
-    final cloudReady = cloud != null && cloud.supportsVision;
+    final cloudReady = cloud != null && cloud.isAvailable;
     final localReady = _ai.supportsVision;
     if (!cloudReady && !localReady) {
       _photoParseError =
