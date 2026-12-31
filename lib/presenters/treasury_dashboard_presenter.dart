@@ -1416,13 +1416,40 @@ class TreasuryDashboardPresenter extends ChangeNotifier with SafeNotifier {
   double get totalAssets =>
       _assetAccounts.fold(0.0, (sum, a) => sum + a.balance);
 
+  /// Remaining unbilled installment hold on active liability accounts for
+  /// plans bought for someone else ([Installment.isPaidForSomeone]).
+  ///
+  /// These still count against the card's credit limit and [totalLiabilities]
+  /// (you owe the bank), but are offset by the other person's monthly
+  /// repayments, so [netWorth] does not count them as a drag on your own
+  /// wealth.
+  double get paidForOthersInstallments {
+    final paidForPlans = _installmentPlans
+        .where((i) => i.isActive && i.isPaidForSomeone)
+        .toList();
+    if (paidForPlans.isEmpty) return 0.0;
+    final holds = Installment.holdsByAccount(paidForPlans, _transactions);
+    return liabilityAccounts.fold(0.0, (sum, a) {
+      final hold = holds[a.id] ?? 0.0;
+      return sum + math.min(hold, a.unbilledInstallments);
+    });
+  }
+
   double get netWorth =>
       // Subtract only held money embedded in the asset base — i.e. linked
       // custodians whose balance sits inside a counted asset account. Unlinked
       // custodians are excluded from totalAssets entirely, so subtracting them
       // (as the old totalHeldForOthers did) double-counted and understated net
       // worth; their cash correctly nets to zero (not an asset, not subtracted).
-      totalAssets - _heldInAssets - totalLiabilities;
+      //
+      // Add back [paidForOthersInstallments]: pass-through installments bought
+      // for someone else still use your card limit (and stay in
+      // totalLiabilities), but are offset by their repayments so they net to
+      // zero on your personal net worth.
+      totalAssets -
+      _heldInAssets -
+      totalLiabilities +
+      paidForOthersInstallments;
 
   /// Held (custodian) money physically embedded in the [totalAssets] base.
   double get _heldInAssets {
