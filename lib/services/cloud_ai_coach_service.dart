@@ -137,12 +137,10 @@ class CloudAiCoachService
 
   Future<Map<String, dynamic>?> _call(
     String op,
-    Map<String, dynamic> payload, {
-    bool requireOptIn = true,
-  }) async {
-    // Most ops gate on the Cloud AI opt-in; the finance classifier only needs
-    // transport (it's on by default — see [runFinanceClassifierStep]).
-    if (requireOptIn ? !isAvailable : !_hasTransport) return null;
+    Map<String, dynamic> payload,
+  ) async {
+    // Respect the user's Cloud vs On-device (Offline) preference everywhere.
+    if (!isAvailable) return null;
     try {
       final response = await http
           .post(
@@ -197,7 +195,7 @@ class CloudAiCoachService
     List<String> accounts = const [],
     List<String> categories = const [],
   }) async {
-    if (!_hasTransport) return null;
+    if (!isAvailable) return null;
     final trimmed = text.trim();
     if (trimmed.isEmpty) return null;
     try {
@@ -254,7 +252,7 @@ class CloudAiCoachService
     String? caption,
     List<String> categories = const [],
   }) async {
-    if (!_hasTransport || imageBytes.isEmpty) return null;
+    if (!isAvailable || imageBytes.isEmpty) return null;
     try {
       final response = await http
           .post(
@@ -891,7 +889,7 @@ class CloudAiCoachService
     // Receipt scanning is a logging feature (like the finance classifier), so
     // it gates on transport only — no Cloud AI opt-in required. It still needs
     // the endpoint compiled in and a signed-in user.
-    if (!_hasTransport) {
+    if (!isAvailable) {
       return const ReceiptParseResult(ReceiptParseStatus.unavailable);
     }
 
@@ -956,7 +954,7 @@ class CloudAiCoachService
     List<FinanceCategory> categories = const [],
     DateTime? now,
   }) async {
-    if (!_hasTransport) {
+    if (!isAvailable) {
       return const PhotoClassifyResult(PhotoClassifyStatus.unavailable);
     }
     if (images.isEmpty) {
@@ -1110,7 +1108,7 @@ class CloudAiCoachService
     // Bedrock is the default Quick Add classifier regardless of the Cloud AI
     // opt-in toggle, but it still needs the endpoint + a signed-in user. Bail
     // to the next tier (on-device, then the form) when transport is missing.
-    if (!_hasTransport) return null;
+    if (!isAvailable) return null;
 
     // Hard turn budget — mirror the on-device tier so the clarify loop can't
     // burn the daily Bedrock cap.
@@ -1138,8 +1136,7 @@ class CloudAiCoachService
     // Returns null on any transport/Bedrock error → the presenter falls back to
     // the on-device model, then the form. requireOptIn:false → runs without the
     // Cloud AI toggle.
-    final result =
-        await _call('classifyFinance', {'prompt': prompt}, requireOptIn: false);
+    final result = await _call('classifyFinance', {'prompt': prompt});
     final text = result?['text'] as String?;
     if (text == null || text.isEmpty) return null;
 
@@ -1165,7 +1162,7 @@ class CloudAiCoachService
     required String Function(String categoryId) categoryNameFor,
     DateTime? now,
   }) async {
-    if (!_hasTransport) return null;
+    if (!isAvailable) return null;
 
     // Same pool the rest of chat logging uses: sub-accounts (savings pockets)
     // and custodian holdings are not loggable by chat (Plan 026 §4).
@@ -1186,8 +1183,7 @@ class CloudAiCoachService
 
     // requireOptIn:false — logging is the default Quick Add path and does not
     // wait on the Cloud AI toggle, matching runFinanceClassifierStep.
-    final result =
-        await _call('classifyFinance', {'prompt': prompt}, requireOptIn: false);
+    final result = await _call('classifyFinance', {'prompt': prompt});
     final text = result?['text'] as String?;
     if (text == null || text.isEmpty) return null;
 
@@ -1208,7 +1204,7 @@ class CloudAiCoachService
     required List<FinancialAccount> accounts,
     required List<FinanceCategory> categories,
   }) async {
-    if (!_hasTransport) return null;
+    if (!isAvailable) return null;
     final activeAccounts = accounts
         .where((a) => a.isActive && !a.isCustodian)
         .toList(growable: false);

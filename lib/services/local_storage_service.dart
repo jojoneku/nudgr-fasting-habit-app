@@ -2080,6 +2080,22 @@ class LocalStorageService extends StorageService {
   }
 
   @override
+  Future<void> saveOnDeviceModelId(String? modelId) async {
+    final prefs = await SharedPreferences.getInstance();
+    if (modelId == null) {
+      await prefs.remove(StorageService.kOnDeviceModelId);
+    } else {
+      await prefs.setString(StorageService.kOnDeviceModelId, modelId);
+    }
+  }
+
+  @override
+  Future<String?> loadOnDeviceModelId() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getString(StorageService.kOnDeviceModelId);
+  }
+
+  @override
   Future<void> saveAiPromptSkippedAt(int? msSinceEpoch) async {
     final prefs = await SharedPreferences.getInstance();
     if (msSinceEpoch == null) {

@@ -1,5 +1,6 @@
 package com.nudgr.app
 
+import android.app.ActivityManager
 import android.app.NotificationManager
 import android.content.ComponentName
 import android.content.Intent
@@ -8,6 +9,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.StatFs
 import android.provider.Settings
 import android.view.WindowManager
 import com.nudgr.app.widgets.FinanceWidgetStore
@@ -232,6 +234,25 @@ class MainActivity : FlutterFragmentActivity() {
                             }
                             startActivity(intent)
                             result.success(null)
+                        } catch (e: Exception) {
+                            result.error("ERROR", e.message, null)
+                        }
+                    }
+                    "getDeviceSpecs" -> {
+                        try {
+                            val am = getSystemService(ActivityManager::class.java)
+                            val memInfo = ActivityManager.MemoryInfo()
+                            am?.getMemoryInfo(memInfo)
+                            val totalRamMb = (memInfo.totalMem / (1024L * 1024L)).toInt()
+                            val stat = StatFs(filesDir.path)
+                            val availableStorageMb =
+                                (stat.availableBytes / (1024L * 1024L)).toInt()
+                            result.success(
+                                mapOf(
+                                    "totalRamMb" to totalRamMb,
+                                    "availableStorageMb" to availableStorageMb,
+                                ),
+                            )
                         } catch (e: Exception) {
                             result.error("ERROR", e.message, null)
                         }

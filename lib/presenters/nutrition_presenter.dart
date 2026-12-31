@@ -20,9 +20,11 @@ import '../models/food_search_candidate.dart';
 import '../models/food_template.dart';
 import '../models/meal_slot.dart';
 import '../models/nutrition_goals.dart';
+import '../models/on_device_model_spec.dart';
 import '../models/tdee_profile.dart';
 import '../services/ai_coach_service.dart';
 import '../services/cloud_ai_coach_service.dart';
+import '../services/on_device_ai_coach_service.dart';
 import '../services/food_db_service.dart';
 import '../services/food_photo_store.dart';
 import '../services/image_compressor.dart';
@@ -573,7 +575,13 @@ class NutritionPresenter extends ChangeNotifier with SafeNotifier {
   }
 
   int get aiDownloadProgress => _ai.downloadProgress ?? 0;
-  String get aiSizeLabel => '~586 MB';
+  String get aiSizeLabel {
+    final ai = _ai;
+    return ai is OnDeviceAiCoachService
+        ? ai.activeSpec.sizeLabel
+        : OnDeviceModelSpec.gemma4E2b.sizeLabel;
+  }
+
   AiMealEstimate? get lastEstimate => _lastEstimate;
   String? get aiEstimateError => _aiEstimateError;
 

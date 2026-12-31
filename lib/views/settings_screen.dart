@@ -27,6 +27,7 @@ import 'settings/notification_settings_sheet.dart';
 import 'settings/restore_backup_sheet.dart';
 import 'stats_view.dart';
 import 'widgets/chat_markdown.dart';
+import 'widgets/on_device_model_picker.dart';
 import 'widgets/system/system.dart';
 
 class SettingsScreen extends StatelessWidget {
@@ -483,47 +484,91 @@ class SettingsScreen extends StatelessWidget {
 
   AppGroupedListSection _cloudAiSection(BuildContext context) {
     final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    final useCloud = settingsPresenter.useCloudAi;
+    final coach = aiCoachPresenter;
+
     return AppGroupedListSection(
-      title: 'Cloud AI',
-      footer: 'When on, Claude Haiku parses your food log in one call — '
-          'reading the local food DB as context to resolve items '
-          '(including out-of-DB foods with estimated macros). '
-          'Disable to use on-device AI only.',
+      title: 'AI Engine',
+      footer: useCloud
+          ? 'Cloud AI uses Claude via AWS Bedrock when signed in, falling '
+              'back to your downloaded on-device model when offline.'
+          : 'Offline mode keeps chat, meal logging, expense classification, '
+              'and photo/receipt scanning on your device. Nudgy financial '
+              'advisor still requires Cloud AI.',
       children: [
         Padding(
           padding: const EdgeInsets.symmetric(
             horizontal: AppSpacing.md,
-            vertical: AppSpacing.sm + 2,
+            vertical: AppSpacing.sm + 4,
           ),
-          child: Row(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              AppIconBadge(
-                icon: Icons.cloud_outlined,
-                color: settingsPresenter.useCloudAi
-                    ? theme.colorScheme.primary
-                    : null,
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text('Cloud AI Coach', style: theme.textTheme.bodyLarge),
-                    const SizedBox(height: 2),
-                    Text(
-                      'Claude Haiku via AWS Bedrock — '
-                      'primary food parser when signed in.',
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: theme.colorScheme.onSurfaceVariant,
-                      ),
+              Row(
+                children: [
+                  AppIconBadge(
+                    icon: useCloud
+                        ? Icons.cloud_outlined
+                        : Icons.phone_android_outlined,
+                    color: cs.primary,
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          useCloud ? 'Cloud AI' : 'On-device AI (Offline)',
+                          style: theme.textTheme.bodyLarge,
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          useCloud
+                              ? 'AWS Bedrock · fastest & most accurate'
+                              : 'Runs locally on your phone · private & offline',
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: cs.onSurfaceVariant,
+                          ),
+                        ),
+                      ],
                     ),
-                  ],
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              SegmentedButton<bool>(
+                segments: const [
+                  ButtonSegment<bool>(
+                    value: true,
+                    icon: Icon(Icons.cloud_outlined, size: 16),
+                    label: Text('Cloud'),
+                  ),
+                  ButtonSegment<bool>(
+                    value: false,
+                    icon: Icon(Icons.phone_android_outlined, size: 16),
+                    label: Text('Offline'),
+                  ),
+                ],
+                selected: {useCloud},
+                onSelectionChanged: (selection) {
+                  if (selection.isEmpty) return;
+                  settingsPresenter.setUseCloudAi(selection.first);
+                },
+              ),
+              if (coach != null) ...[
+                const SizedBox(height: 14),
+                Divider(
+                  height: 1,
+                  color: cs.outlineVariant.withValues(alpha: 0.4),
                 ),
-              ),
-              Switch(
-                value: settingsPresenter.useCloudAi,
-                onChanged: settingsPresenter.setUseCloudAi,
-              ),
+                const SizedBox(height: 12),
+                ListenableBuilder(
+                  listenable: coach,
+                  builder: (context, _) =>
+                      OnDeviceModelPicker(presenter: coach),
+                ),
+              ],
             ],
           ),
         ),
