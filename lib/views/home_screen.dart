@@ -25,6 +25,7 @@ import '../services/backup_service.dart';
 import '../services/capture_bridge_service.dart';
 import '../services/food_db_service.dart';
 import '../services/health_service.dart';
+import '../services/ai_coach_service.dart';
 import '../services/cloud_ai_coach_service.dart';
 import '../services/on_device_ai_coach_service.dart';
 import '../services/local_storage_service.dart';
@@ -202,6 +203,11 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       toolExecutor: _treasury.financeActions,
       telemetry: _cloudAi,
     );
+    _aiCoachPresenter.setTier(
+      widget.settingsPresenter.useCloudAi
+          ? AiCoachTier.cloud
+          : AiCoachTier.onDevice,
+    );
     _authPresenter = AuthPresenter(
       _authService,
       onFirstSignIn: (userId) => _initSync(userId),
@@ -316,7 +322,11 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   }
 
   void _onSettingsChanged() {
-    _cloudAi.enabled = widget.settingsPresenter.useCloudAi;
+    final useCloud = widget.settingsPresenter.useCloudAi;
+    _cloudAi.enabled = useCloud;
+    _aiCoachPresenter.setTier(
+      useCloud ? AiCoachTier.cloud : AiCoachTier.onDevice,
+    );
   }
 
   Future<void> _initSync(String userId) async {
