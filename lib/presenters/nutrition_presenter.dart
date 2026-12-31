@@ -20,9 +20,11 @@ import '../models/food_search_candidate.dart';
 import '../models/food_template.dart';
 import '../models/meal_slot.dart';
 import '../models/nutrition_goals.dart';
+import '../models/on_device_model_spec.dart';
 import '../models/tdee_profile.dart';
 import '../services/ai_coach_service.dart';
 import '../services/cloud_ai_coach_service.dart';
+import '../services/on_device_ai_coach_service.dart';
 import '../services/food_db_service.dart';
 import '../services/food_photo_store.dart';
 import '../services/image_compressor.dart';
@@ -573,7 +575,13 @@ class NutritionPresenter extends ChangeNotifier with SafeNotifier {
   }
 
   int get aiDownloadProgress => _ai.downloadProgress ?? 0;
-  String get aiSizeLabel => '~586 MB';
+  String get aiSizeLabel {
+    final ai = _ai;
+    return ai is OnDeviceAiCoachService
+        ? ai.activeSpec.sizeLabel
+        : OnDeviceModelSpec.gemma4E2b.sizeLabel;
+  }
+
   AiMealEstimate? get lastEstimate => _lastEstimate;
   String? get aiEstimateError => _aiEstimateError;
 
@@ -1501,9 +1509,11 @@ class NutritionPresenter extends ChangeNotifier with SafeNotifier {
       {String? caption}) async {
     if (_isPhotoParsing) return;
     final cloud = _cloudAi;
-    if (cloud == null || !cloud.isAvailable) {
+    final cloudReady = cloud != null && cloud.isAvailable;
+    final localReady = _ai.supportsVision;
+    if (!cloudReady && !localReady) {
       _photoParseError =
-          'Photo logging needs Cloud AI. Enable it in Settings and sign in.';
+          'Photo logging needs Cloud AI or an on-device Gemma 4 model.';
       safeNotify();
       return;
     }
@@ -1517,10 +1527,28 @@ class NutritionPresenter extends ChangeNotifier with SafeNotifier {
       final upload = await _imageCompressor.compressForUpload(imageBytes);
       if (isDisposed) return;
 
-      final result = await cloud
-          .parseFoodFromImage(upload, 'image/jpeg', caption)
-          .timeout(const Duration(seconds: 35));
-      if (isDisposed) return;
+      PhotoParseResult result;
+      if (cloudReady) {
+        result = await cloud
+            .parseFoodFromImage(upload, 'image/jpeg', caption)
+            .timeout(const Duration(seconds: 35));
+        if (isDisposed) return;
+        // Seamless offline fallback: if cloud couldn't be reached and Gemma 4
+        // is ready on-device, parse locally instead of failing.
+        if (localReady &&
+            (result.status == PhotoParseStatus.networkError ||
+                result.status == PhotoParseStatus.unavailable)) {
+          result = await _ai
+              .parseFoodFromImage(upload, 'image/jpeg', caption)
+              .timeout(const Duration(seconds: 60));
+          if (isDisposed) return;
+        }
+      } else {
+        result = await _ai
+            .parseFoodFromImage(upload, 'image/jpeg', caption)
+            .timeout(const Duration(seconds: 60));
+        if (isDisposed) return;
+      }
 
       // Log the real outcome before mapping to a user message — the detail
       // (HTTP code / body snippet / exception) is the only breadcrumb we get

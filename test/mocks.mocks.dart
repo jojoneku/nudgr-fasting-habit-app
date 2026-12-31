@@ -2957,6 +2957,13 @@ class MockAiCoachService extends _i1.Mock implements _i51.AiCoachService {
       ) as bool);
 
   @override
+  bool get supportsVision => (super.noSuchMethod(
+        Invocation.getter(#supportsVision),
+        returnValue: false,
+        returnValueForMissingStub: false,
+      ) as bool);
+
+  @override
   _i51.AiCoachTier get tier => (super.noSuchMethod(
         Invocation.getter(#tier),
         returnValue: _i51.AiCoachTier.onDevice,

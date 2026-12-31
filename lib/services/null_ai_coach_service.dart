@@ -24,6 +24,9 @@ class NullAiCoachService implements AiCoachService {
   bool get isAvailable => false;
 
   @override
+  bool get supportsVision => false;
+
+  @override
   int? get downloadProgress => null;
 
   @override
@@ -156,7 +159,7 @@ class NullAiCoachService implements AiCoachService {
       AiCoachEntryPoint.financeAdvisor =>
         'The financial advisor needs Cloud AI — enable it in Settings.',
       AiCoachEntryPoint.general => 'The AI Coach isn\'t downloaded yet. '
-          'Tap "Download AI Coach" to unlock on-device intelligence (~586 MB).',
+          'Tap "Download AI Coach" to unlock on-device intelligence.',
     };
   }
 }

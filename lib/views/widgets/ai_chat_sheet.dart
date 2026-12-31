@@ -10,12 +10,14 @@ import '../../models/ai_coach_context.dart';
 import '../../presenters/ai_coach_presenter.dart';
 import '../../presenters/ledger_presenter.dart';
 import '../../presenters/voice_input_presenter.dart';
+import '../../services/ai_coach_service.dart';
 import '../../services/clipboard_image_paste.dart';
 import '../../services/speech_input_service.dart';
 import '../app_lock/app_lock_exemption.dart';
 import 'advisor_log_card.dart';
 import 'advisor_memory_sheet.dart';
 import 'chat_markdown.dart';
+import 'on_device_model_picker.dart';
 import 'system/system.dart';
 import 'voice_mic_button.dart';
 
@@ -666,6 +668,17 @@ class _AiChatBodyState extends State<AiChatBody> {
           Divider(
               height: 1, color: Theme.of(context).colorScheme.outlineVariant),
         ],
+        ListenableBuilder(
+          listenable: _presenter,
+          builder: (_, __) {
+            final notice = _presenter.modelSwitchNotice;
+            if (notice == null) return const SizedBox.shrink();
+            return _ModelSwitchNoticeBanner(
+              message: notice,
+              onDismiss: _presenter.dismissModelSwitchNotice,
+            );
+          },
+        ),
         Expanded(
           child: Stack(
             // expand so the chat area keeps the tight full-height constraints
@@ -873,9 +886,11 @@ class _DragHandle extends StatelessWidget {
       );
 }
 
-/// The Think / Fast pill: flips [AiCoachPresenter.toggleThinking], inert while
-/// a reply is streaming. Public so a host that hides the chat's own header
-/// (`AiChatBody.compactHeader`) can put the same control in its header.
+/// Model switcher pill (Claude / Gemini style): displays the active mode
+/// (`Fast`, `Think`, or the active offline model name) and opens a modal
+/// selector sheet. Inert while a reply is streaming or a confirm batch is
+/// awaiting approval. Public so hosts that hide the chat's own header
+/// (`AiChatBody.compactHeader`) can mount the same control in their header.
 class AiThinkingToggle extends StatelessWidget {
   final AiCoachPresenter presenter;
   const AiThinkingToggle({super.key, required this.presenter});
@@ -885,56 +900,340 @@ class AiThinkingToggle extends StatelessWidget {
     final cs = Theme.of(context).colorScheme;
     return ListenableBuilder(
       listenable: presenter,
-      builder: (_, __) => Semantics(
-        button: true,
-        toggled: presenter.isThinkingEnabled,
-        label:
-            presenter.isThinkingEnabled ? 'Thinking mode on' : 'Fast mode on',
-        child: GestureDetector(
-          onTap: presenter.isResponding ? null : presenter.toggleThinking,
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 200),
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-            decoration: BoxDecoration(
-              color: presenter.isThinkingEnabled
-                  ? cs.primary.withValues(alpha: 0.2)
-                  : cs.onSurfaceVariant.withValues(alpha: 0.08),
-              borderRadius: BorderRadius.circular(20),
-              border: Border.all(
-                color: presenter.isThinkingEnabled
-                    ? cs.primary.withValues(alpha: 0.5)
-                    : cs.onSurfaceVariant.withValues(alpha: 0.2),
-                width: 0.5,
-              ),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(
-                  presenter.isThinkingEnabled
-                      ? Icons.psychology_outlined
-                      : Icons.bolt_outlined,
-                  color: presenter.isThinkingEnabled
-                      ? cs.primary
-                      : cs.onSurfaceVariant,
-                  size: 13,
-                ),
-                const SizedBox(width: 4),
-                Text(
-                  presenter.isThinkingEnabled ? 'Think' : 'Fast',
-                  style: TextStyle(
-                    color: presenter.isThinkingEnabled
-                        ? cs.primary
-                        : cs.onSurfaceVariant,
-                    fontSize: 11,
-                    fontWeight: FontWeight.w700,
-                    letterSpacing: 0.5,
+      builder: (_, __) {
+        final isOffline = presenter.isOfflinePreferred;
+        final isThink = !isOffline && presenter.isThinkingEnabled;
+        final canSwitch = presenter.canSwitchModel;
+        final accent = isOffline || isThink;
+        final icon = isOffline
+            ? Icons.phone_android_outlined
+            : (isThink ? Icons.psychology_outlined : Icons.bolt_outlined);
+        final label = presenter.activeModelLabel;
+
+        return Tooltip(
+          message: presenter.modelSwitchBlockedReason ?? 'Switch AI model',
+          child: Semantics(
+            button: true,
+            enabled: canSwitch,
+            label: 'AI model: $label',
+            child: GestureDetector(
+              onTap: canSwitch ? () => _showModelSwitcher(context) : null,
+              child: AnimatedOpacity(
+                duration: const Duration(milliseconds: 180),
+                opacity: canSwitch ? 1.0 : 0.5,
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 200),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                  decoration: BoxDecoration(
+                    color: accent
+                        ? cs.primary.withValues(alpha: 0.16)
+                        : cs.onSurfaceVariant.withValues(alpha: 0.08),
+                    borderRadius: BorderRadius.circular(20),
+                    border: Border.all(
+                      color: accent
+                          ? cs.primary.withValues(alpha: 0.45)
+                          : cs.onSurfaceVariant.withValues(alpha: 0.2),
+                      width: 0.5,
+                    ),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        icon,
+                        color: accent ? cs.primary : cs.onSurfaceVariant,
+                        size: 13,
+                      ),
+                      const SizedBox(width: 4),
+                      ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 96),
+                        child: Text(
+                          label,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: accent ? cs.primary : cs.onSurfaceVariant,
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: 0.3,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 2),
+                      Icon(
+                        Icons.keyboard_arrow_down,
+                        color: accent ? cs.primary : cs.onSurfaceVariant,
+                        size: 14,
+                      ),
+                    ],
                   ),
                 ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  void _showModelSwitcher(BuildContext context) {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (sheetCtx) => _ModelSwitcherSheet(presenter: presenter),
+    );
+  }
+}
+
+class _ModelSwitcherSheet extends StatelessWidget {
+  final AiCoachPresenter presenter;
+  const _ModelSwitcherSheet({required this.presenter});
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    return Container(
+      decoration: BoxDecoration(
+        color: cs.surfaceContainerLow,
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      child: SafeArea(
+        top: false,
+        child: ListenableBuilder(
+          listenable: presenter,
+          builder: (ctx, _) {
+            final isOffline = presenter.isOfflinePreferred;
+            final isThink = !isOffline && presenter.isThinkingEnabled;
+            final isFast = !isOffline && !presenter.isThinkingEnabled;
+            final blocked = presenter.modelSwitchBlockedReason;
+
+            return SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(20, 8, 20, 20),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Center(child: _DragHandle()),
+                  const SizedBox(height: 4),
+                  Text(
+                    'Switch AI Model',
+                    style: theme.textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    'Pick Cloud for full Nudgy tools or Offline for private '
+                    'on-device replies.',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: cs.onSurfaceVariant,
+                    ),
+                  ),
+                  if (blocked != null) ...[
+                    const SizedBox(height: 10),
+                    Text(
+                      blocked,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: cs.error,
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 14),
+                  _SwitcherOptionRow(
+                    icon: Icons.bolt_outlined,
+                    title: 'Cloud · Fast',
+                    subtitle: 'Quick replies & lookups (Claude)',
+                    selected: isFast,
+                    enabled: presenter.canSwitchModel,
+                    onTap: () {
+                      presenter.selectChatModel(
+                        tier: AiCoachTier.cloud,
+                        thinking: false,
+                      );
+                      Navigator.of(ctx).pop();
+                    },
+                  ),
+                  const SizedBox(height: 8),
+                  _SwitcherOptionRow(
+                    icon: Icons.psychology_outlined,
+                    title: 'Cloud · Think',
+                    subtitle: 'Deeper financial reasoning & planning (Claude)',
+                    selected: isThink,
+                    enabled: presenter.canSwitchModel,
+                    onTap: () {
+                      presenter.selectChatModel(
+                        tier: AiCoachTier.cloud,
+                        thinking: true,
+                      );
+                      Navigator.of(ctx).pop();
+                    },
+                  ),
+                  if (!kIsWeb) ...[
+                    const SizedBox(height: 8),
+                    _SwitcherOptionRow(
+                      icon: Icons.phone_android_outlined,
+                      title: 'Offline · ${presenter.activeModel.displayName}',
+                      subtitle: presenter.isOfflineModelAvailable
+                          ? 'Runs on your phone · private · read-only in Nudgy'
+                          : 'Not downloaded yet — pick a model below',
+                      selected: isOffline,
+                      enabled: presenter.canSwitchModel,
+                      onTap: () {
+                        presenter.selectChatModel(
+                          tier: AiCoachTier.onDevice,
+                          thinking: false,
+                        );
+                        if (presenter.isOfflineModelAvailable) {
+                          Navigator.of(ctx).pop();
+                        }
+                      },
+                    ),
+                    const SizedBox(height: 16),
+                    Divider(
+                      height: 1,
+                      color: cs.outlineVariant.withValues(alpha: 0.4),
+                    ),
+                    const SizedBox(height: 12),
+                    Text(
+                      'On-device models',
+                      style: theme.textTheme.labelMedium?.copyWith(
+                        color: cs.onSurfaceVariant,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    OnDeviceModelPicker(presenter: presenter),
+                  ],
+                ],
+              ),
+            );
+          },
+        ),
+      ),
+    );
+  }
+}
+
+class _SwitcherOptionRow extends StatelessWidget {
+  final IconData icon;
+  final String title;
+  final String subtitle;
+  final bool selected;
+  final bool enabled;
+  final VoidCallback onTap;
+
+  const _SwitcherOptionRow({
+    required this.icon,
+    required this.title,
+    required this.subtitle,
+    required this.selected,
+    required this.enabled,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    return Material(
+      color: selected
+          ? cs.primary.withValues(alpha: 0.12)
+          : cs.surfaceContainerHigh,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(12),
+        side: BorderSide(
+          color:
+              selected ? cs.primary : cs.outlineVariant.withValues(alpha: 0.4),
+          width: selected ? 1.5 : 1,
+        ),
+      ),
+      child: InkWell(
+        onTap: enabled ? onTap : null,
+        borderRadius: BorderRadius.circular(12),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 54),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            child: Row(
+              children: [
+                Icon(
+                  icon,
+                  size: 20,
+                  color: selected ? cs.primary : cs.onSurfaceVariant,
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        title,
+                        style: theme.textTheme.bodyMedium?.copyWith(
+                          fontWeight: FontWeight.w600,
+                          color: cs.onSurface,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        subtitle,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: cs.onSurfaceVariant,
+                          fontSize: 11,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                if (selected)
+                  Icon(Icons.check_circle, size: 18, color: cs.primary),
               ],
             ),
           ),
         ),
+      ),
+    );
+  }
+}
+
+class _ModelSwitchNoticeBanner extends StatelessWidget {
+  final String message;
+  final VoidCallback onDismiss;
+  const _ModelSwitchNoticeBanner({
+    required this.message,
+    required this.onDismiss,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    return Container(
+      padding: const EdgeInsets.fromLTRB(14, 6, 4, 6),
+      color: cs.primaryContainer.withValues(alpha: 0.35),
+      child: Row(
+        children: [
+          Icon(Icons.info_outline, size: 15, color: cs.primary),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              message,
+              style: TextStyle(
+                color: cs.onSurface,
+                fontSize: 11,
+                height: 1.35,
+              ),
+            ),
+          ),
+          IconButton(
+            onPressed: onDismiss,
+            icon: const Icon(Icons.close, size: 16),
+            constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
+            padding: EdgeInsets.zero,
+            tooltip: 'Dismiss notice',
+            color: cs.onSurfaceVariant,
+          ),
+        ],
       ),
     );
   }
@@ -2392,13 +2691,13 @@ class _DownloadPrompt extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
-    return Padding(
-      padding: const EdgeInsets.all(32),
+    return SingleChildScrollView(
+      padding: const EdgeInsets.all(24),
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          Icon(Icons.psychology_outlined, color: cs.primary, size: 48),
-          const SizedBox(height: 20),
+          Icon(Icons.psychology_outlined, color: cs.primary, size: 44),
+          const SizedBox(height: 16),
           Text(
             'AI Coach',
             style: TextStyle(
@@ -2417,17 +2716,8 @@ class _DownloadPrompt extends StatelessWidget {
               height: 1.5,
             ),
           ),
-          const SizedBox(height: 6),
-          Text(
-            '~586 MB • One-time download • Private',
-            style: TextStyle(color: cs.onSurfaceVariant, fontSize: 11),
-          ),
-          const SizedBox(height: 28),
-          AppPrimaryButton(
-            label: 'Download AI Coach',
-            onPressed: presenter.downloadModel,
-            height: 48,
-          ),
+          const SizedBox(height: 16),
+          OnDeviceModelPicker(presenter: presenter),
         ],
       ),
     );

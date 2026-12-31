@@ -1043,7 +1043,7 @@ class _FirstRunAiPromptState extends State<_FirstRunAiPrompt> {
           const _AiOptionRow(
             icon: Icons.phone_android_outlined,
             title: 'On-device AI',
-            subtitle: '~586 MB · works offline · private',
+            subtitle: 'Works offline · private · auto-sized for your phone',
           ),
           const SizedBox(height: 9),
           const _AiOptionRow(

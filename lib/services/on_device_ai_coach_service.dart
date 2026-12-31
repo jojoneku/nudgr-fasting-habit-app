@@ -4,6 +4,7 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_gemma/flutter_gemma.dart';
+import 'package:flutter_gemma_litertlm/flutter_gemma_litertlm.dart';
 
 import '../models/ai_chat_message.dart';
 import '../models/ai_coach_context.dart';
@@ -20,33 +21,49 @@ import '../models/photo_classify_result.dart';
 import '../models/food_parse_result.dart';
 import '../models/food_search_candidate.dart';
 import '../models/finance/raw_capture.dart';
+import '../models/on_device_model_spec.dart';
 import '../utils/capture_ai_classifier.dart';
 import '../utils/finance_classifier_parser.dart';
 import '../utils/food_nlp_parser.dart';
 import '../utils/food_unit_converter.dart';
+import '../utils/on_device_vision_parser.dart';
 import 'ai_coach_service.dart';
+import 'device_specs_service.dart';
 import '../utils/finance_entry_extraction.dart';
 
-/// On-device AI Coach powered by Qwen3 0.6B via flutter_gemma.
+/// On-device AI Coach powered by LiteRT-LM via `flutter_gemma` +
+/// `flutter_gemma_litertlm`.
 ///
-/// Model: https://huggingface.co/litert-community/Qwen3-0.6B (~586 MB)
-/// Format: .litertlm (LiteRT-LM engine — Android + iOS)
+/// Supports tiered `.litertlm` models recommended from the device's hardware
+/// specs ([OnDeviceModelSpec.gemma4E4b], [OnDeviceModelSpec.gemma4E2b], and
+/// [OnDeviceModelSpec.qwen3_06b] as the low-RAM fallback).
 ///
 /// Two inference modes:
 ///   - Food parsing  → isThinking: false, low temperature (fast, deterministic JSON)
 ///   - Coaching      → isThinking: true,  higher temperature (full reasoning)
 class OnDeviceAiCoachService implements AiCoachService {
-  static const _modelUrl =
-      'https://huggingface.co/litert-community/Qwen3-0.6B/resolve/main/Qwen3-0.6B.litertlm';
-
   final Future<String?> Function()? tokenProvider;
+  final DeviceSpecsService _deviceSpecsService;
+  final Future<String?> Function()? _loadSavedModelKey;
+  final Future<void> Function(String?)? _saveModelKey;
 
-  OnDeviceAiCoachService({this.tokenProvider});
+  OnDeviceAiCoachService({
+    this.tokenProvider,
+    DeviceSpecsService? deviceSpecsService,
+    Future<String?> Function()? loadSavedModelKey,
+    Future<void> Function(String?)? saveModelKey,
+  })  : _deviceSpecsService = deviceSpecsService ?? DeviceSpecsService(),
+        _loadSavedModelKey = loadSavedModelKey,
+        _saveModelKey = saveModelKey;
 
   InferenceModel? _model;
   bool _isDownloading = false;
   int _downloadProgress = 0;
   bool _deviceIncompatible = false;
+
+  DeviceSpecs _deviceSpecs = const DeviceSpecs();
+  OnDeviceModelSpec _selectedSpec = OnDeviceModelSpec.gemma4E2b;
+  OnDeviceModelSpec? _installedSpec;
 
   // ── LRU caches (in-memory only, reset on app restart) ─────────────────────
   static const _cacheSize = 50;
@@ -63,42 +80,133 @@ class OnDeviceAiCoachService implements AiCoachService {
   @override
   bool get isAvailable => _model != null && !_deviceIncompatible;
 
+  @override
+  bool get supportsVision => isAvailable && activeSpec.supportsVision;
+
   bool get isDeviceIncompatible => _deviceIncompatible;
 
   @override
   int? get downloadProgress => _isDownloading ? _downloadProgress : null;
 
+  /// Hardware specs read from the host device (empty on web / unsupported).
+  DeviceSpecs get deviceSpecs => _deviceSpecs;
+
+  /// Model tier recommended for this device's RAM & free storage.
+  OnDeviceModelSpec get recommendedSpec =>
+      OnDeviceModelSpec.recommend(_deviceSpecs);
+
+  /// Model tier currently selected by the user (or defaulted to recommended).
+  OnDeviceModelSpec get selectedSpec => _selectedSpec;
+
+  /// Model tier currently installed on disk, or null if none is installed.
+  OnDeviceModelSpec? get installedSpec => _installedSpec;
+
+  /// Active model metadata (installed model if present, else selected model).
+  OnDeviceModelSpec get activeSpec => _installedSpec ?? _selectedSpec;
+
+  ModelType get _activeModelType => _modelTypeFor(activeSpec);
+
+  static ModelType _modelTypeFor(OnDeviceModelSpec spec) =>
+      spec.id == OnDeviceModelId.qwen3_06b ? ModelType.qwen : ModelType.gemma4;
+
+  /// Select a model tier to download on the next [downloadModel] call.
+  void selectModel(OnDeviceModelSpec spec) {
+    _selectedSpec = spec;
+  }
+
   // ── Lifecycle ─────────────────────────────────────────────────────────────
 
-  /// Call once at app start — silently loads model if already installed.
+  /// Call once at app start — reads device specs and silently loads any
+  /// already-installed model.
   Future<void> init() async {
-    await FlutterGemma.initialize();
+    _deviceSpecs = await _deviceSpecsService.getSpecs();
+    final savedKey = await _loadSavedModelKey?.call();
+    final savedSpec = OnDeviceModelSpec.fromStorageKey(savedKey);
+    _selectedSpec = savedSpec ?? recommendedSpec;
+
+    await FlutterGemma.initialize(
+      inferenceEngines: [const LiteRtLmEngine()],
+    );
     if (!FlutterGemma.hasActiveModel()) return;
+
+    _installedSpec = savedSpec ?? await _detectInstalledSpec();
+    if (_installedSpec != null) {
+      _selectedSpec = _installedSpec!;
+    }
     await _loadModel();
   }
 
+  Future<OnDeviceModelSpec?> _detectInstalledSpec() async {
+    try {
+      final installedFiles = await FlutterGemma.listInstalledModels();
+      for (final spec in OnDeviceModelSpec.catalog) {
+        if (installedFiles.contains(spec.fileName)) {
+          return spec;
+        }
+      }
+    } catch (e) {
+      debugPrint('OnDeviceAiCoachService: listInstalledModels failed: $e');
+    }
+    // Pre-Gemma-4 installs only ever downloaded Qwen3 0.6B.
+    return OnDeviceModelSpec.qwen3_06b;
+  }
+
   @override
-  Future<void> downloadModel({void Function(int progress)? onProgress}) async {
+  Future<void> downloadModel({
+    OnDeviceModelSpec? spec,
+    void Function(int progress)? onProgress,
+  }) async {
     if (_isDownloading) return;
     _isDownloading = true;
     _downloadProgress = 0;
 
-    try {
-      final token = await tokenProvider?.call();
-      await FlutterGemma.initialize(huggingFaceToken: token);
+    final target = spec ?? _selectedSpec;
+    _selectedSpec = target;
 
-      if (FlutterGemma.hasActiveModel()) {
+    try {
+      // Refresh free storage right before checking headroom.
+      _deviceSpecs = await _deviceSpecsService.getSpecs(forceRefresh: true);
+      if (!OnDeviceModelSpec.hasEnoughStorage(target, _deviceSpecs)) {
+        throw StateError(
+          OnDeviceModelSpec.warningFor(target, _deviceSpecs) ??
+              'Not enough free storage to download ${target.displayName}.',
+        );
+      }
+
+      final token =
+          target.requiresHuggingFaceToken ? await tokenProvider?.call() : null;
+      await FlutterGemma.initialize(
+        huggingFaceToken: token,
+        inferenceEngines: [const LiteRtLmEngine()],
+      );
+
+      if (_installedSpec?.id == target.id && FlutterGemma.hasActiveModel()) {
         await _loadModel();
         return;
       }
 
+      // Remove any previously installed model so switching tiers does not
+      // leave multi-GB orphaned weights on disk.
+      await _uninstallExistingModels(exceptFileName: target.fileName);
+
       await FlutterGemma.installModel(
-        modelType: ModelType.qwen,
-        fileType: ModelFileType.task,
-      ).fromNetwork(_modelUrl, token: token).withProgress((p) {
+        modelType: _modelTypeFor(target),
+        fileType: ModelFileType.litertlm,
+      )
+          .fromNetwork(
+        target.downloadUrl,
+        token: token,
+        foreground: true,
+      )
+          .withProgress((p) {
         _downloadProgress = p;
         onProgress?.call(p);
       }).install();
+
+      _installedSpec = target;
+      _selectedSpec = target;
+      _deviceIncompatible = false;
+      await _saveModelKey?.call(target.storageKey);
 
       await _loadModel();
     } finally {
@@ -106,17 +214,56 @@ class OnDeviceAiCoachService implements AiCoachService {
     }
   }
 
+  /// Uninstall the currently downloaded model to free device storage.
+  Future<void> deleteModel() async {
+    if (_isDownloading) return;
+    await _uninstallExistingModels();
+    _installedSpec = null;
+    await _saveModelKey?.call(null);
+    _deviceSpecs = await _deviceSpecsService.getSpecs(forceRefresh: true);
+  }
+
+  Future<void> _uninstallExistingModels({String? exceptFileName}) async {
+    await _model?.close();
+    _model = null;
+    _normalizeCache.clear();
+    _macroForItemsCache.clear();
+    _financeClassifierCache.clear();
+
+    try {
+      final installedFiles = await FlutterGemma.listInstalledModels();
+      for (final file in installedFiles) {
+        if (exceptFileName != null && file == exceptFileName) continue;
+        try {
+          await FlutterGemma.uninstallModel(file);
+        } catch (e) {
+          debugPrint('OnDeviceAiCoachService: uninstall $file failed: $e');
+        }
+      }
+      if (exceptFileName == null) {
+        await FlutterGemma.clearActiveInferenceIdentity();
+      }
+    } catch (e) {
+      debugPrint('OnDeviceAiCoachService: cleanup failed: $e');
+    }
+  }
+
   Future<void> _loadModel() async {
+    final enableVision = activeSpec.supportsVision;
     try {
       _model = await FlutterGemma.getActiveModel(
         maxTokens: 4096,
         preferredBackend: PreferredBackend.gpu,
+        supportImage: enableVision,
+        maxNumImages: enableVision ? 1 : null,
       );
     } catch (gpuError) {
       try {
         _model = await FlutterGemma.getActiveModel(
           maxTokens: 4096,
           preferredBackend: PreferredBackend.cpu,
+          supportImage: enableVision,
+          maxNumImages: enableVision ? 1 : null,
         );
       } catch (cpuError) {
         final msg = cpuError.toString().toLowerCase();
@@ -171,7 +318,7 @@ class OnDeviceAiCoachService implements AiCoachService {
       temperature: isThinking ? 0.7 : 0.5,
       topK: isThinking ? 40 : 20,
       isThinking: isThinking,
-      modelType: ModelType.qwen,
+      modelType: _activeModelType,
     );
 
     try {
@@ -277,7 +424,7 @@ class OnDeviceAiCoachService implements AiCoachService {
       temperature: 0.1,
       topK: 1,
       isThinking: false, // Fast mode — no reasoning needed for parsing.
-      modelType: ModelType.qwen,
+      modelType: _activeModelType,
     );
 
     try {
@@ -400,7 +547,7 @@ class OnDeviceAiCoachService implements AiCoachService {
         AiCoachEntryPoint.financeAdvisor =>
           'The financial advisor requires Cloud AI, not the on-device model.',
         AiCoachEntryPoint.general =>
-          'AI Coach not downloaded. Tap "Download" to get started (~586 MB).',
+          'AI Coach not downloaded. Tap "Download" to get started (${selectedSpec.sizeLabel}).',
       };
 
   FoodParseResult? _parseFoodResponse(String text, String original) {
@@ -452,24 +599,81 @@ class OnDeviceAiCoachService implements AiCoachService {
     return FoodParseResult(items: items, usedModel: true);
   }
 
-  // ── Parse food from image (Plan 029) ──────────────────────────────────────
-  // No on-device vision model in V1 — photo logging is cloud-only.
+  // ── Parse food & receipt from image (Gemma 4 on-device vision) ───────────
 
   @override
   Future<PhotoParseResult> parseFoodFromImage(
     Uint8List imageBytes,
     String mimeType,
     String? caption,
-  ) async =>
-      const PhotoParseResult(PhotoParseStatus.unavailable);
+  ) async {
+    final model = _model;
+    if (model == null || !activeSpec.supportsVision) {
+      return const PhotoParseResult(PhotoParseStatus.unavailable);
+    }
+    try {
+      final raw = await _runVisionPrompt(
+        model: model,
+        prompt: OnDeviceVisionParser.buildFoodPhotoPrompt(caption),
+        imageBytes: imageBytes,
+      );
+      return OnDeviceVisionParser.parseFoodPhotoResponse(raw);
+    } catch (e) {
+      debugPrint('OnDeviceAiCoachService.parseFoodFromImage failed: $e');
+      return PhotoParseResult(PhotoParseStatus.failed, detail: '$e');
+    }
+  }
 
   @override
   Future<ReceiptParseResult> parseReceiptFromImage(
     Uint8List imageBytes,
     String mimeType,
     String? note,
-  ) async =>
-      const ReceiptParseResult(ReceiptParseStatus.unavailable);
+  ) async {
+    final model = _model;
+    if (model == null || !activeSpec.supportsVision) {
+      return const ReceiptParseResult(ReceiptParseStatus.unavailable);
+    }
+    try {
+      final raw = await _runVisionPrompt(
+        model: model,
+        prompt: OnDeviceVisionParser.buildReceiptPhotoPrompt(note),
+        imageBytes: imageBytes,
+      );
+      return OnDeviceVisionParser.parseReceiptPhotoResponse(raw);
+    } catch (e) {
+      debugPrint('OnDeviceAiCoachService.parseReceiptFromImage failed: $e');
+      return ReceiptParseResult(ReceiptParseStatus.failed, detail: '$e');
+    }
+  }
+
+  Future<String> _runVisionPrompt({
+    required InferenceModel model,
+    required String prompt,
+    required Uint8List imageBytes,
+  }) async {
+    final chat = await model.createChat(
+      temperature: 0.1,
+      topK: 10,
+      isThinking: false,
+      modelType: _activeModelType,
+      supportImage: true,
+    );
+    await chat.addQuery(
+      Message.withImage(
+        text: prompt,
+        imageBytes: imageBytes,
+        isUser: true,
+      ),
+    );
+    final buf = StringBuffer();
+    await for (final response in chat.generateChatResponseAsync()) {
+      if (response is TextResponse) {
+        buf.write(response.token);
+      }
+    }
+    return buf.toString();
+  }
 
   @override
   Future<PhotoClassifyResult> classifyPhoto({
@@ -492,7 +696,7 @@ class OnDeviceAiCoachService implements AiCoachService {
       temperature: 0.1,
       topK: 1,
       isThinking: false,
-      modelType: ModelType.qwen,
+      modelType: _activeModelType,
     );
 
     try {
@@ -592,7 +796,7 @@ class OnDeviceAiCoachService implements AiCoachService {
       temperature: 0.1,
       topK: 1,
       isThinking: false,
-      modelType: ModelType.qwen,
+      modelType: _activeModelType,
     );
 
     try {
@@ -636,7 +840,7 @@ class OnDeviceAiCoachService implements AiCoachService {
       temperature: 0.1,
       topK: 1,
       isThinking: false,
-      modelType: ModelType.qwen,
+      modelType: _activeModelType,
     );
 
     try {
@@ -886,7 +1090,7 @@ class OnDeviceAiCoachService implements AiCoachService {
       temperature: 0.1,
       topK: 1,
       isThinking: false,
-      modelType: ModelType.qwen,
+      modelType: _activeModelType,
     );
 
     try {
@@ -974,7 +1178,7 @@ class OnDeviceAiCoachService implements AiCoachService {
       temperature: 0.1,
       topK: 1,
       isThinking: false,
-      modelType: ModelType.qwen,
+      modelType: _activeModelType,
     );
 
     try {
@@ -1065,7 +1269,7 @@ class OnDeviceAiCoachService implements AiCoachService {
       temperature: 0.1,
       topK: 1,
       isThinking: false,
-      modelType: ModelType.qwen,
+      modelType: _activeModelType,
     );
 
     try {
@@ -1114,7 +1318,7 @@ class OnDeviceAiCoachService implements AiCoachService {
       temperature: 0.1,
       topK: 1,
       isThinking: false,
-      modelType: ModelType.qwen,
+      modelType: _activeModelType,
     );
     try {
       final prompt = buildCaptureDecisionPrompt(
@@ -1183,7 +1387,7 @@ class OnDeviceAiCoachService implements AiCoachService {
       temperature: 0.1,
       topK: 1,
       isThinking: false,
-      modelType: ModelType.qwen,
+      modelType: _activeModelType,
     );
 
     try {

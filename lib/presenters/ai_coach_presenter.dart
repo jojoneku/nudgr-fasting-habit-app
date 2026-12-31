@@ -22,6 +22,7 @@ import '../models/finance/finance_parse_result.dart';
 import '../models/finance/financial_account.dart';
 import '../models/food_db_entry.dart';
 import '../models/food_parse_result.dart';
+import '../models/on_device_model_spec.dart';
 import '../presenters/activity_presenter.dart';
 import '../presenters/budget_presenter.dart';
 import '../presenters/fasting_presenter.dart';
@@ -158,6 +159,8 @@ class AiCoachPresenter extends ChangeNotifier with SafeNotifier {
   final AiCoachService? _cloudFallback;
 
   AiCoachTier _activeTier = AiCoachTier.onDevice;
+  bool _preferOffline = false;
+  String? _modelSwitchNotice;
 
   AiCoachEntryPoint _entryPoint = AiCoachEntryPoint.general;
   final List<AiChatMessage> _messages = [];
@@ -934,39 +937,71 @@ class AiCoachPresenter extends ChangeNotifier with SafeNotifier {
       final buffer = StringBuffer();
 
       if (_entryPoint == AiCoachEntryPoint.financeAdvisor) {
-        // Advisor is cloud-only, uses the stronger-model op, and may run a
-        // tool loop, so it does not share the token-stream path below.
-        final cloud = _advisorService;
-        if (cloud == null) {
-          throw const AiCoachException(
-              'The financial advisor needs Cloud AI. Sign in and enable it in Settings.');
-        }
-        _activeTier = AiCoachTier.cloud;
-        _advisorRunning = true;
-        _stopRequested = false;
-        safeNotify();
-        try {
-          await _runAdvisorTurn(
-            cloud,
-            context,
-            decidedRoute: decidedRoute,
-            turnHints: turnHints,
+        if (_preferOffline) {
+          if (!_service.isAvailable) {
+            throw const AiCoachException(
+                'No on-device model downloaded yet. Pick one in the model '
+                'switcher or switch back to Cloud.');
+          }
+          _activeTier = AiCoachTier.onDevice;
+          final stream = _service.respond(
+            messages: _offlineWindowedTranscript(),
+            context: context,
+            isThinking: false,
           );
-        } finally {
-          _advisorRunning = false;
-          _cancelHop = null;
+          await for (final token in stream) {
+            if (isDisposed) break;
+            buffer.write(token);
+            _updateLastMessage(buffer.toString(), isStreaming: true);
+            safeNotify();
+          }
+          _updateLastMessage(buffer.toString(), isStreaming: false);
+        } else {
+          // Advisor uses the stronger-model op and may run a tool loop, so it
+          // does not share the token-stream path below.
+          final cloud = _advisorService;
+          if (cloud == null) {
+            throw const AiCoachException(
+                'The financial advisor needs Cloud AI. Sign in and enable it in Settings.');
+          }
+          _activeTier = AiCoachTier.cloud;
+          _advisorRunning = true;
+          _stopRequested = false;
+          safeNotify();
+          try {
+            await _runAdvisorTurn(
+              cloud,
+              context,
+              decidedRoute: decidedRoute,
+              turnHints: turnHints,
+            );
+          } finally {
+            _advisorRunning = false;
+            _cancelHop = null;
+          }
         }
       } else {
-        // Prefer the primary (on-device) service; fall back to the cloud tier
-        // for this response when the primary isn't ready but the cloud is.
-        final service = _service.isAvailable
-            ? _service
-            : (_cloudFallback?.isAvailable ?? false)
-                ? _cloudFallback!
-                : _service;
+        // Respect explicit Cloud vs Offline selection; fall back only when the
+        // preferred tier isn't ready (and never fall back to cloud when the
+        // user explicitly selected Offline).
+        final AiCoachService service;
+        if (_preferOffline) {
+          service = _service;
+        } else if (_activeTier == AiCoachTier.cloud &&
+            (_cloudFallback?.isAvailable ?? false)) {
+          service = _cloudFallback!;
+        } else if (_service.isAvailable) {
+          service = _service;
+        } else if (_cloudFallback?.isAvailable ?? false) {
+          service = _cloudFallback!;
+        } else {
+          service = _service;
+        }
         _activeTier = service.tier;
         final stream = service.respond(
-          messages: _requestTranscript(),
+          messages: _preferOffline
+              ? _offlineWindowedTranscript()
+              : _requestTranscript(),
           context: context,
           isThinking: _isThinkingEnabled,
         );
@@ -1826,15 +1861,72 @@ class AiCoachPresenter extends ChangeNotifier with SafeNotifier {
     );
   }
 
+  // ── On-device model catalog & spec-based recommendation ──────────────────
+
+  OnDeviceAiCoachService? get _onDeviceService =>
+      _service is OnDeviceAiCoachService
+          ? _service as OnDeviceAiCoachService
+          : null;
+
+  List<OnDeviceModelSpec> get availableModels => OnDeviceModelSpec.catalog;
+
+  DeviceSpecs get deviceSpecs =>
+      _onDeviceService?.deviceSpecs ?? const DeviceSpecs();
+
+  OnDeviceModelSpec get recommendedModel =>
+      _onDeviceService?.recommendedSpec ?? OnDeviceModelSpec.gemma4E2b;
+
+  OnDeviceModelSpec get selectedModel =>
+      _onDeviceService?.selectedSpec ?? recommendedModel;
+
+  OnDeviceModelSpec? get installedModel => _onDeviceService?.installedSpec;
+
+  OnDeviceModelSpec get activeModel =>
+      _onDeviceService?.activeSpec ?? selectedModel;
+
+  String? modelWarning(OnDeviceModelSpec spec) =>
+      OnDeviceModelSpec.warningFor(spec, deviceSpecs);
+
+  bool canDownloadModel(OnDeviceModelSpec spec) =>
+      OnDeviceModelSpec.hasEnoughStorage(spec, deviceSpecs);
+
+  void selectOnDeviceModel(OnDeviceModelSpec spec) {
+    final svc = _onDeviceService;
+    if (svc == null) return;
+    if (svc.selectedSpec.id == spec.id) return;
+    svc.selectModel(spec);
+    _errorMessage = null;
+    safeNotify();
+  }
+
   // ── Download ──────────────────────────────────────────────────────────────
 
-  Future<void> downloadModel() async {
+  Future<void> downloadModel({OnDeviceModelSpec? spec}) async {
     if (_service is! OnDeviceAiCoachService) {
       _service = OnDeviceAiCoachService();
     }
+    final onDevice = _service as OnDeviceAiCoachService;
+    if (spec != null) {
+      onDevice.selectModel(spec);
+    }
+    _errorMessage = null;
     safeNotify();
     try {
-      await _service.downloadModel(onProgress: (_) => notifyListeners());
+      await onDevice.downloadModel(
+        spec: spec,
+        onProgress: (_) => notifyListeners(),
+      );
+      // Clear or refresh any "no offline model downloaded" guardrail banner
+      // once the download finishes.
+      if (_preferOffline && isOfflineModelAvailable) {
+        _modelSwitchNotice = _entryPoint == AiCoachEntryPoint.financeAdvisor
+            ? 'Offline mode (${activeModel.displayName}): read-only answers '
+                'from your snapshot. Ledger edits & deep lookups need Cloud.'
+            : null;
+      }
+    } on StateError catch (e) {
+      _errorMessage = e.message;
+      debugPrint('AiCoachPresenter.downloadModel blocked: $e');
     } catch (e) {
       _errorMessage = 'Download failed. Check your connection and try again.';
       debugPrint('AiCoachPresenter.downloadModel error: $e');
@@ -1842,11 +1934,126 @@ class AiCoachPresenter extends ChangeNotifier with SafeNotifier {
     safeNotify();
   }
 
-  // ── Tier ─────────────────────────────────────────────────────────────────
+  void notifyOnDeviceReady() => safeNotify();
+
+  Future<void> deleteOnDeviceModel() async {
+    final svc = _onDeviceService;
+    if (svc == null) return;
+    _errorMessage = null;
+    await svc.deleteModel();
+    safeNotify();
+  }
+
+  // ── Tier & in-chat model switcher (with mid-conversation guardrails) ──────
+
+  /// Whether the user can safely switch between Cloud and Offline right now.
+  ///
+  /// Blocked while a reply is streaming or while a Nudgy confirm batch is
+  /// waiting for Approve/Decline (an open batch holds a `tool_use` that must
+  /// receive its `tool_result` on the same conversation).
+  bool get canSwitchModel => !_isResponding && !isAwaitingBatch;
+
+  /// Human-readable reason why switching is temporarily blocked, or null.
+  String? get modelSwitchBlockedReason {
+    if (isAwaitingBatch) {
+      return 'Approve or dismiss the pending changes before switching models.';
+    }
+    if (_isResponding) {
+      return 'Wait for the current reply to finish before switching models.';
+    }
+    return null;
+  }
+
+  /// Whether the user explicitly chose Offline (on-device) mode.
+  bool get isOfflinePreferred => _preferOffline;
+
+  /// Whether Cloud AI is currently reachable & enabled.
+  bool get isCloudAvailable => _cloudFallback?.isAvailable ?? false;
+
+  /// Whether an on-device model is downloaded and ready.
+  bool get isOfflineModelAvailable =>
+      _service is OnDeviceAiCoachService && _service.isAvailable;
+
+  /// Short label for the chat header pill (e.g. "Fast", "Think", "Gemma 4 E4B").
+  String get activeModelLabel {
+    if (_preferOffline) return activeModel.displayName;
+    return _isThinkingEnabled ? 'Think' : 'Fast';
+  }
+
+  /// Ephemeral guardrail notice shown after switching models mid-conversation.
+  String? get modelSwitchNotice => _modelSwitchNotice;
+
+  void dismissModelSwitchNotice() {
+    if (_modelSwitchNotice == null) return;
+    _modelSwitchNotice = null;
+    safeNotify();
+  }
+
+  /// Switch chat model/mode (Cloud Fast, Cloud Think, or Offline on-device).
+  ///
+  /// Returns `false` when blocked by a mid-conversation guardrail (active
+  /// stream or open confirm batch).
+  bool selectChatModel({
+    required AiCoachTier tier,
+    bool? thinking,
+  }) {
+    if (!canSwitchModel) return false;
+
+    final wasOffline = _preferOffline;
+    final hadConversation = _messages.any((m) => m.role == AiChatRole.user);
+
+    _activeTier = tier;
+    _preferOffline = tier == AiCoachTier.onDevice;
+    if (thinking != null) {
+      _isThinkingEnabled = thinking;
+      if (thinking && tier == AiCoachTier.cloud) {
+        _escalateRoute();
+      }
+    }
+    _errorMessage = null;
+
+    if (_preferOffline && !wasOffline) {
+      if (_entryPoint == AiCoachEntryPoint.financeAdvisor) {
+        _modelSwitchNotice = isOfflineModelAvailable
+            ? 'Offline mode (${activeModel.displayName}): read-only answers '
+                'from your snapshot. Ledger edits & deep lookups need Cloud.'
+            : 'No offline model downloaded yet. Pick one in the model switcher '
+                'to chat offline.';
+      } else if (hadConversation) {
+        _modelSwitchNotice =
+            'Switched to Offline (${activeModel.displayName}). Continuing '
+            'with recent messages.';
+      }
+    } else if (!_preferOffline) {
+      _modelSwitchNotice = null;
+    }
+
+    safeNotify();
+    return true;
+  }
+
+  /// Keep only the last 6 non-empty plain-text turns for on-device inference
+  /// (whose context window is 4,096 tokens), stripping tool-only cloud turns.
+  static const int _offlineHistoryTurns = 6;
+
+  List<AiChatMessage> _offlineWindowedTranscript() {
+    final full = _requestTranscript();
+    final plain = [
+      for (final m in full)
+        if (m.text.trim().isNotEmpty) m,
+    ];
+    if (plain.length <= _offlineHistoryTurns) return plain;
+    return plain.sublist(plain.length - _offlineHistoryTurns);
+  }
 
   void setTier(AiCoachTier tier) {
-    if (_activeTier == tier) return;
+    final nextOffline = tier == AiCoachTier.onDevice;
+    if (_activeTier == tier && _preferOffline == nextOffline) return;
     _activeTier = tier;
+    _preferOffline = nextOffline;
+    if (!_preferOffline) {
+      _modelSwitchNotice = null;
+    }
     safeNotify();
   }
 
@@ -1857,6 +2064,7 @@ class AiCoachPresenter extends ChangeNotifier with SafeNotifier {
   void clearHistory() {
     _messages.clear();
     _errorMessage = null;
+    _modelSwitchNotice = null;
     if (_entryPoint == AiCoachEntryPoint.financeAdvisor) {
       _persistAdvisor();
     }

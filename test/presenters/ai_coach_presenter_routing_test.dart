@@ -41,6 +41,9 @@ class _PassthroughCompressor implements ImageCompressor {
 class _ExtractorOnly implements AiCoachService {
   _ExtractorOnly(this.result);
 
+  @override
+  bool get supportsVision => false;
+
   final ExtractionResult? result;
   final List<String> messages = [];
 

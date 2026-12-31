@@ -61,6 +61,9 @@ class _NoOpAiCoach implements AiCoachService {
   AiCoachTier get tier => AiCoachTier.onDevice;
 
   @override
+  bool get supportsVision => false;
+
+  @override
   bool get isAvailable => false;
 
   @override
