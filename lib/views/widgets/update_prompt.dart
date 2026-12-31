@@ -14,6 +14,7 @@ class UpdatePrompt extends StatefulWidget {
 
 class _UpdatePromptState extends State<UpdatePrompt> {
   bool _busy = false;
+  String? _installError;
 
   UpdatePresenter get _presenter => widget.presenter;
 
@@ -35,6 +36,7 @@ class _UpdatePromptState extends State<UpdatePrompt> {
       );
       if (!mounted) return;
       if (ok) {
+        _presenter.dismissUpdate();
         AppToast.success(context, 'Opening download in browser…');
       } else {
         AppToast.error(context, 'Could not open the update link.');
@@ -49,17 +51,30 @@ class _UpdatePromptState extends State<UpdatePrompt> {
 
   Future<void> _onInstallTap() async {
     if (_busy) return;
-    setState(() => _busy = true);
-    AppToast.show(context, 'Opening installer…');
+    setState(() {
+      _busy = true;
+      _installError = null;
+    });
     final error = await _presenter.installUpdate();
     if (!mounted) return;
-    setState(() => _busy = false);
-    if (error != null) {
-      AppToast.error(context, 'Could not open installer: $error');
+    setState(() {
+      _busy = false;
+      _installError = error;
+    });
+    if (error == null) {
+      // Dismiss the overlay banner once handed off to the system installer so
+      // it never sits over bottom toasts or requires manual X dismissal.
+      _presenter.dismissUpdate();
     }
   }
 
   String _subtitle() {
+    if (_busy && _presenter.readyToInstall) {
+      return 'Opening installer…';
+    }
+    if (_installError != null) {
+      return _installError!;
+    }
     final version = _presenter.latestManifest?.version;
     switch (_presenter.state) {
       case UpdateFlowState.downloading:
@@ -79,26 +94,33 @@ class _UpdatePromptState extends State<UpdatePrompt> {
   }
 
   Widget _trailingAction(ThemeData theme) {
+    if (_busy) {
+      return const SizedBox(
+        width: 16,
+        height: 16,
+        child: CircularProgressIndicator(strokeWidth: 2),
+      );
+    }
     switch (_presenter.state) {
       case UpdateFlowState.downloading:
         return const SizedBox(
-          width: 14,
-          height: 14,
+          width: 16,
+          height: 16,
           child: CircularProgressIndicator(strokeWidth: 2),
         );
       case UpdateFlowState.readyToInstall:
         return FilledButton.tonal(
-          onPressed: _busy ? null : _onInstallTap,
+          onPressed: _onInstallTap,
           child: const Text('Install', style: TextStyle(fontSize: 12)),
         );
       case UpdateFlowState.error:
         return FilledButton.tonal(
-          onPressed: _busy ? null : _onDownloadTap,
+          onPressed: _onDownloadTap,
           child: const Text('Retry', style: TextStyle(fontSize: 12)),
         );
       default:
         return FilledButton.tonal(
-          onPressed: _busy ? null : _onDownloadTap,
+          onPressed: _onDownloadTap,
           child: const Text('Update', style: TextStyle(fontSize: 12)),
         );
     }
@@ -167,8 +189,9 @@ class _UpdatePromptState extends State<UpdatePrompt> {
                                   subtitle,
                                   style: TextStyle(
                                     fontSize: 12,
-                                    color: _presenter.state ==
-                                            UpdateFlowState.error
+                                    color: (_presenter.state ==
+                                                UpdateFlowState.error ||
+                                            _installError != null)
                                         ? theme.colorScheme.error
                                         : theme.colorScheme.onSurfaceVariant,
                                   ),
@@ -179,14 +202,14 @@ class _UpdatePromptState extends State<UpdatePrompt> {
                         ),
                         const SizedBox(width: 8),
                         _trailingAction(theme),
-                        const SizedBox(width: 8),
+                        const SizedBox(width: 4),
                         IconButton(
                           icon: const Icon(Icons.close, size: 18),
                           onPressed: _presenter.dismissUpdate,
                           padding: EdgeInsets.zero,
                           constraints: const BoxConstraints(
-                            minWidth: 32,
-                            minHeight: 32,
+                            minWidth: 44,
+                            minHeight: 44,
                           ),
                         ),
                       ],
