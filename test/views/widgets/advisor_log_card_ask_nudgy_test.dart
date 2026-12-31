@@ -22,6 +22,9 @@ class _Extractor implements AiCoachService {
   AiCoachTier get tier => AiCoachTier.cloud;
 
   @override
+  bool get supportsVision => false;
+
+  @override
   bool get isAvailable => true;
 
   @override

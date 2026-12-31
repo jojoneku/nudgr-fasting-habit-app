@@ -63,6 +63,9 @@ abstract class AiCoachService {
   /// Whether this service is ready to respond.
   bool get isAvailable;
 
+  /// Whether this service can currently parse images (food & receipt photos).
+  bool get supportsVision => false;
+
   /// Download progress 0–100. Null if not downloading or not applicable.
   int? get downloadProgress;
 
