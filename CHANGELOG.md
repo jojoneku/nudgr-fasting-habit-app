@@ -13,6 +13,16 @@ distributed via `manifest.json`.
 
 ## [Unreleased]
 
+## [1.1.149] - 2027-01-01
+
+### Added
+- migrate to flutter_edge_ai_litertlm 1.25 for Mali GPU support
+- resumable HTTP Range downloads with pause/resume for on-device models
+
+### Fixed
+- close vision/chat sessions, disable hidden fallback, and fix switch/error UI
+- guard native model loading and avoid Mali OpenCL crash
+
 ## [1.1.148] - 2027-01-01
 
 ### Fixed
@@ -1269,7 +1279,7 @@ distributed via `manifest.json`.
 - narrow on-device step SPN match to documented phone prefix
 - merge on-device step labels so Health Connect relabels don't drop data
 
-[Unreleased]: https://github.com/jojoneku/nudgr-fasting-habit-app/compare/v1.1.148...HEAD
+[Unreleased]: https://github.com/jojoneku/nudgr-fasting-habit-app/compare/v1.1.149...HEAD
 [1.1.0]: https://github.com/jojoneku/nudgr-fasting-habit-app/releases/tag/v1.1.0
 [1.1.1]: https://github.com/jojoneku/nudgr-fasting-habit-app/releases/tag/v1.1.1
 [1.1.2]: https://github.com/jojoneku/nudgr-fasting-habit-app/releases/tag/v1.1.2
@@ -1419,3 +1429,4 @@ distributed via `manifest.json`.
 [1.1.146]: https://github.com/jojoneku/nudgr-fasting-habit-app/releases/tag/v1.1.146
 [1.1.147]: https://github.com/jojoneku/nudgr-fasting-habit-app/releases/tag/v1.1.147
 [1.1.148]: https://github.com/jojoneku/nudgr-fasting-habit-app/releases/tag/v1.1.148
+[1.1.149]: https://github.com/jojoneku/nudgr-fasting-habit-app/releases/tag/v1.1.149
