@@ -29,9 +29,11 @@ class OnDeviceModelPicker extends StatelessWidget {
     final partial = presenter.partialDownloadFor(selected);
     final warning = presenter.modelWarning(selected);
     final canDownload = presenter.canDownloadModel(selected);
-    final isSelectedInstalled = installed?.id == selected.id;
+    final isSelectedInstalled = presenter.isModelInstalled(selected);
+    final isSelectedActive = presenter.isActiveInstalledModel(selected);
     final displayError = presenter.errorMessage ?? presenter.onDeviceLoadError;
     final deviceSummary = presenter.deviceSpecs.summaryLabel;
+    final runtimeStats = presenter.onDeviceRuntimeStatsLabel;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -56,6 +58,47 @@ class OnDeviceModelPicker extends StatelessWidget {
               ),
             ],
           ),
+          if (runtimeStats != null) ...[
+            const SizedBox(height: 4),
+            Row(
+              children: [
+                Icon(
+                  Icons.speed_outlined,
+                  size: 14,
+                  color: cs.primary,
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    'Active: ${activeModelName(presenter)} · $runtimeStats',
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: cs.primary,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ],
+          const SizedBox(height: 10),
+        ] else if (runtimeStats != null) ...[
+          Row(
+            children: [
+              Icon(
+                Icons.speed_outlined,
+                size: 14,
+                color: cs.primary,
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  'Active: ${activeModelName(presenter)} · $runtimeStats',
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: cs.primary,
+                  ),
+                ),
+              ),
+            ],
+          ),
           const SizedBox(height: 10),
         ],
         for (final spec in presenter.availableModels) ...[
@@ -63,7 +106,8 @@ class OnDeviceModelPicker extends StatelessWidget {
             spec: spec,
             isSelected: selected.id == spec.id,
             isRecommended: recommended.id == spec.id,
-            isInstalled: installed?.id == spec.id,
+            isActive: installed?.id == spec.id,
+            isInstalled: presenter.isModelInstalled(spec),
             hasLoadError:
                 installed?.id == spec.id && presenter.onDeviceLoadError != null,
             partialProgress: presenter.partialDownloadFor(spec),
@@ -152,12 +196,30 @@ class OnDeviceModelPicker extends StatelessWidget {
               ),
             ),
           ],
+        ] else if (isSelectedInstalled && !isSelectedActive) ...[
+          const SizedBox(height: 4),
+          AppPrimaryButton(
+            label: 'Use ${selected.displayName}',
+            leading: Icons.check_circle_outline,
+            onPressed: () => presenter.activateOnDeviceModel(selected),
+            height: 46,
+          ),
+          const SizedBox(height: 6),
+          SizedBox(
+            height: 44,
+            child: OutlinedButton.icon(
+              onPressed: () => presenter.deleteOnDeviceModel(selected),
+              icon: const Icon(Icons.delete_outline, size: 18),
+              label: Text(
+                  'Remove ${selected.displayName} (${selected.sizeLabel})'),
+            ),
+          ),
         ] else if (isSelectedInstalled) ...[
           const SizedBox(height: 4),
           SizedBox(
             height: 44,
             child: OutlinedButton.icon(
-              onPressed: presenter.deleteOnDeviceModel,
+              onPressed: () => presenter.deleteOnDeviceModel(selected),
               icon: const Icon(Icons.delete_outline, size: 18),
               label: Text(
                   'Remove ${selected.displayName} (${selected.sizeLabel})'),
@@ -184,9 +246,7 @@ class OnDeviceModelPicker extends StatelessWidget {
         ] else ...[
           const SizedBox(height: 4),
           AppPrimaryButton(
-            label: installed != null
-                ? 'Switch to ${selected.displayName} (${selected.sizeLabel})'
-                : 'Download ${selected.displayName} (${selected.sizeLabel})',
+            label: 'Download ${selected.displayName} (${selected.sizeLabel})',
             leading: Icons.download_outlined,
             onPressed: canDownload ? presenter.downloadModel : null,
             height: 46,
@@ -195,12 +255,16 @@ class OnDeviceModelPicker extends StatelessWidget {
       ],
     );
   }
+
+  static String activeModelName(AiCoachPresenter presenter) =>
+      presenter.activeModel.displayName;
 }
 
 class _ModelOptionTile extends StatelessWidget {
   final OnDeviceModelSpec spec;
   final bool isSelected;
   final bool isRecommended;
+  final bool isActive;
   final bool isInstalled;
   final bool hasLoadError;
   final ModelDownloadProgress? partialProgress;
@@ -211,6 +275,7 @@ class _ModelOptionTile extends StatelessWidget {
     required this.spec,
     required this.isSelected,
     required this.isRecommended,
+    required this.isActive,
     required this.isInstalled,
     this.hasLoadError = false,
     this.partialProgress,
@@ -281,16 +346,22 @@ class _ModelOptionTile extends StatelessWidget {
                               color: cs.primary,
                               variant: AppBadgeVariant.tonal,
                             ),
-                          if (isInstalled && hasLoadError)
+                          if (isActive && hasLoadError)
                             AppBadge(
                               text: 'Load failed',
                               color: cs.error,
                               variant: AppBadgeVariant.tonal,
                             )
+                          else if (isActive)
+                            AppBadge(
+                              text: 'Active',
+                              color: context.appColors.success,
+                              variant: AppBadgeVariant.tonal,
+                            )
                           else if (isInstalled)
                             AppBadge(
-                              text: 'Ready',
-                              color: context.appColors.success,
+                              text: 'Downloaded',
+                              color: cs.primary,
                               variant: AppBadgeVariant.tonal,
                             )
                           else if (partialProgress != null)

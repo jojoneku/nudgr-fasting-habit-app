@@ -1884,6 +1884,15 @@ class AiCoachPresenter extends ChangeNotifier with SafeNotifier {
 
   OnDeviceModelSpec? get installedModel => _onDeviceService?.installedSpec;
 
+  Set<OnDeviceModelId> get installedModels =>
+      _onDeviceService?.installedModelIds ?? const {};
+
+  bool isModelInstalled(OnDeviceModelSpec spec) =>
+      _onDeviceService?.isModelInstalled(spec) ?? false;
+
+  bool isActiveInstalledModel(OnDeviceModelSpec spec) =>
+      installedModel?.id == spec.id;
+
   OnDeviceModelSpec get activeModel =>
       _onDeviceService?.activeSpec ?? selectedModel;
 
@@ -1891,6 +1900,8 @@ class AiCoachPresenter extends ChangeNotifier with SafeNotifier {
       _onDeviceService?.liveDownloadProgress;
 
   String? get onDeviceLoadError => _onDeviceService?.loadErrorMessage;
+
+  String? get onDeviceRuntimeStatsLabel => _onDeviceService?.runtimeStatsLabel;
 
   ModelDownloadProgress? partialDownloadFor(OnDeviceModelSpec spec) =>
       _onDeviceService?.partialProgressFor(spec);
@@ -1978,11 +1989,27 @@ class AiCoachPresenter extends ChangeNotifier with SafeNotifier {
 
   void notifyOnDeviceReady() => safeNotify();
 
-  Future<void> deleteOnDeviceModel() async {
+  Future<void> activateOnDeviceModel(OnDeviceModelSpec spec) async {
     final svc = _onDeviceService;
     if (svc == null) return;
     _errorMessage = null;
-    await svc.deleteModel();
+    await svc.activateModel(spec);
+    if (_preferOffline && _entryPoint == AiCoachEntryPoint.financeAdvisor) {
+      _modelSwitchNotice = isOfflineModelAvailable
+          ? 'Offline mode (${activeModel.displayName}): read-only answers '
+              'from your snapshot. Ledger edits & deep lookups need Cloud.'
+          : (onDeviceLoadError ??
+              'No offline model downloaded yet. Pick one in the model '
+                  'switcher to chat offline.');
+    }
+    safeNotify();
+  }
+
+  Future<void> deleteOnDeviceModel([OnDeviceModelSpec? spec]) async {
+    final svc = _onDeviceService;
+    if (svc == null) return;
+    _errorMessage = null;
+    await svc.deleteModel(spec);
     safeNotify();
   }
 
