@@ -42,6 +42,7 @@ import '../services/image_compressor.dart';
 import '../services/message_router.dart';
 import '../services/null_ai_coach_service.dart';
 import '../services/on_device_ai_coach_service.dart';
+import '../services/resumable_model_downloader.dart';
 import '../services/storage_service.dart';
 import '../utils/advisor_chat_search.dart';
 import '../utils/advisor_client_events.dart';
@@ -939,9 +940,11 @@ class AiCoachPresenter extends ChangeNotifier with SafeNotifier {
       if (_entryPoint == AiCoachEntryPoint.financeAdvisor) {
         if (_preferOffline) {
           if (!_service.isAvailable) {
-            throw const AiCoachException(
-                'No on-device model downloaded yet. Pick one in the model '
-                'switcher or switch back to Cloud.');
+            throw AiCoachException(
+              onDeviceLoadError ??
+                  'No on-device model downloaded yet. Pick one in the model '
+                      'switcher or switch back to Cloud.',
+            );
           }
           _activeTier = AiCoachTier.onDevice;
           final stream = _service.respond(
@@ -1884,10 +1887,30 @@ class AiCoachPresenter extends ChangeNotifier with SafeNotifier {
   OnDeviceModelSpec get activeModel =>
       _onDeviceService?.activeSpec ?? selectedModel;
 
-  String? modelWarning(OnDeviceModelSpec spec) =>
-      OnDeviceModelSpec.warningFor(spec, deviceSpecs);
+  ModelDownloadProgress? get liveDownloadProgress =>
+      _onDeviceService?.liveDownloadProgress;
+
+  String? get onDeviceLoadError => _onDeviceService?.loadErrorMessage;
+
+  ModelDownloadProgress? partialDownloadFor(OnDeviceModelSpec spec) =>
+      _onDeviceService?.partialProgressFor(spec);
+
+  String? modelWarning(OnDeviceModelSpec spec) {
+    final free = deviceSpecs.availableStorageMb;
+    final partialMb =
+        (partialDownloadFor(spec)?.downloadedBytes ?? 0) ~/ (1024 * 1024);
+    if (free != null && partialMb > 0) {
+      final adjustedSpecs = DeviceSpecs(
+        totalRamMb: deviceSpecs.totalRamMb,
+        availableStorageMb: free + partialMb,
+      );
+      return OnDeviceModelSpec.warningFor(spec, adjustedSpecs);
+    }
+    return OnDeviceModelSpec.warningFor(spec, deviceSpecs);
+  }
 
   bool canDownloadModel(OnDeviceModelSpec spec) =>
+      _onDeviceService?.hasStorageFor(spec) ??
       OnDeviceModelSpec.hasEnoughStorage(spec, deviceSpecs);
 
   void selectOnDeviceModel(OnDeviceModelSpec spec) {
@@ -1924,6 +1947,12 @@ class AiCoachPresenter extends ChangeNotifier with SafeNotifier {
                 'from your snapshot. Ledger edits & deep lookups need Cloud.'
             : null;
       }
+    } on ModelDownloadPausedException {
+      // Intentional pause: partial bytes stay on disk and UI switches to Resume.
+      _errorMessage = null;
+    } on ModelDownloadException catch (e) {
+      _errorMessage = e.userMessage;
+      debugPrint('AiCoachPresenter.downloadModel failed: $e');
     } on StateError catch (e) {
       _errorMessage = e.message;
       debugPrint('AiCoachPresenter.downloadModel blocked: $e');
@@ -1931,6 +1960,19 @@ class AiCoachPresenter extends ChangeNotifier with SafeNotifier {
       _errorMessage = 'Download failed. Check your connection and try again.';
       debugPrint('AiCoachPresenter.downloadModel error: $e');
     }
+    safeNotify();
+  }
+
+  void pauseModelDownload() {
+    _onDeviceService?.pauseDownload();
+    safeNotify();
+  }
+
+  Future<void> discardPartialDownload(OnDeviceModelSpec spec) async {
+    final svc = _onDeviceService;
+    if (svc == null) return;
+    _errorMessage = null;
+    await svc.discardPartialDownload(spec);
     safeNotify();
   }
 
@@ -2017,8 +2059,9 @@ class AiCoachPresenter extends ChangeNotifier with SafeNotifier {
         _modelSwitchNotice = isOfflineModelAvailable
             ? 'Offline mode (${activeModel.displayName}): read-only answers '
                 'from your snapshot. Ledger edits & deep lookups need Cloud.'
-            : 'No offline model downloaded yet. Pick one in the model switcher '
-                'to chat offline.';
+            : (onDeviceLoadError ??
+                'No offline model downloaded yet. Pick one in the model '
+                    'switcher to chat offline.');
       } else if (hadConversation) {
         _modelSwitchNotice =
             'Switched to Offline (${activeModel.displayName}). Continuing '

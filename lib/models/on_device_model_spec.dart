@@ -13,9 +13,17 @@ class DeviceSpecs {
   /// Available internal storage for model files, in megabytes.
   final int? availableStorageMb;
 
+  /// SoC manufacturer reported by Android 12+ (`Build.SOC_MANUFACTURER`).
+  final String? socManufacturer;
+
+  /// Hardware platform name reported by Android (`Build.HARDWARE`).
+  final String? hardware;
+
   const DeviceSpecs({
     this.totalRamMb,
     this.availableStorageMb,
+    this.socManufacturer,
+    this.hardware,
   });
 
   bool get isKnown => totalRamMb != null || availableStorageMb != null;
