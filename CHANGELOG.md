@@ -13,6 +13,14 @@ distributed via `manifest.json`.
 
 ## [Unreleased]
 
+## [1.1.150] - 2027-01-01
+
+### Added
+- support multiple installed offline models and boost inference TPS
+
+### Fixed
+- resolve legacy model paths safely during multi-model switching
+
 ## [1.1.149] - 2027-01-01
 
 ### Added
@@ -1279,7 +1287,7 @@ distributed via `manifest.json`.
 - narrow on-device step SPN match to documented phone prefix
 - merge on-device step labels so Health Connect relabels don't drop data
 
-[Unreleased]: https://github.com/jojoneku/nudgr-fasting-habit-app/compare/v1.1.149...HEAD
+[Unreleased]: https://github.com/jojoneku/nudgr-fasting-habit-app/compare/v1.1.150...HEAD
 [1.1.0]: https://github.com/jojoneku/nudgr-fasting-habit-app/releases/tag/v1.1.0
 [1.1.1]: https://github.com/jojoneku/nudgr-fasting-habit-app/releases/tag/v1.1.1
 [1.1.2]: https://github.com/jojoneku/nudgr-fasting-habit-app/releases/tag/v1.1.2
@@ -1430,3 +1438,4 @@ distributed via `manifest.json`.
 [1.1.147]: https://github.com/jojoneku/nudgr-fasting-habit-app/releases/tag/v1.1.147
 [1.1.148]: https://github.com/jojoneku/nudgr-fasting-habit-app/releases/tag/v1.1.148
 [1.1.149]: https://github.com/jojoneku/nudgr-fasting-habit-app/releases/tag/v1.1.149
+[1.1.150]: https://github.com/jojoneku/nudgr-fasting-habit-app/releases/tag/v1.1.150
