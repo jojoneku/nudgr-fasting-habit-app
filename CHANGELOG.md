@@ -13,6 +13,12 @@ distributed via `manifest.json`.
 
 ## [Unreleased]
 
+## [1.1.148] - 2027-01-01
+
+### Fixed
+- prevent 0.55px overflow on Filter & sort pill with active count badge
+- declare FOREGROUND_SERVICE_DATA_SYNC on SystemForegroundService for model downloads
+
 ## [1.1.147] - 2026-12-31
 
 ### Added
@@ -1263,7 +1269,7 @@ distributed via `manifest.json`.
 - narrow on-device step SPN match to documented phone prefix
 - merge on-device step labels so Health Connect relabels don't drop data
 
-[Unreleased]: https://github.com/jojoneku/nudgr-fasting-habit-app/compare/v1.1.147...HEAD
+[Unreleased]: https://github.com/jojoneku/nudgr-fasting-habit-app/compare/v1.1.148...HEAD
 [1.1.0]: https://github.com/jojoneku/nudgr-fasting-habit-app/releases/tag/v1.1.0
 [1.1.1]: https://github.com/jojoneku/nudgr-fasting-habit-app/releases/tag/v1.1.1
 [1.1.2]: https://github.com/jojoneku/nudgr-fasting-habit-app/releases/tag/v1.1.2
@@ -1412,3 +1418,4 @@ distributed via `manifest.json`.
 [1.1.145]: https://github.com/jojoneku/nudgr-fasting-habit-app/releases/tag/v1.1.145
 [1.1.146]: https://github.com/jojoneku/nudgr-fasting-habit-app/releases/tag/v1.1.146
 [1.1.147]: https://github.com/jojoneku/nudgr-fasting-habit-app/releases/tag/v1.1.147
+[1.1.148]: https://github.com/jojoneku/nudgr-fasting-habit-app/releases/tag/v1.1.148
