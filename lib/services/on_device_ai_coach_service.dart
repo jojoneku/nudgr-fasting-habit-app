@@ -166,7 +166,7 @@ class OnDeviceAiCoachService implements AiCoachService {
     _selectedSpec = savedSpec ?? recommendedSpec;
 
     await FlutterEdgeAi.initialize(
-      inferenceEngines: [const LiteRtLmEngine()],
+      inferenceEngines: [const LiteRtLmEngine(backendFallback: false)],
     );
     await _refreshPartialDownloads();
     if (!FlutterEdgeAi.hasActiveModel()) return;
@@ -242,7 +242,7 @@ class OnDeviceAiCoachService implements AiCoachService {
           target.requiresHuggingFaceToken ? await tokenProvider?.call() : null;
       await FlutterEdgeAi.initialize(
         huggingFaceToken: token,
-        inferenceEngines: [const LiteRtLmEngine()],
+        inferenceEngines: [const LiteRtLmEngine(backendFallback: false)],
       );
 
       if (_installedSpec?.id == target.id && FlutterEdgeAi.hasActiveModel()) {
@@ -253,6 +253,11 @@ class OnDeviceAiCoachService implements AiCoachService {
       // Remove any previously installed model so switching tiers does not
       // leave multi-GB orphaned weights on disk.
       await _uninstallExistingModels(exceptFileName: target.fileName);
+      if (_installedSpec != null &&
+          _installedSpec!.fileName != target.fileName) {
+        _installedSpec = null;
+        await _saveModelKey?.call(null);
+      }
 
       final localPath = await _downloader.download(
         url: target.downloadUrl,
@@ -449,6 +454,7 @@ class OnDeviceAiCoachService implements AiCoachService {
 
   @override
   void dispose() {
+    unawaited(_model?.close());
     _model = null;
   }
 
@@ -546,7 +552,7 @@ class OnDeviceAiCoachService implements AiCoachService {
       }
     } finally {
       try {
-        await chat.session.close();
+        await chat.close();
       } catch (_) {}
     }
   }
@@ -613,7 +619,7 @@ class OnDeviceAiCoachService implements AiCoachService {
       return quick.isNotEmpty ? quick : null;
     } finally {
       try {
-        await chat.session.close();
+        await chat.close();
       } catch (_) {}
     }
   }
@@ -827,20 +833,29 @@ class OnDeviceAiCoachService implements AiCoachService {
       modelType: _activeModelType,
       supportImage: true,
     );
-    await chat.addQuery(
-      Message.withImage(
-        text: prompt,
-        imageBytes: imageBytes,
-        isUser: true,
-      ),
-    );
-    final buf = StringBuffer();
-    await for (final response in chat.generateChatResponseAsync()) {
-      if (response is TextResponse) {
-        buf.write(response.token);
+    try {
+      await chat.addQuery(
+        Message.withImage(
+          text: prompt,
+          imageBytes: imageBytes,
+          isUser: true,
+        ),
+      );
+      final buf = StringBuffer();
+      await for (final response in chat.generateChatResponseAsync().timeout(
+            const Duration(seconds: 60),
+            onTimeout: (sink) => sink.close(),
+          )) {
+        if (response is TextResponse) {
+          buf.write(response.token);
+        }
       }
+      return buf.toString();
+    } finally {
+      try {
+        await chat.close();
+      } catch (_) {}
     }
-    return buf.toString();
   }
 
   @override
@@ -885,7 +900,7 @@ class OnDeviceAiCoachService implements AiCoachService {
       return null;
     } finally {
       try {
-        await chat.session.close();
+        await chat.close();
       } catch (_) {}
     }
   }
@@ -985,7 +1000,7 @@ class OnDeviceAiCoachService implements AiCoachService {
       return null;
     } finally {
       try {
-        await chat.session.close();
+        await chat.close();
       } catch (_) {}
     }
   }
@@ -1038,7 +1053,7 @@ class OnDeviceAiCoachService implements AiCoachService {
       return null;
     } finally {
       try {
-        await chat.session.close();
+        await chat.close();
       } catch (_) {}
     }
   }
@@ -1284,7 +1299,7 @@ class OnDeviceAiCoachService implements AiCoachService {
       return null;
     } finally {
       try {
-        await chat.session.close();
+        await chat.close();
       } catch (_) {}
     }
   }
@@ -1372,7 +1387,7 @@ class OnDeviceAiCoachService implements AiCoachService {
       return null;
     } finally {
       try {
-        await chat.session.close();
+        await chat.close();
       } catch (_) {}
     }
   }
@@ -1468,7 +1483,7 @@ class OnDeviceAiCoachService implements AiCoachService {
       return null;
     } finally {
       try {
-        await chat.session.close();
+        await chat.close();
       } catch (_) {}
     }
   }
@@ -1510,7 +1525,7 @@ class OnDeviceAiCoachService implements AiCoachService {
       return null;
     } finally {
       try {
-        await chat.session.close();
+        await chat.close();
       } catch (_) {}
     }
   }
@@ -1582,7 +1597,7 @@ class OnDeviceAiCoachService implements AiCoachService {
       return null;
     } finally {
       try {
-        await chat.session.close();
+        await chat.close();
       } catch (_) {}
     }
   }

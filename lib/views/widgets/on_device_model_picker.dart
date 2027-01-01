@@ -64,6 +64,8 @@ class OnDeviceModelPicker extends StatelessWidget {
             isSelected: selected.id == spec.id,
             isRecommended: recommended.id == spec.id,
             isInstalled: installed?.id == spec.id,
+            hasLoadError:
+                installed?.id == spec.id && presenter.onDeviceLoadError != null,
             partialProgress: presenter.partialDownloadFor(spec),
             enabled: !downloading,
             onTap: () => presenter.selectOnDeviceModel(spec),
@@ -200,6 +202,7 @@ class _ModelOptionTile extends StatelessWidget {
   final bool isSelected;
   final bool isRecommended;
   final bool isInstalled;
+  final bool hasLoadError;
   final ModelDownloadProgress? partialProgress;
   final bool enabled;
   final VoidCallback onTap;
@@ -209,6 +212,7 @@ class _ModelOptionTile extends StatelessWidget {
     required this.isSelected,
     required this.isRecommended,
     required this.isInstalled,
+    this.hasLoadError = false,
     this.partialProgress,
     required this.enabled,
     required this.onTap,
@@ -277,7 +281,13 @@ class _ModelOptionTile extends StatelessWidget {
                               color: cs.primary,
                               variant: AppBadgeVariant.tonal,
                             ),
-                          if (isInstalled)
+                          if (isInstalled && hasLoadError)
+                            AppBadge(
+                              text: 'Load failed',
+                              color: cs.error,
+                              variant: AppBadgeVariant.tonal,
+                            )
+                          else if (isInstalled)
                             AppBadge(
                               text: 'Ready',
                               color: context.appColors.success,
