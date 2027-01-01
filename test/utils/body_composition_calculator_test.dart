@@ -22,9 +22,23 @@ void main() {
         neckCm: neck,
       );
 
-  DailyNutritionLog log({required int calories, double protein = 0}) =>
+  final refNow = DateTime(2026, 1, 7);
+
+  String dateStr(int daysAgo) {
+    final d = refNow.subtract(Duration(days: daysAgo));
+    return '${d.year.toString().padLeft(4, '0')}-'
+        '${d.month.toString().padLeft(2, '0')}-'
+        '${d.day.toString().padLeft(2, '0')}';
+  }
+
+  DailyNutritionLog log({
+    required int calories,
+    double protein = 0,
+    double fat = 0,
+    String date = '2026-01-01',
+  }) =>
       DailyNutritionLog(
-        date: '2026-01-01',
+        date: date,
         meals: {
           MealSlot.meal: [
             FoodEntry(
@@ -32,6 +46,7 @@ void main() {
               name: 'Food',
               calories: calories,
               protein: protein,
+              fat: fat,
               loggedAt: DateTime(2026, 1, 1),
             ),
           ],
@@ -115,18 +130,42 @@ void main() {
 
   group('sevenDayAvgCalories', () {
     test('zero when no logged days', () {
-      expect(BodyCompositionCalculator.sevenDayAvgCalories([]), 0);
+      expect(BodyCompositionCalculator.sevenDayAvgCalories([], now: refNow), 0);
       expect(
-          BodyCompositionCalculator.sevenDayAvgCalories([log(calories: 0)]), 0);
+          BodyCompositionCalculator.sevenDayAvgCalories(
+              [log(calories: 0, date: dateStr(1))],
+              now: refNow),
+          0);
     });
 
-    test('averages only days with calories > 0', () {
+    test('averages only days with calories > 0 inside 7-day window', () {
       final history = [
-        log(calories: 2000),
-        log(calories: 0), // excluded
-        log(calories: 2200),
+        log(calories: 2000, date: dateStr(1)),
+        log(calories: 0, date: dateStr(2)), // excluded
+        log(calories: 2200, date: dateStr(3)),
+        log(calories: 5000, date: dateStr(150)), // 5 months old — excluded
       ];
-      expect(BodyCompositionCalculator.sevenDayAvgCalories(history), 2100);
+      expect(
+          BodyCompositionCalculator.sevenDayAvgCalories(history, now: refNow),
+          2100);
+    });
+
+    test('returns 0 when all logs are 5 months old', () {
+      final stale = [
+        log(calories: 1800, protein: 40, fat: 90, date: dateStr(150)),
+        log(calories: 2000, protein: 50, fat: 95, date: dateStr(151)),
+      ];
+      expect(
+          BodyCompositionCalculator.sevenDayAvgCalories(stale, now: refNow), 0);
+      expect(
+          BodyCompositionCalculator.sevenDayAvgFatGrams(stale, now: refNow), 0);
+      expect(BodyCompositionCalculator.loggingConsistency7d(stale, now: refNow),
+          0.0);
+      expect(BodyCompositionCalculator.loggedDaysLast7(stale, now: refNow), 0);
+      expect(
+          BodyCompositionCalculator.daysSinceLastNutritionLog(stale,
+              now: refNow),
+          150);
     });
   });
 
@@ -137,7 +176,19 @@ void main() {
       expect(
         BodyCompositionCalculator.proteinHitRate7d(
           goals: const NutritionGoals(dailyCalories: 2000),
-          history: [log(calories: 2000, protein: 200)],
+          history: [log(calories: 2000, protein: 200, date: dateStr(1))],
+          now: refNow,
+        ),
+        isNull,
+      );
+    });
+
+    test('null when only stale logs exist (> 7 days old)', () {
+      expect(
+        BodyCompositionCalculator.proteinHitRate7d(
+          goals: goals,
+          history: [log(calories: 2000, protein: 20, date: dateStr(150))],
+          now: refNow,
         ),
         isNull,
       );
@@ -145,29 +196,35 @@ void main() {
 
     test('fraction of days meeting the protein goal', () {
       final history = [
-        log(calories: 2000, protein: 160), // hit
-        log(calories: 2000, protein: 100), // miss
-        log(calories: 2000, protein: 150), // hit (==goal)
-        log(calories: 2000, protein: 0), // miss
+        log(calories: 2000, protein: 160, date: dateStr(1)), // hit
+        log(calories: 2000, protein: 100, date: dateStr(2)), // miss
+        log(calories: 2000, protein: 150, date: dateStr(3)), // hit (==goal)
+        log(calories: 2000, protein: 0, date: dateStr(4)), // miss
       ];
       expect(
         BodyCompositionCalculator.proteinHitRate7d(
-            goals: goals, history: history),
+          goals: goals,
+          history: history,
+          now: refNow,
+        ),
         closeTo(0.5, 1e-9),
       );
     });
   });
 
   group('loggingConsistency7d', () {
-    test('fraction of days with any calories', () {
+    test('fraction of last 7 calendar days with calories > 0', () {
       final history = [
-        log(calories: 2000),
-        log(calories: 0),
-        log(calories: 0),
-        log(calories: 1800),
+        log(calories: 2000, date: dateStr(1)),
+        log(calories: 0, date: dateStr(2)),
+        log(calories: 0, date: dateStr(3)),
+        log(calories: 1800, date: dateStr(4)),
+        log(calories: 2200, date: dateStr(12)), // outside 7d window
       ];
-      expect(BodyCompositionCalculator.loggingConsistency7d(history),
-          closeTo(0.5, 1e-9));
+      expect(
+        BodyCompositionCalculator.loggingConsistency7d(history, now: refNow),
+        closeTo(2 / 7, 1e-9),
+      );
     });
   });
 
@@ -190,7 +247,10 @@ void main() {
 
     List<DailyNutritionLog> daysAt(int kcal,
             {int count = 7, double protein = 200}) =>
-        List.generate(count, (_) => log(calories: kcal, protein: protein));
+        List.generate(
+          count,
+          (i) => log(calories: kcal, protein: protein, date: dateStr(i + 1)),
+        );
 
     test('needsMoreData with fewer than 3 logged days', () {
       final status = BodyCompositionCalculator.dashboardStatus(
@@ -199,6 +259,23 @@ void main() {
         goals: standardGoals,
         weightLog: const [],
         measurementLog: const [],
+        now: refNow,
+      );
+      expect(status.label, GoalStatusLabel.needsMoreData);
+    });
+
+    test('needsMoreData when logs are 5 months old', () {
+      final stale = List.generate(
+        7,
+        (i) => log(calories: 2000, protein: 20, date: dateStr(150 + i)),
+      );
+      final status = BodyCompositionCalculator.dashboardStatus(
+        history: stale,
+        profile: cutProfile,
+        goals: standardGoals,
+        weightLog: const [],
+        measurementLog: const [],
+        now: refNow,
       );
       expect(status.label, GoalStatusLabel.needsMoreData);
     });
@@ -210,6 +287,7 @@ void main() {
         goals: standardGoals,
         weightLog: const [],
         measurementLog: const [],
+        now: refNow,
       );
       expect(status.label, GoalStatusLabel.onTrack);
       expect(status.headline, 'Tracking active');
@@ -223,6 +301,7 @@ void main() {
         goals: standardGoals,
         weightLog: const [],
         measurementLog: const [],
+        now: refNow,
       );
       expect(status.label, GoalStatusLabel.tooAggressive);
     });
@@ -235,6 +314,7 @@ void main() {
         goals: standardGoals,
         weightLog: const [],
         measurementLog: const [],
+        now: refNow,
       );
       expect(status.label, GoalStatusLabel.tooHigh);
     });
@@ -247,6 +327,7 @@ void main() {
         goals: standardGoals,
         weightLog: const [],
         measurementLog: const [],
+        now: refNow,
       );
       expect(status.label, GoalStatusLabel.lowProtein);
     });
@@ -259,6 +340,7 @@ void main() {
         goals: standardGoals,
         weightLog: const [],
         measurementLog: const [],
+        now: refNow,
       );
       expect(status.label, GoalStatusLabel.onTrack);
     });
@@ -276,6 +358,7 @@ void main() {
         goals: standardGoals,
         weightLog: weightLog,
         measurementLog: measurementLog,
+        now: refNow,
       );
       expect(status.label, GoalStatusLabel.possibleRecomp);
       expect(status.headline, 'Recomp confirmed');

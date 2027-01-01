@@ -4,6 +4,7 @@ import 'package:intermittent_fasting/presenters/ai_coach_presenter.dart';
 import 'package:intermittent_fasting/presenters/bills_receivables_presenter.dart';
 import 'package:intermittent_fasting/presenters/budget_presenter.dart';
 import 'package:intermittent_fasting/presenters/capture_inbox_presenter.dart';
+import 'package:intermittent_fasting/presenters/financial_analysis_presenter.dart';
 import 'package:intermittent_fasting/presenters/grocery_cart_presenter.dart';
 import 'package:intermittent_fasting/presenters/installment_presenter.dart';
 import 'package:intermittent_fasting/presenters/nutrition_presenter.dart';
@@ -11,6 +12,7 @@ import 'package:intermittent_fasting/presenters/sync_presenter.dart';
 import 'package:intermittent_fasting/presenters/treasury_dashboard_presenter.dart';
 import 'package:intermittent_fasting/presenters/ledger_presenter.dart';
 import 'package:intermittent_fasting/presenters/treasury_history_presenter.dart';
+import 'package:intermittent_fasting/views/analysis/ai_analysis_screen.dart';
 import 'package:intermittent_fasting/views/treasury/bills/bills_receivables_view.dart';
 import 'package:intermittent_fasting/views/treasury/budget/budget_view.dart';
 import 'package:intermittent_fasting/views/treasury/dashboard/goals_savings_screen.dart';
@@ -70,6 +72,9 @@ class TreasuryModuleView extends StatefulWidget {
   /// another way (the web treasury app has its own dock).
   final AiCoachPresenter? aiCoachPresenter;
 
+  /// Grounded Daily / Weekly / Monthly / Quarterly / Yearly AI summaries.
+  final FinancialAnalysisPresenter? financialAnalysisPresenter;
+
   /// Extra tabs appended after the built-in seven. See [TreasuryModuleTab].
   final List<TreasuryModuleTab> extraTabs;
 
@@ -95,6 +100,7 @@ class TreasuryModuleView extends StatefulWidget {
     this.nutritionPresenter,
     this.syncPresenter,
     this.aiCoachPresenter,
+    this.financialAnalysisPresenter,
     this.extraTabs = const [],
     this.initialTabIndex = 0,
     this.onTabChanged,
@@ -222,6 +228,20 @@ class _TreasuryModuleViewState extends State<TreasuryModuleView>
     );
   }
 
+  void _openAiAnalysis(BuildContext context) {
+    final fa = widget.financialAnalysisPresenter;
+    if (fa == null) return;
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => AiAnalysisScreen(
+          presenter: fa,
+          aiCoachPresenter: widget.aiCoachPresenter,
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -245,6 +265,15 @@ class _TreasuryModuleViewState extends State<TreasuryModuleView>
               ),
               centerTitle: true,
               actions: [
+                if (widget.financialAnalysisPresenter != null)
+                  IconButton(
+                    icon: Icon(Icons.insights_rounded,
+                        color: colorScheme.primary),
+                    tooltip: 'AI Analysis',
+                    constraints:
+                        const BoxConstraints(minWidth: 44, minHeight: 44),
+                    onPressed: () => _openAiAnalysis(context),
+                  ),
                 if (onOpenNudgy != null)
                   IconButton(
                     icon: Icon(Icons.auto_awesome, color: colorScheme.primary),
@@ -298,6 +327,10 @@ class _TreasuryModuleViewState extends State<TreasuryModuleView>
               billsPresenter: widget.billsPresenter,
               syncPresenter: widget.syncPresenter,
               onOpenBudget: () => _tabController.animateTo(_budgetTabIndex),
+              financialAnalysisPresenter: widget.financialAnalysisPresenter,
+              onOpenAiAnalysis: widget.financialAnalysisPresenter == null
+                  ? null
+                  : () => _openAiAnalysis(context),
             ),
             LedgerView(
               presenter: widget.ledgerPresenter,

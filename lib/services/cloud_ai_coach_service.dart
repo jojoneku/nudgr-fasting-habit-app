@@ -7,6 +7,7 @@ import 'package:http/http.dart' as http;
 
 import '../models/ai_chat_message.dart';
 import '../models/ai_coach_context.dart';
+import '../models/ai_financial_analysis.dart';
 import '../models/ai_tool.dart';
 import '../models/advisor_event.dart';
 import '../utils/advisor_frame_parser.dart';
@@ -1351,4 +1352,20 @@ class CloudAiCoachService
         if (ctx.nudgyPersona.hasCustomStyle)
           'customPersona': ctx.nudgyPersona.customStyle,
       };
+
+  @override
+  Future<String?> generateFinancialAnalysis({
+    required FinancialPeriodFacts facts,
+  }) async {
+    final result = await _call(
+      'summarizeFinance',
+      {
+        'facts': facts.toCompactPromptJson(),
+        'cadence': facts.cadence.name,
+        'periodKey': facts.periodKey,
+      },
+    );
+    final raw = result?['analysisJson'] as String?;
+    return (raw == null || raw.trim().isEmpty) ? null : raw.trim();
+  }
 }

@@ -4,6 +4,8 @@ import 'services/notification_service.dart';
 import 'views/fasting_app.dart';
 import 'widget_overlay_main.dart';
 
+export 'services/summary_batch_service.dart' show summaryBatchMain;
+
 /// Direct root-library entrypoint for Android's translucent
 /// `WidgetOverlayActivity`. Must be declared directly in `main.dart` (not
 /// re-exported) so Flutter's AOT release runtime resolves it cleanly.

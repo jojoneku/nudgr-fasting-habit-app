@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intermittent_fasting/models/finance/financial_account.dart';
 import 'package:intermittent_fasting/presenters/bills_receivables_presenter.dart';
+import 'package:intermittent_fasting/presenters/financial_analysis_presenter.dart';
 import 'package:intermittent_fasting/presenters/sync_presenter.dart';
 import 'package:intermittent_fasting/presenters/treasury_dashboard_presenter.dart';
 import 'package:intermittent_fasting/utils/finance_format.dart';
@@ -38,12 +39,20 @@ class TreasuryDashboardView extends StatelessWidget {
   /// "Open budget" link. Null hides the link.
   final VoidCallback? onOpenBudget;
 
+  /// Optional AI financial summary presenter for the dashboard teaser card.
+  final FinancialAnalysisPresenter? financialAnalysisPresenter;
+
+  /// Opens the dedicated AI Analysis screen.
+  final VoidCallback? onOpenAiAnalysis;
+
   const TreasuryDashboardView({
     super.key,
     required this.presenter,
     this.billsPresenter,
     this.syncPresenter,
     this.onOpenBudget,
+    this.financialAnalysisPresenter,
+    this.onOpenAiAnalysis,
   });
 
   void _showQuickPay(BuildContext context, FinancialAccount card) {
@@ -107,6 +116,8 @@ class TreasuryDashboardView extends StatelessWidget {
                 ? null
                 : (card) => _showQuickPay(context, card),
             onOpenBudget: onOpenBudget,
+            financialAnalysisPresenter: financialAnalysisPresenter,
+            onOpenAiAnalysis: onOpenAiAnalysis,
           ),
           floatingActionButton: _AddAccountFab(
             onTap: () => _showAccountSheet(context),
@@ -191,6 +202,9 @@ class _DashboardScrollBody extends StatelessWidget {
   /// Null hides the Budget card's "Open budget" link.
   final VoidCallback? onOpenBudget;
 
+  final FinancialAnalysisPresenter? financialAnalysisPresenter;
+  final VoidCallback? onOpenAiAnalysis;
+
   const _DashboardScrollBody({
     required this.presenter,
     required this.onEditAccount,
@@ -199,6 +213,8 @@ class _DashboardScrollBody extends StatelessWidget {
     this.syncPresenter,
     this.onPayCredit,
     this.onOpenBudget,
+    this.financialAnalysisPresenter,
+    this.onOpenAiAnalysis,
   });
 
   @override
@@ -213,6 +229,14 @@ class _DashboardScrollBody extends StatelessWidget {
           NetWorthHero(presenter: presenter),
           const SizedBox(height: 12),
           CashflowStrip(presenter: presenter),
+          if (financialAnalysisPresenter != null &&
+              onOpenAiAnalysis != null) ...[
+            const SizedBox(height: 12),
+            _AiAnalysisTeaserCard(
+              presenter: financialAnalysisPresenter!,
+              onTap: onOpenAiAnalysis!,
+            ),
+          ],
           const SizedBox(height: 16),
           // No active account (every one archived, or none left while bills
           // and budgets remain): an empty card holds the Accounts slot.
@@ -850,6 +874,97 @@ class _HeldFundsCard extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+class _AiAnalysisTeaserCard extends StatelessWidget {
+  const _AiAnalysisTeaserCard({
+    required this.presenter,
+    required this.onTap,
+  });
+
+  final FinancialAnalysisPresenter presenter;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    return ListenableBuilder(
+      listenable: presenter,
+      builder: (context, _) {
+        final top = presenter.hubHeadlineAnalysis;
+        final title = top != null
+            ? 'AI Analysis · ${top.cadence.displayLabel}'
+            : 'AI Analysis';
+        final subtitle = top != null
+            ? top.narrative.headline
+            : 'Daily, weekly, monthly, quarterly & yearly financial reviews';
+        return Material(
+          color: Colors.transparent,
+          child: InkWell(
+            onTap: onTap,
+            borderRadius: BorderRadius.circular(14),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+              constraints: const BoxConstraints(minHeight: 48),
+              decoration: BoxDecoration(
+                color: cs.primary.withValues(alpha: 0.08),
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(
+                  color: cs.primary.withValues(alpha: 0.22),
+                ),
+              ),
+              child: Row(
+                children: [
+                  Icon(Icons.insights_rounded, color: cs.primary, size: 20),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          title,
+                          style: theme.textTheme.labelLarge?.copyWith(
+                            color: cs.primary,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          subtitle,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: cs.onSurfaceVariant,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (presenter.hasUnread) ...[
+                    Container(
+                      width: 8,
+                      height: 8,
+                      decoration: BoxDecoration(
+                        color: cs.primary,
+                        shape: BoxShape.circle,
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                  ],
+                  Icon(
+                    Icons.chevron_right_rounded,
+                    size: 18,
+                    color: cs.onSurfaceVariant,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
     );
   }
 }

@@ -9,6 +9,7 @@ enum SyncDomain {
   activityLog,
   financeRecord,
   advisorState,
+  financialSummary,
 }
 
 class SyncQueueEntry {

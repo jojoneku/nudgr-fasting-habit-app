@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
+import '../../models/ai_financial_analysis.dart';
 import '../../models/notification_preferences.dart';
 import '../../services/notification_service.dart';
 import '../../services/storage_service.dart';
+import '../../services/summary_batch_service.dart';
 
 /// Opens the notification preferences sheet as a modal bottom sheet.
 ///
@@ -46,6 +48,14 @@ class _NotificationSettingsSheetState
   NotificationPreferences _prefs = NotificationPreferences.defaults();
   bool _loading = true;
 
+  // Morning AI Financial Summary batch prefs (stored directly so
+  // settings_screen.dart stays untouched).
+  bool _summaryBatchEnabled = true;
+  TimeOfDay _summaryBatchTime = const TimeOfDay(hour: 5, minute: 0);
+  SummaryEnginePreference _summaryEngine = SummaryEnginePreference.offlineFirst;
+  final SummaryBatchBridge _batchBridge =
+      const MethodChannelSummaryBatchBridge();
+
   /// Android-level state, loaded async. null = still checking.
   bool? _systemBlocked;
   bool? _exactAlarmsOff;
@@ -59,12 +69,51 @@ class _NotificationSettingsSheetState
 
   Future<void> _loadPrefs() async {
     final prefs = await widget.storage.loadNotificationPreferences();
+    final batchEnabled = await widget.storage.loadSummaryBatchEnabled();
+    final batchHour = await widget.storage.loadSummaryBatchHour();
+    final batchMinute = await widget.storage.loadSummaryBatchMinute();
+    final enginePref = await widget.storage.loadSummaryEnginePref();
     if (mounted) {
       setState(() {
         _prefs = prefs;
+        _summaryBatchEnabled = batchEnabled;
+        _summaryBatchTime = TimeOfDay(hour: batchHour, minute: batchMinute);
+        _summaryEngine = SummaryEnginePreference.fromName(enginePref);
         _loading = false;
       });
     }
+  }
+
+  Future<void> _toggleSummaryBatch(bool v) async {
+    setState(() => _summaryBatchEnabled = v);
+    await widget.storage.saveSummaryBatchEnabled(v);
+    if (v) {
+      await _batchBridge.schedule(
+        hour: _summaryBatchTime.hour,
+        minute: _summaryBatchTime.minute,
+      );
+    } else {
+      await _batchBridge.cancel();
+    }
+  }
+
+  Future<void> _pickSummaryBatchTime() async {
+    final picked = await showTimePicker(
+      context: context,
+      initialTime: _summaryBatchTime,
+    );
+    if (picked == null || !mounted) return;
+    setState(() => _summaryBatchTime = picked);
+    await widget.storage.saveSummaryBatchHour(picked.hour);
+    await widget.storage.saveSummaryBatchMinute(picked.minute);
+    if (_summaryBatchEnabled) {
+      await _batchBridge.schedule(hour: picked.hour, minute: picked.minute);
+    }
+  }
+
+  Future<void> _setSummaryEngine(SummaryEnginePreference pref) async {
+    setState(() => _summaryEngine = pref);
+    await widget.storage.saveSummaryEnginePref(pref.name);
   }
 
   Future<void> _loadSystemStatus() async {
@@ -382,6 +431,39 @@ class _NotificationSettingsSheetState
                           onTap: _pickDailyBriefTime,
                           minTileHeight: 48,
                         ),
+                      SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        secondary: const Icon(Icons.insights_outlined),
+                        title: const Text('Morning AI financial brief'),
+                        subtitle: const Text(
+                            'Runs on device while screen is off (defaults to 5:00 AM)'),
+                        value: _summaryBatchEnabled,
+                        onChanged: _toggleSummaryBatch,
+                      ),
+                      if (_summaryBatchEnabled)
+                        ListTile(
+                          contentPadding: const EdgeInsets.only(left: 16),
+                          leading: const Icon(Icons.schedule_outlined),
+                          title: const Text('Analysis time'),
+                          subtitle: Text(_summaryBatchTime.format(context)),
+                          trailing: const Icon(Icons.chevron_right, size: 18),
+                          onTap: _pickSummaryBatchTime,
+                          minTileHeight: 48,
+                        ),
+                      Padding(
+                        padding: const EdgeInsets.only(top: 6, bottom: 4),
+                        child: Wrap(
+                          spacing: 8,
+                          children: [
+                            for (final pref in SummaryEnginePreference.values)
+                              ChoiceChip(
+                                label: Text(pref.label),
+                                selected: _summaryEngine == pref,
+                                onSelected: (_) => _setSummaryEngine(pref),
+                              ),
+                          ],
+                        ),
+                      ),
                       const SizedBox(height: 16),
 
                       // ── Finance ─────────────────────────────────────────────

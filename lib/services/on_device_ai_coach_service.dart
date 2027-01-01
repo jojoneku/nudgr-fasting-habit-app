@@ -8,6 +8,7 @@ import 'package:flutter_edge_ai_litertlm/flutter_edge_ai_litertlm.dart';
 
 import '../models/ai_chat_message.dart';
 import '../models/ai_coach_context.dart';
+import '../models/ai_financial_analysis.dart';
 import '../models/ai_tool.dart';
 import '../models/advisor_event.dart';
 import '../models/advisor_reply.dart';
@@ -25,6 +26,7 @@ import '../models/finance/raw_capture.dart';
 import '../models/on_device_model_spec.dart';
 import '../utils/capture_ai_classifier.dart';
 import '../utils/finance_classifier_parser.dart';
+import '../utils/financial_analysis_prompt.dart';
 import '../utils/food_nlp_parser.dart';
 import '../utils/food_unit_converter.dart';
 import '../utils/on_device_vision_parser.dart';
@@ -2523,4 +2525,51 @@ class OnDeviceAiCoachService implements AiCoachService {
         'You are Nudgy, a practical health, fasting, habits, and personal finance assistant. '
             'Help with fasting, nutrition, movement, and everyday money decisions.',
   };
+
+  // ── Grounded Financial Summary (single-shot, FP16-safe) ───────────────────
+
+  /// Runs a dedicated single-shot session (`enableThinking: false`) inside
+  /// Gemma 4's 2,048-token FP16 GPU ceiling and closes it in `finally` so the
+  /// cached multi-turn chat session (`_activeChat`) is never disturbed.
+  @override
+  Future<String?> generateFinancialAnalysis({
+    required FinancialPeriodFacts facts,
+  }) async {
+    final model = await _ensureModelLoaded(requireVision: false);
+    if (model == null) return null;
+
+    InferenceChat? chat;
+    try {
+      chat = await model.openChat(
+        temperature: 0.2,
+        topK: 16,
+        enableThinking: false,
+        modelType: _activeModelType,
+        systemInstruction: FinancialAnalysisPrompt.systemInstruction,
+        maxOutputTokens: 700,
+      );
+      await chat.addQuery(
+        Message(text: FinancialAnalysisPrompt.userMessage(facts), isUser: true),
+      );
+
+      final buffer = StringBuffer();
+      await for (final token in _filterThinkTokens(
+        chat.generateChatResponseAsync().timeout(
+              const Duration(seconds: 45),
+              onTimeout: (sink) => sink.close(),
+            ),
+      )) {
+        buffer.write(token);
+      }
+      final text = buffer.toString().trim();
+      return text.isEmpty ? null : text;
+    } catch (e) {
+      debugPrint('OnDeviceAiCoachService.generateFinancialAnalysis failed: $e');
+      return null;
+    } finally {
+      try {
+        await chat?.session.close();
+      } catch (_) {}
+    }
+  }
 }

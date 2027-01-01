@@ -3,6 +3,7 @@ import '../models/activity_log.dart';
 import '../models/advisor_conversation.dart';
 import '../models/advisor_profile.dart';
 import '../models/ai_chat_message.dart';
+import '../models/ai_financial_analysis.dart';
 import '../models/daily_nutrition_log.dart';
 import '../models/fasting_log.dart';
 import '../models/food_template.dart';
@@ -408,4 +409,23 @@ abstract class StorageService {
   //  Export / Import ─
   Future<String> exportAllData();
   Future<void> importAllData(String jsonString);
+
+  //  AI Financial Summaries (appended here to avoid conflicts with Hub edits) ─
+  static const String keyFinancialAnalyses = 'ai_financial_analyses';
+  static const String keySummaryEnginePref = 'ai_summary_engine_pref';
+  static const String keySummaryBatchEnabled = 'ai_summary_batch_enabled';
+  static const String keySummaryBatchHour = 'ai_summary_batch_hour';
+  static const String keySummaryBatchMinute = 'ai_summary_batch_minute';
+
+  Future<List<AiFinancialAnalysis>> loadFinancialAnalyses() async => const [];
+  Future<void> saveFinancialAnalyses(
+      List<AiFinancialAnalysis> analyses) async {}
+  Future<String?> loadSummaryEnginePref() async => null;
+  Future<void> saveSummaryEnginePref(String pref) async {}
+  Future<bool> loadSummaryBatchEnabled() async => true;
+  Future<void> saveSummaryBatchEnabled(bool enabled) async {}
+  Future<int> loadSummaryBatchHour() async => 5;
+  Future<void> saveSummaryBatchHour(int hour) async {}
+  Future<int> loadSummaryBatchMinute() async => 0;
+  Future<void> saveSummaryBatchMinute(int minute) async {}
 }

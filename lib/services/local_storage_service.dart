@@ -9,6 +9,7 @@ import '../models/activity_log.dart';
 import '../models/advisor_conversation.dart';
 import '../models/advisor_profile.dart';
 import '../models/ai_chat_message.dart';
+import '../models/ai_financial_analysis.dart';
 import '../models/daily_nutrition_log.dart';
 import '../models/fasting_log.dart';
 import '../models/food_template.dart';
@@ -170,6 +171,7 @@ class LocalStorageService extends StorageService {
     StorageService.keyInsights,
     StorageService.keyInsightCooldowns,
     StorageService.keyLastDailyBriefDate,
+    StorageService.keyFinancialAnalyses,
   ];
 
   /// Removes all `u/$userId/` prefixed prefs keys and resets the user
@@ -2209,5 +2211,116 @@ class LocalStorageService extends StorageService {
       debugPrint('LocalStorageService: Import failed: $e');
       throw Exception('Invalid data format');
     }
+  }
+
+  // ── AI Financial Summaries (bounded per cadence, synced lazily) ────────────
+
+  static const Map<SummaryCadence, int> _kMaxAnalysesPerCadence = {
+    SummaryCadence.daily: 30,
+    SummaryCadence.weekly: 16,
+    SummaryCadence.monthly: 12,
+    SummaryCadence.quarterly: 8,
+    SummaryCadence.yearly: 3,
+  };
+
+  @override
+  Future<List<AiFinancialAnalysis>> loadFinancialAnalyses() async {
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getString(_k(StorageService.keyFinancialAnalyses));
+    if (raw == null || raw.isEmpty) return const [];
+    try {
+      final list = jsonDecode(raw) as List<dynamic>;
+      final out = <AiFinancialAnalysis>[];
+      for (final item in list) {
+        if (item is Map<String, dynamic>) {
+          out.add(AiFinancialAnalysis.fromJson(item));
+        }
+      }
+      out.sort((a, b) => b.generatedAt.compareTo(a.generatedAt));
+      return out;
+    } catch (e) {
+      debugPrint('LocalStorageService: Error loading financial analyses: $e');
+      return const [];
+    }
+  }
+
+  @override
+  Future<void> saveFinancialAnalyses(
+    List<AiFinancialAnalysis> analyses,
+  ) async {
+    final prefs = await SharedPreferences.getInstance();
+    final pruned = _pruneFinancialAnalyses(analyses);
+    await prefs.setString(
+      _k(StorageService.keyFinancialAnalyses),
+      jsonEncode([for (final a in pruned) a.toJson()]),
+    );
+    _markDirty(SyncDomain.financialSummary, 'default');
+  }
+
+  List<AiFinancialAnalysis> _pruneFinancialAnalyses(
+    List<AiFinancialAnalysis> input,
+  ) {
+    final byKey = <String, AiFinancialAnalysis>{};
+    for (final a in input) {
+      byKey[a.storageKey] = a;
+    }
+    final result = <AiFinancialAnalysis>[];
+    for (final cadence in SummaryCadence.values) {
+      final group = byKey.values.where((a) => a.cadence == cadence).toList()
+        ..sort((a, b) => b.periodKey.compareTo(a.periodKey));
+      final cap = _kMaxAnalysesPerCadence[cadence] ?? 12;
+      result.addAll(group.take(cap));
+    }
+    result.sort((a, b) => b.generatedAt.compareTo(a.generatedAt));
+    return result;
+  }
+
+  @override
+  Future<String?> loadSummaryEnginePref() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getString(StorageService.keySummaryEnginePref);
+  }
+
+  @override
+  Future<void> saveSummaryEnginePref(String pref) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(StorageService.keySummaryEnginePref, pref);
+  }
+
+  @override
+  Future<bool> loadSummaryBatchEnabled() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getBool(StorageService.keySummaryBatchEnabled) ?? true;
+  }
+
+  @override
+  Future<void> saveSummaryBatchEnabled(bool enabled) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(StorageService.keySummaryBatchEnabled, enabled);
+  }
+
+  @override
+  Future<int> loadSummaryBatchHour() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getInt(StorageService.keySummaryBatchHour) ?? 5;
+  }
+
+  @override
+  Future<void> saveSummaryBatchHour(int hour) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setInt(StorageService.keySummaryBatchHour, hour.clamp(0, 23));
+  }
+
+  @override
+  Future<int> loadSummaryBatchMinute() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getInt(StorageService.keySummaryBatchMinute) ?? 0;
+  }
+
+  @override
+  Future<void> saveSummaryBatchMinute(int minute) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setInt(
+        StorageService.keySummaryBatchMinute, minute.clamp(0, 59));
   }
 }

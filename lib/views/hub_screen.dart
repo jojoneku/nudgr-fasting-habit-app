@@ -16,6 +16,7 @@ import '../presenters/auth_presenter.dart';
 import '../presenters/bills_receivables_presenter.dart';
 import '../presenters/budget_presenter.dart';
 import '../presenters/fasting_presenter.dart';
+import '../presenters/financial_analysis_presenter.dart';
 import '../presenters/capture_inbox_presenter.dart';
 import '../presenters/grocery_cart_presenter.dart';
 import '../presenters/hub_presenter.dart';
@@ -85,6 +86,7 @@ class HubScreen extends StatefulWidget {
     this.activityPresenter,
     this.aiCoachPresenter,
     this.insightsPresenter,
+    this.financialAnalysisPresenter,
     this.treasuryPresenter,
     this.ledgerPresenter,
     this.billsPresenter,
@@ -113,6 +115,7 @@ class HubScreen extends StatefulWidget {
   final ActivityPresenter? activityPresenter;
   final AiCoachPresenter? aiCoachPresenter;
   final InsightsPresenter? insightsPresenter;
+  final FinancialAnalysisPresenter? financialAnalysisPresenter;
   final TreasuryDashboardPresenter? treasuryPresenter;
   final LedgerPresenter? ledgerPresenter;
   final BillsReceivablesPresenter? billsPresenter;
@@ -445,6 +448,8 @@ class _HubScreenState extends State<HubScreen> {
                         insights: widget.insightsPresenter,
                         nutrition: widget.nutritionPresenter,
                         treasury: widget.treasuryPresenter,
+                        financialAnalysis: widget.financialAnalysisPresenter,
+                        aiCoach: widget.aiCoachPresenter,
                       ),
                     ),
                     const SizedBox(height: AppSpacing.md),
@@ -902,6 +907,7 @@ class _HubScreenState extends State<HubScreen> {
           nutritionPresenter: widget.nutritionPresenter,
           syncPresenter: widget.syncPresenter,
           aiCoachPresenter: widget.aiCoachPresenter,
+          financialAnalysisPresenter: widget.financialAnalysisPresenter,
           initialTabIndex: initialTabIndex,
         ),
       ),

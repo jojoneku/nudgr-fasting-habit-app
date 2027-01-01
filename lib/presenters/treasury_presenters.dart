@@ -2,6 +2,7 @@ import 'package:intermittent_fasting/presenters/bills_receivables_presenter.dart
 import 'package:intermittent_fasting/presenters/budget_presenter.dart';
 import 'package:intermittent_fasting/presenters/capture_inbox_presenter.dart';
 import 'package:intermittent_fasting/presenters/finance_actions_executor.dart';
+import 'package:intermittent_fasting/presenters/financial_analysis_presenter.dart';
 import 'package:intermittent_fasting/presenters/finance_view_reader.dart';
 import 'package:intermittent_fasting/presenters/grocery_cart_presenter.dart';
 import 'package:intermittent_fasting/presenters/installment_presenter.dart';
@@ -17,6 +18,7 @@ import 'package:intermittent_fasting/services/finance_personal_dictionary.dart';
 import 'package:intermittent_fasting/services/notification_service.dart';
 import 'package:intermittent_fasting/services/on_device_ai_coach_service.dart';
 import 'package:intermittent_fasting/services/storage_service.dart';
+import 'package:intermittent_fasting/services/summary_batch_service.dart';
 
 /// The Treasury presenter graph, assembled and wired in one place.
 ///
@@ -82,6 +84,10 @@ class TreasuryPresenters {
   /// and building it by hand in each shell is how mobile and web drift apart.
   final FinanceActionsExecutor financeActions;
 
+  /// Grounded Daily / Weekly / Monthly / Quarterly / Yearly financial summaries.
+  /// Subscribes to [ledger], [budget], and [bills] directly.
+  final FinancialAnalysisPresenter financialAnalysis;
+
   TreasuryPresenters._({
     required this.monthScope,
     required this.ledger,
@@ -93,6 +99,7 @@ class TreasuryPresenters {
     required this.groceryCart,
     required this.captureInbox,
     required this.financeActions,
+    required this.financialAnalysis,
   });
 
   /// Builds the graph.
@@ -113,6 +120,7 @@ class TreasuryPresenters {
     NotificationService? notifications,
     TreasuryMonthScope? monthScope,
     CaptureBridgeService? captureBridge,
+    SummaryBatchBridge? summaryBatchBridge,
   }) {
     final scope = monthScope ?? TreasuryMonthScope();
 
@@ -207,6 +215,16 @@ class TreasuryPresenters {
               : null,
     );
 
+    final financialAnalysis = FinancialAnalysisPresenter(
+      storage: storage,
+      ledger: ledger,
+      budget: budget,
+      bills: bills,
+      onDeviceAi: ai,
+      cloudAi: cloudAi,
+      batchBridge: summaryBatchBridge,
+    );
+
     return TreasuryPresenters._(
       monthScope: scope,
       ledger: ledger,
@@ -217,6 +235,7 @@ class TreasuryPresenters {
       installments: installments,
       groceryCart: groceryCart,
       captureInbox: captureInbox,
+      financialAnalysis: financialAnalysis,
       financeActions: FinanceActionsExecutor(
         bills: bills,
         budget: budget,
@@ -251,10 +270,12 @@ class TreasuryPresenters {
         installments.load(),
         groceryCart.load(),
         captureInbox.load(),
+        financialAnalysis.load(),
       ];
 
   void dispose() {
     // Dependants first, so nothing notifies into a disposed listener.
+    financialAnalysis.dispose();
     captureInbox.dispose();
     groceryCart.dispose();
     installments.dispose();

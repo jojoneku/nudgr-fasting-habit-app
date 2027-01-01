@@ -19,6 +19,7 @@ import '../models/quest_achievement.dart';
 import '../models/advisor_conversation.dart';
 import '../models/advisor_profile.dart';
 import '../models/ai_chat_message.dart';
+import '../models/ai_financial_analysis.dart';
 import '../models/tdee_profile.dart';
 import '../models/user_stats.dart';
 import '../models/weight_entry.dart';
@@ -746,6 +747,7 @@ class SyncService {
       SyncDomain.activityLog => await _pushActivityLog(entry.key, entry),
       SyncDomain.financeRecord => await _pushFinanceRecord(entry.key, entry),
       SyncDomain.advisorState => await _pushAdvisorState(entry),
+      SyncDomain.financialSummary => await _pushFinancialSummaries(entry),
     };
   }
 
@@ -1324,6 +1326,7 @@ class SyncService {
       await pull('activityLogs', _pullActivityLogs);
       await pull('financeRecords', _pullFinanceRecords);
       await pull('advisorState', _pullAdvisorState);
+      await pull('financialSummary', _pullFinancialSummaries);
 
       _lastPullErrors = List.unmodifiable(errors);
       if (errors.length == attempted) {
@@ -1532,6 +1535,109 @@ class SyncService {
     _adoptRemote(SyncDomain.advisorState, 'default', remoteTime);
     debugPrint(
         'SyncService: advisorState — applied remote (remote=$remoteTime)');
+  }
+
+  // Tolerant until docs/supabase_migration_059_ai_financial_summaries.sql is
+  // applied on the project: missing-table errors are logged and skipped cleanly.
+  Future<_PushOutcome> _pushFinancialSummaries(SyncQueueEntry entry) async {
+    try {
+      final analyses = await _storage.loadFinancialAnalyses();
+      if (analyses.isEmpty) return _PushOutcome.skipped;
+      String dateOnly(DateTime d) => '${d.year.toString().padLeft(4, '0')}-'
+          '${d.month.toString().padLeft(2, '0')}-'
+          '${d.day.toString().padLeft(2, '0')}';
+      final rows = [
+        for (final a in analyses)
+          {
+            'user_id': _userId,
+            'cadence': a.cadence.name,
+            'period_key': a.periodKey,
+            'schema_version': a.schemaVersion,
+            'period_start': dateOnly(a.facts.periodStart),
+            'period_end': dateOnly(a.facts.periodEnd),
+            'facts_json': a.facts.toJson(),
+            'analysis_json': a.narrative.toJson(),
+            'source': a.source.name,
+            'model_id': a.modelId,
+            'generated_at': a.generatedAt.toUtc().toIso8601String(),
+            'read_at': a.readAt?.toUtc().toIso8601String(),
+            'updated_at': DateTime.now().toUtc().toIso8601String(),
+          },
+      ];
+      await _supabase
+          .from('ai_financial_summaries')
+          .upsert(rows, onConflict: 'user_id,cadence,period_key');
+      _noteWritten(entry, DateTime.now().toUtc());
+      return _PushOutcome.pushed;
+    } catch (e) {
+      debugPrint(
+          'SyncService: financialSummary push skipped (table missing or error): $e');
+      return _PushOutcome.skipped;
+    }
+  }
+
+  Future<void> _pullFinancialSummaries() async {
+    try {
+      final rows = await _supabase
+          .from('ai_financial_summaries')
+          .select(
+            'cadence,period_key,schema_version,facts_json,analysis_json,'
+            'source,model_id,generated_at,read_at,updated_at',
+          )
+          .eq('user_id', _userId)
+          .order('generated_at', ascending: false)
+          .limit(80);
+      if (rows.isEmpty) return;
+
+      final local = await _storage.loadFinancialAnalyses();
+      final merged = <String, AiFinancialAnalysis>{
+        for (final a in local) a.storageKey: a,
+      };
+      var changed = false;
+      for (final r in rows) {
+        try {
+          final cadence = SummaryCadence.tryParse(r['cadence'] as String?);
+          final periodKey = r['period_key'] as String?;
+          if (cadence == null || periodKey == null || periodKey.isEmpty) {
+            continue;
+          }
+          final remote = AiFinancialAnalysis(
+            schemaVersion: (r['schema_version'] as num?)?.toInt() ?? 1,
+            cadence: cadence,
+            periodKey: periodKey,
+            generatedAt: DateTime.parse(r['generated_at'] as String),
+            readAt: r['read_at'] is String
+                ? DateTime.tryParse(r['read_at'] as String)
+                : null,
+            source: AnalysisSource.fromName(r['source'] as String?),
+            modelId: r['model_id'] as String?,
+            facts: FinancialPeriodFacts.fromJson(
+              Map<String, dynamic>.from(r['facts_json'] as Map),
+            ),
+            narrative: AiFinancialNarrative.fromJson(
+              Map<String, dynamic>.from(r['analysis_json'] as Map),
+            ),
+          );
+          final existing = merged[remote.storageKey];
+          if (existing == null ||
+              remote.generatedAt.isAfter(existing.generatedAt) ||
+              (existing.readAt == null && remote.readAt != null)) {
+            merged[remote.storageKey] = remote;
+            changed = true;
+          }
+        } catch (e) {
+          _lastSkippedRecords.add('ai_financial_summaries: $e');
+        }
+      }
+      if (!changed) return;
+      await _storage.applyRemote(() async {
+        await _storage.saveFinancialAnalyses(merged.values.toList());
+      });
+      _appliedRemoteThisPull = true;
+    } catch (e) {
+      debugPrint(
+          'SyncService: financialSummary pull skipped (table missing or error): $e');
+    }
   }
 
   Future<void> _pullFastingState() async {

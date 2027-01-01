@@ -238,6 +238,23 @@
             android:foregroundServiceType="dataSync"
             tools:node="merge" />
 
+        <!-- Morning financial summary batch scheduler (05:00 local, screen off). -->
+        <receiver
+            android:name=".SummaryBatchAlarmReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.nudgr.app.ACTION_RUN_SUMMARY_BATCH" />
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.QUICKBOOT_POWERON" />
+                <action android:name="com.htc.intent.action.QUICKBOOT_POWERON" />
+            </intent-filter>
+        </receiver>
+        <service
+            android:name=".SummaryBatchService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+
         <!-- Don't delete the meta-data below.
              This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->
         <meta-data
