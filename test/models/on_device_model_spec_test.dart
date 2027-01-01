@@ -119,4 +119,18 @@ void main() {
       expect(OnDeviceModelSpec.fromStorageKey('unknown'), isNull);
     });
   });
+
+  group('DeviceSpecs hardware diagnostics', () {
+    test('stores optional socManufacturer and hardware cleanly', () {
+      const specs = DeviceSpecs(
+        totalRamMb: 7800,
+        availableStorageMb: 20000,
+        socManufacturer: 'Mediatek',
+        hardware: 'mt6789',
+      );
+      expect(specs.socManufacturer, 'Mediatek');
+      expect(specs.hardware, 'mt6789');
+      expect(specs.isKnown, isTrue);
+    });
+  });
 }

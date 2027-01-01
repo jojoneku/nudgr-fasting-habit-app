@@ -5,6 +5,7 @@ import '../models/ai_coach_context.dart';
 import '../models/insight.dart';
 import '../models/insight_snapshot.dart';
 import '../services/ai_coach_service.dart';
+import '../services/on_device_ai_coach_service.dart';
 import '../services/storage_service.dart';
 import '../utils/insight_snapshot_builder.dart';
 import '../utils/insight_triggers.dart';
@@ -442,8 +443,14 @@ class InsightsPresenter extends ChangeNotifier with SafeNotifier {
     Set<String> changedSections = const {},
     String? directive,
   }) async {
+    final cloud = _cloudAi;
     final onDevice = _onDeviceAi;
-    if (onDevice != null && onDevice.isAvailable) {
+    final onDeviceReady = onDevice != null &&
+        onDevice.isAvailable &&
+        (onDevice is! OnDeviceAiCoachService ||
+            onDevice.isModelLoaded ||
+            !(cloud?.isAvailable ?? false));
+    if (onDeviceReady) {
       final text = await _collect(
           onDevice, instruction, snapshot, changedSections, directive);
       if (text != null && text.isNotEmpty) {
@@ -451,7 +458,6 @@ class InsightsPresenter extends ChangeNotifier with SafeNotifier {
       }
     }
 
-    final cloud = _cloudAi;
     if (cloud != null &&
         cloud.isAvailable &&
         _cloudCallsToday(_clock()) < _kMaxCloudCallsPerDay) {

@@ -85,10 +85,10 @@ packages:
     dependency: transitive
     description:
       name: background_downloader
-      sha256: "7c5c1d65a9778282229bfc90f41536074bd4921c775608b260a5b6bf129513e3"
+      sha256: "1e34af925059cc2a3135c57bd1d894f661ccf2084dac10cb353138f8ea09aa10"
       url: "https://pub.dev"
     source: hosted
-    version: "9.6.6"
+    version: "9.8.1"
   boolean_selector:
     dependency: transitive
     description:
@@ -273,6 +273,14 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "1.0.8"
+  cupertino_ui:
+    dependency: transitive
+    description:
+      name: cupertino_ui
+      sha256: "97e193a476a8aae209594f9378dfffe4912ab9a4fe9616a8caacdcb788a8133f"
+      url: "https://pub.dev"
+    source: hosted
+    version: "1.1.8"
   dart_jsonwebtoken:
     dependency: transitive
     description:
@@ -459,22 +467,22 @@ packages:
     description: flutter
     source: sdk
     version: "0.0.0"
-  flutter_gemma:
+  flutter_edge_ai:
     dependency: "direct main"
     description:
-      name: flutter_gemma
-      sha256: "71c96fc592b1ee785c17195ee8f9227383300c9c74ffaa9c5af41dd893530f7e"
+      name: flutter_edge_ai
+      sha256: "30c46d2c221f275b177381e77e6f048d0edbfd55cdba5346e0f33ffc5e58efb6"
       url: "https://pub.dev"
     source: hosted
-    version: "1.11.4"
-  flutter_gemma_litertlm:
+    version: "2.9.6"
+  flutter_edge_ai_litertlm:
     dependency: "direct main"
     description:
-      name: flutter_gemma_litertlm
-      sha256: "3692ac897ebc0508eff3a11f4589935548d73e8f4464d6963a1518caf565590b"
+      name: flutter_edge_ai_litertlm
+      sha256: b9c2ff9e71f331e4331c89fe9ee2a1d33f7279c952dfad33a755aee1b16809d5
       url: "https://pub.dev"
     source: hosted
-    version: "1.8.6"
+    version: "1.25.2"
   flutter_image_compress:
     dependency: "direct main"
     description:
@@ -563,6 +571,11 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "8.0.0"
+  flutter_localizations:
+    dependency: transitive
+    description: flutter
+    source: sdk
+    version: "0.0.0"
   flutter_native_splash:
     dependency: "direct dev"
     description:
@@ -883,10 +896,10 @@ packages:
     dependency: "direct main"
     description:
       name: intl
-      sha256: d6f56758b7d3014a48af9701c085700aac781a92a87a62b1333b46d8879661cf
+      sha256: "1ca20c894b1717686a2319b8548763d812bc0aabdac580420a44c5178c57a867"
       url: "https://pub.dev"
     source: hosted
-    version: "0.19.0"
+    version: "0.20.3"
   io:
     dependency: transitive
     description:
@@ -967,6 +980,14 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "3.0.0"
+  litertlm_dart:
+    dependency: transitive
+    description:
+      name: litertlm_dart
+      sha256: "887f24cb9c81311ec6030add053f89199b8fc891397cce47ff37414c7226057d"
+      url: "https://pub.dev"
+    source: hosted
+    version: "0.21.0+3"
   local_auth:
     dependency: "direct main"
     description:
@@ -1031,6 +1052,14 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "0.13.0"
+  material_ui:
+    dependency: transitive
+    description:
+      name: material_ui
+      sha256: "78e38fa3f51c5210da9f4880a5ced6104286d03bec9852bc36339f204e80c626"
+      url: "https://pub.dev"
+    source: hosted
+    version: "1.14.0"
   meta:
     dependency: transitive
     description:
@@ -1520,10 +1549,10 @@ packages:
     dependency: "direct main"
     description:
       name: table_calendar
-      sha256: b2896b7c86adf3a4d9c911d860120fe3dbe03c85db43b22fd61f14ee78cdbb63
+      sha256: c46a7b6e853154bde099cc6b9d151268a721b16c24e6cacc5c9ee8dfe6a55243
       url: "https://pub.dev"
     source: hosted
-    version: "3.1.3"
+    version: "3.3.0"
   term_glyph:
     dependency: transitive
     description:
