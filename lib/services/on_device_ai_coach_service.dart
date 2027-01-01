@@ -305,7 +305,7 @@ class OnDeviceAiCoachService implements AiCoachService {
     }
   }
 
-  Future<void> _registerInstalledSpec(OnDeviceModelSpec spec) async {
+  Future<bool> _registerInstalledSpec(OnDeviceModelSpec spec) async {
     try {
       final localPath = await _downloader.getCompletedFilePath(spec.fileName);
       if (localPath != null) {
@@ -316,10 +316,12 @@ class OnDeviceAiCoachService implements AiCoachService {
       } else {
         await FlutterEdgeAi.activateModel(spec.fileName);
       }
+      return true;
     } catch (e) {
       debugPrint(
         'OnDeviceAiCoachService: register/activate ${spec.fileName} failed: $e',
       );
+      return false;
     }
   }
 
@@ -333,7 +335,13 @@ class OnDeviceAiCoachService implements AiCoachService {
     _loadErrorMessage = null;
     _deviceIncompatible = false;
 
-    await _registerInstalledSpec(spec);
+    final ok = await _registerInstalledSpec(spec);
+    if (!ok) {
+      _loadErrorMessage =
+          'Could not switch to ${spec.displayName}. Try removing and re-downloading it.';
+      return;
+    }
+
     _installedSpec = spec;
     _selectedSpec = spec;
     await _saveModelKey?.call(spec.storageKey);
