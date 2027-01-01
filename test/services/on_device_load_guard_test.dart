@@ -1,6 +1,8 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:intermittent_fasting/services/on_device_load_guard.dart';
 import 'package:intermittent_fasting/services/on_device_load_guard_io.dart';
 
 void main() {
@@ -81,6 +83,26 @@ void main() {
 
     final state = await guard.reconcile('gemma-4-E4B-it.litertlm');
     expect(state.inProgressBackend, isNull);
+    expect(state.gpuCrashed, isFalse);
+    expect(state.cpuCrashed, isFalse);
+  });
+
+  test('reconcile resets stale crash flags when engineVersion changes',
+      () async {
+    final modelsDir = Directory('${tempDir.path}/on_device_models')
+      ..createSync(recursive: true);
+    File('${modelsDir.path}/.load_guard.json').writeAsStringSync(
+      jsonEncode({
+        'modelFile': 'gemma-4-E4B-it.litertlm',
+        'engineVersion': 'litertlm-0.15.0',
+        'inProgressBackend': null,
+        'gpuCrashed': true,
+        'cpuCrashed': false,
+      }),
+    );
+
+    final state = await guard.reconcile('gemma-4-E4B-it.litertlm');
+    expect(state.engineVersion, OnDeviceLoadGuardState.currentEngineVersion);
     expect(state.gpuCrashed, isFalse);
     expect(state.cpuCrashed, isFalse);
   });

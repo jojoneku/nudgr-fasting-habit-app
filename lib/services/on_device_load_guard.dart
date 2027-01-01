@@ -8,26 +8,36 @@ import 'on_device_load_guard_stub.dart'
 /// detect a crash and fall back from GPU to CPU (or disable loading cleanly
 /// instead of trapping the user in a startup crash loop).
 class OnDeviceLoadGuardState {
+  /// Identifier for the bundled LiteRT-LM native runtime.
+  ///
+  /// Bump whenever the runtime ships GPU/driver fixes so devices that crashed
+  /// on an older runtime automatically retry GPU after upgrading.
+  static const String currentEngineVersion = 'litertlm-0.21.0';
+
   final String? modelFile;
+  final String? engineVersion;
   final String? inProgressBackend;
   final bool gpuCrashed;
   final bool cpuCrashed;
 
   const OnDeviceLoadGuardState({
     this.modelFile,
+    this.engineVersion,
     this.inProgressBackend,
     this.gpuCrashed = false,
     this.cpuCrashed = false,
   });
 
   const OnDeviceLoadGuardState.clean([this.modelFile])
-      : inProgressBackend = null,
+      : engineVersion = currentEngineVersion,
+        inProgressBackend = null,
         gpuCrashed = false,
         cpuCrashed = false;
 
   factory OnDeviceLoadGuardState.fromJson(Map<String, dynamic> json) =>
       OnDeviceLoadGuardState(
         modelFile: json['modelFile'] as String?,
+        engineVersion: json['engineVersion'] as String?,
         inProgressBackend: json['inProgressBackend'] as String?,
         gpuCrashed: json['gpuCrashed'] == true,
         cpuCrashed: json['cpuCrashed'] == true,
@@ -35,6 +45,7 @@ class OnDeviceLoadGuardState {
 
   Map<String, dynamic> toJson() => {
         'modelFile': modelFile,
+        'engineVersion': engineVersion,
         'inProgressBackend': inProgressBackend,
         'gpuCrashed': gpuCrashed,
         'cpuCrashed': cpuCrashed,

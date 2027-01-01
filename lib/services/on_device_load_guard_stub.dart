@@ -4,19 +4,22 @@ import 'on_device_load_guard.dart';
 class StubOnDeviceLoadGuard implements OnDeviceLoadGuard {
   OnDeviceLoadGuardState _state = const OnDeviceLoadGuardState.clean();
 
+  bool _matches(String modelFile) =>
+      _state.modelFile == modelFile &&
+      _state.engineVersion == OnDeviceLoadGuardState.currentEngineVersion;
+
   @override
   Future<OnDeviceLoadGuardState> reconcile(String modelFile) async =>
-      _state.modelFile == modelFile
-          ? _state
-          : OnDeviceLoadGuardState.clean(modelFile);
+      _matches(modelFile) ? _state : OnDeviceLoadGuardState.clean(modelFile);
 
   @override
   Future<void> markAttemptStart(String modelFile, String backend) async {
     _state = OnDeviceLoadGuardState(
       modelFile: modelFile,
+      engineVersion: OnDeviceLoadGuardState.currentEngineVersion,
       inProgressBackend: backend,
-      gpuCrashed: _state.modelFile == modelFile && _state.gpuCrashed,
-      cpuCrashed: _state.modelFile == modelFile && _state.cpuCrashed,
+      gpuCrashed: _matches(modelFile) && _state.gpuCrashed,
+      cpuCrashed: _matches(modelFile) && _state.cpuCrashed,
     );
   }
 
@@ -24,8 +27,9 @@ class StubOnDeviceLoadGuard implements OnDeviceLoadGuard {
   Future<void> markSucceeded(String modelFile) async {
     _state = OnDeviceLoadGuardState(
       modelFile: modelFile,
+      engineVersion: OnDeviceLoadGuardState.currentEngineVersion,
       inProgressBackend: null,
-      gpuCrashed: _state.modelFile == modelFile && _state.gpuCrashed,
+      gpuCrashed: _matches(modelFile) && _state.gpuCrashed,
       cpuCrashed: false,
     );
   }
@@ -34,11 +38,12 @@ class StubOnDeviceLoadGuard implements OnDeviceLoadGuard {
   Future<void> markFailed(String modelFile, String backend) async {
     _state = OnDeviceLoadGuardState(
       modelFile: modelFile,
+      engineVersion: OnDeviceLoadGuardState.currentEngineVersion,
       inProgressBackend: null,
-      gpuCrashed: (_state.modelFile == modelFile && _state.gpuCrashed) ||
-          backend == 'gpu',
-      cpuCrashed: (_state.modelFile == modelFile && _state.cpuCrashed) ||
-          backend == 'cpu',
+      gpuCrashed:
+          (_matches(modelFile) && _state.gpuCrashed) || backend == 'gpu',
+      cpuCrashed:
+          (_matches(modelFile) && _state.cpuCrashed) || backend == 'cpu',
     );
   }
 

@@ -120,36 +120,17 @@ void main() {
     });
   });
 
-  group('DeviceSpecs.preferCpuBackend', () {
-    test('prefers CPU on MediaTek, Samsung/Exynos, Google/Tensor', () {
-      expect(
-        const DeviceSpecs(socManufacturer: 'Mediatek', hardware: 'mt6789')
-            .preferCpuBackend,
-        isTrue,
+  group('DeviceSpecs hardware diagnostics', () {
+    test('stores optional socManufacturer and hardware cleanly', () {
+      const specs = DeviceSpecs(
+        totalRamMb: 7800,
+        availableStorageMb: 20000,
+        socManufacturer: 'Mediatek',
+        hardware: 'mt6789',
       );
-      expect(
-        const DeviceSpecs(socManufacturer: 'Samsung', hardware: 'exynos2400')
-            .preferCpuBackend,
-        isTrue,
-      );
-      expect(
-        const DeviceSpecs(socManufacturer: 'Google', hardware: 'zuma')
-            .preferCpuBackend,
-        isTrue,
-      );
-      expect(
-        const DeviceSpecs(hardware: 'mt6895').preferCpuBackend,
-        isTrue,
-      );
-    });
-
-    test('allows GPU on Qualcomm or unknown hardware', () {
-      expect(
-        const DeviceSpecs(socManufacturer: 'QTI', hardware: 'qcom')
-            .preferCpuBackend,
-        isFalse,
-      );
-      expect(const DeviceSpecs().preferCpuBackend, isFalse);
+      expect(specs.socManufacturer, 'Mediatek');
+      expect(specs.hardware, 'mt6789');
+      expect(specs.isKnown, isTrue);
     });
   });
 }

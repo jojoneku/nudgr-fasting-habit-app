@@ -28,33 +28,6 @@ class DeviceSpecs {
 
   bool get isKnown => totalRamMb != null || availableStorageMb != null;
 
-  /// Whether LiteRT-LM should skip the OpenCL GPU delegate and go straight to
-  /// CPU on this device.
-  ///
-  /// Mali / MediaTek / Exynos / Tensor / Unisoc / Kirin devices hit native
-  /// `SIGSEGV` crashes in `libLiteRtOpenClAccelerator.so` on the bundled
-  /// runtime, so skipping GPU avoids crashing the process before Dart can catch
-  /// an error.
-  bool get preferCpuBackend {
-    final soc = socManufacturer?.toLowerCase() ?? '';
-    final hw = hardware?.toLowerCase() ?? '';
-    if (soc.contains('mediatek') ||
-        soc.contains('samsung') ||
-        soc.contains('google') ||
-        soc.contains('unisoc') ||
-        soc.contains('hisilicon')) {
-      return true;
-    }
-    return hw.startsWith('mt') ||
-        hw.contains('mali') ||
-        hw.contains('exynos') ||
-        hw.contains('tensor') ||
-        hw.contains('gs101') ||
-        hw.contains('gs201') ||
-        hw.contains('zuma') ||
-        hw.contains('kirin');
-  }
-
   /// Human-readable RAM label (e.g. "12 GB RAM").
   ///
   /// Android reports ~11.2–11.5 GB for a 12 GB device because of reserved

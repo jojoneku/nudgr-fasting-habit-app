@@ -54,13 +54,16 @@ class IoOnDeviceLoadGuard implements OnDeviceLoadGuard {
   Future<OnDeviceLoadGuardState> reconcile(String modelFile) async {
     final file = await _sentinelFile();
     final existing = _readSync(file);
-    if (existing == null || existing.modelFile != modelFile) {
+    if (existing == null ||
+        existing.modelFile != modelFile ||
+        existing.engineVersion != OnDeviceLoadGuardState.currentEngineVersion) {
       return OnDeviceLoadGuardState.clean(modelFile);
     }
 
     if (existing.inProgressBackend == 'gpu') {
       final updated = OnDeviceLoadGuardState(
         modelFile: modelFile,
+        engineVersion: OnDeviceLoadGuardState.currentEngineVersion,
         inProgressBackend: null,
         gpuCrashed: true,
         cpuCrashed: existing.cpuCrashed,
@@ -72,6 +75,7 @@ class IoOnDeviceLoadGuard implements OnDeviceLoadGuard {
     if (existing.inProgressBackend == 'cpu') {
       final updated = OnDeviceLoadGuardState(
         modelFile: modelFile,
+        engineVersion: OnDeviceLoadGuardState.currentEngineVersion,
         inProgressBackend: null,
         gpuCrashed: existing.gpuCrashed,
         cpuCrashed: true,
@@ -87,14 +91,17 @@ class IoOnDeviceLoadGuard implements OnDeviceLoadGuard {
   Future<void> markAttemptStart(String modelFile, String backend) async {
     final file = await _sentinelFile();
     final existing = _readSync(file);
-    final sameModel = existing != null && existing.modelFile == modelFile;
+    final sameContext = existing != null &&
+        existing.modelFile == modelFile &&
+        existing.engineVersion == OnDeviceLoadGuardState.currentEngineVersion;
     _writeSync(
       file,
       OnDeviceLoadGuardState(
         modelFile: modelFile,
+        engineVersion: OnDeviceLoadGuardState.currentEngineVersion,
         inProgressBackend: backend,
-        gpuCrashed: sameModel && existing.gpuCrashed,
-        cpuCrashed: sameModel && existing.cpuCrashed,
+        gpuCrashed: sameContext && existing.gpuCrashed,
+        cpuCrashed: sameContext && existing.cpuCrashed,
       ),
     );
   }
@@ -103,13 +110,16 @@ class IoOnDeviceLoadGuard implements OnDeviceLoadGuard {
   Future<void> markSucceeded(String modelFile) async {
     final file = await _sentinelFile();
     final existing = _readSync(file);
-    final sameModel = existing != null && existing.modelFile == modelFile;
+    final sameContext = existing != null &&
+        existing.modelFile == modelFile &&
+        existing.engineVersion == OnDeviceLoadGuardState.currentEngineVersion;
     _writeSync(
       file,
       OnDeviceLoadGuardState(
         modelFile: modelFile,
+        engineVersion: OnDeviceLoadGuardState.currentEngineVersion,
         inProgressBackend: null,
-        gpuCrashed: sameModel && existing.gpuCrashed,
+        gpuCrashed: sameContext && existing.gpuCrashed,
         cpuCrashed: false,
       ),
     );
@@ -119,14 +129,17 @@ class IoOnDeviceLoadGuard implements OnDeviceLoadGuard {
   Future<void> markFailed(String modelFile, String backend) async {
     final file = await _sentinelFile();
     final existing = _readSync(file);
-    final sameModel = existing != null && existing.modelFile == modelFile;
+    final sameContext = existing != null &&
+        existing.modelFile == modelFile &&
+        existing.engineVersion == OnDeviceLoadGuardState.currentEngineVersion;
     _writeSync(
       file,
       OnDeviceLoadGuardState(
         modelFile: modelFile,
+        engineVersion: OnDeviceLoadGuardState.currentEngineVersion,
         inProgressBackend: null,
-        gpuCrashed: (sameModel && existing.gpuCrashed) || backend == 'gpu',
-        cpuCrashed: (sameModel && existing.cpuCrashed) || backend == 'cpu',
+        gpuCrashed: (sameContext && existing.gpuCrashed) || backend == 'gpu',
+        cpuCrashed: (sameContext && existing.cpuCrashed) || backend == 'cpu',
       ),
     );
   }
