@@ -34,7 +34,14 @@ void main() {
     when(mockStats.stats).thenReturn(UserStats.initial());
 
     when(mockHub.cardOrder).thenReturn(
-      HubCardType.values.where((t) => t != HubCardType.stats).toList(),
+      const [
+        HubCardType.quests,
+        HubCardType.treasury,
+        HubCardType.weightLog,
+        HubCardType.fasting,
+        HubCardType.nutrition,
+        HubCardType.activity,
+      ],
     );
   });
 
@@ -73,6 +80,33 @@ void main() {
       await tester.pump();
       expect(find.text('End fast'), findsNothing);
       expect(find.text('Start fast'), findsNothing);
+    });
+
+    testWidgets('Quick-jump All pages button opens launcher sheet',
+        (tester) async {
+      when(mockHub.cardOrder).thenReturn(const []);
+      await tester.pumpWidget(_wrap(buildHub()));
+      await tester.pump();
+
+      // Empty hub card shown when all cards removed
+      expect(find.text('Your Hub is empty'), findsOneWidget);
+
+      await tester.tap(find.byTooltip('All pages'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('FINANCE'), findsOneWidget);
+      expect(find.text('HEALTH & RPG'), findsOneWidget);
+      expect(find.text('Fasting Timer'), findsOneWidget);
+      expect(find.text('Dashboard'), findsOneWidget);
+    });
+
+    testWidgets('hideHeroRings hides HubRingsHero', (tester) async {
+      when(mockHub.hideHeroRings).thenReturn(true);
+      await tester.pumpWidget(_wrap(buildHub()));
+      await tester.pump();
+
+      expect(find.text('Macros'), findsNothing);
+      expect(find.text('Fast'), findsNothing);
     });
   });
 }

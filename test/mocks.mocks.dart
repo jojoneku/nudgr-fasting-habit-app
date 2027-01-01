@@ -264,9 +264,9 @@ class _FakeDateTime_12 extends _i1.SmartFake implements DateTime {
         );
 }
 
-class _FakeNextMonthForecast_13 extends _i1.SmartFake
-    implements _i14.NextMonthForecast {
-  _FakeNextMonthForecast_13(
+class _FakeMonthEndOutlook_13 extends _i1.SmartFake
+    implements _i14.MonthEndOutlook {
+  _FakeMonthEndOutlook_13(
     Object parent,
     Invocation parentInvocation,
   ) : super(
@@ -275,9 +275,64 @@ class _FakeNextMonthForecast_13 extends _i1.SmartFake
         );
 }
 
-class _FakeLedgerPresenter_14 extends _i1.SmartFake
+class _FakeBudgetHealthRow_14 extends _i1.SmartFake
+    implements _i14.BudgetHealthRow {
+  _FakeBudgetHealthRow_14(
+    Object parent,
+    Invocation parentInvocation,
+  ) : super(
+          parent,
+          parentInvocation,
+        );
+}
+
+class _FakeNextMonthForecast_15 extends _i1.SmartFake
+    implements _i14.NextMonthForecast {
+  _FakeNextMonthForecast_15(
+    Object parent,
+    Invocation parentInvocation,
+  ) : super(
+          parent,
+          parentInvocation,
+        );
+}
+
+class _FakeSpendingRangeSummary_16 extends _i1.SmartFake
+    implements _i14.SpendingRangeSummary {
+  _FakeSpendingRangeSummary_16(
+    Object parent,
+    Invocation parentInvocation,
+  ) : super(
+          parent,
+          parentInvocation,
+        );
+}
+
+class _FakeNetWorthTrendSummary_17 extends _i1.SmartFake
+    implements _i14.NetWorthTrendSummary {
+  _FakeNetWorthTrendSummary_17(
+    Object parent,
+    Invocation parentInvocation,
+  ) : super(
+          parent,
+          parentInvocation,
+        );
+}
+
+class _FakeIncomeExpenseTrendSummary_18 extends _i1.SmartFake
+    implements _i14.IncomeExpenseTrendSummary {
+  _FakeIncomeExpenseTrendSummary_18(
+    Object parent,
+    Invocation parentInvocation,
+  ) : super(
+          parent,
+          parentInvocation,
+        );
+}
+
+class _FakeLedgerPresenter_19 extends _i1.SmartFake
     implements _i15.LedgerPresenter {
-  _FakeLedgerPresenter_14(
+  _FakeLedgerPresenter_19(
     Object parent,
     Invocation parentInvocation,
   ) : super(
@@ -1931,6 +1986,26 @@ class MockStorageService extends _i1.Mock implements _i16.StorageService {
         returnValueForMissingStub:
             _i17.Future<Map<String, String>>.value(<String, String>{}),
       ) as _i17.Future<Map<String, String>>);
+
+  @override
+  _i17.Future<void> saveHubShowHeroRings(bool? show) => (super.noSuchMethod(
+        Invocation.method(
+          #saveHubShowHeroRings,
+          [show],
+        ),
+        returnValue: _i17.Future<void>.value(),
+        returnValueForMissingStub: _i17.Future<void>.value(),
+      ) as _i17.Future<void>);
+
+  @override
+  _i17.Future<bool> loadHubShowHeroRings() => (super.noSuchMethod(
+        Invocation.method(
+          #loadHubShowHeroRings,
+          [],
+        ),
+        returnValue: _i17.Future<bool>.value(false),
+        returnValueForMissingStub: _i17.Future<bool>.value(false),
+      ) as _i17.Future<bool>);
 
   @override
   _i17.Future<void> saveOnboardingComplete(bool? value) => (super.noSuchMethod(
@@ -4747,6 +4822,20 @@ class MockHubPresenter extends _i1.Mock implements _i69.HubPresenter {
       ) as bool);
 
   @override
+  bool get hideHeroRings => (super.noSuchMethod(
+        Invocation.getter(#hideHeroRings),
+        returnValue: false,
+        returnValueForMissingStub: false,
+      ) as bool);
+
+  @override
+  bool get showHeroRings => (super.noSuchMethod(
+        Invocation.getter(#showHeroRings),
+        returnValue: false,
+        returnValueForMissingStub: false,
+      ) as bool);
+
+  @override
   List<_i69.HubCardType> get cardOrder => (super.noSuchMethod(
         Invocation.getter(#cardOrder),
         returnValue: <_i69.HubCardType>[],
@@ -4754,8 +4843,22 @@ class MockHubPresenter extends _i1.Mock implements _i69.HubPresenter {
       ) as List<_i69.HubCardType>);
 
   @override
+  List<_i69.HubCardType> get activeCards => (super.noSuchMethod(
+        Invocation.getter(#activeCards),
+        returnValue: <_i69.HubCardType>[],
+        returnValueForMissingStub: <_i69.HubCardType>[],
+      ) as List<_i69.HubCardType>);
+
+  @override
   List<_i69.HubCardType> get allCards => (super.noSuchMethod(
         Invocation.getter(#allCards),
+        returnValue: <_i69.HubCardType>[],
+        returnValueForMissingStub: <_i69.HubCardType>[],
+      ) as List<_i69.HubCardType>);
+
+  @override
+  List<_i69.HubCardType> get availableCards => (super.noSuchMethod(
+        Invocation.getter(#availableCards),
         returnValue: <_i69.HubCardType>[],
         returnValueForMissingStub: <_i69.HubCardType>[],
       ) as List<_i69.HubCardType>);
@@ -4802,10 +4905,56 @@ class MockHubPresenter extends _i1.Mock implements _i69.HubPresenter {
       );
 
   @override
+  void addCard(
+    _i69.HubCardType? type, {
+    _i70.HubCardVisibility? visibility = _i70.HubCardVisibility.expanded,
+  }) =>
+      super.noSuchMethod(
+        Invocation.method(
+          #addCard,
+          [type],
+          {#visibility: visibility},
+        ),
+        returnValueForMissingStub: null,
+      );
+
+  @override
+  void removeCard(_i69.HubCardType? type) => super.noSuchMethod(
+        Invocation.method(
+          #removeCard,
+          [type],
+        ),
+        returnValueForMissingStub: null,
+      );
+
+  @override
+  void setShowHeroRings(bool? show) => super.noSuchMethod(
+        Invocation.method(
+          #setShowHeroRings,
+          [show],
+        ),
+        returnValueForMissingStub: null,
+      );
+
+  @override
   void setSmartSortEnabled(bool? enabled) => super.noSuchMethod(
         Invocation.method(
           #setSmartSortEnabled,
           [enabled],
+        ),
+        returnValueForMissingStub: null,
+      );
+
+  @override
+  void applyPreset(
+    _i69.HubLayoutPreset? preset, {
+    _i71.SettingsPresenter? settings,
+  }) =>
+      super.noSuchMethod(
+        Invocation.method(
+          #applyPreset,
+          [preset],
+          {#settings: settings},
         ),
         returnValueForMissingStub: null,
       );
@@ -6449,6 +6598,46 @@ class MockTreasuryDashboardPresenter extends _i1.Mock
       ) as List<_i27.FinancialAccount>);
 
   @override
+  bool get showsOnlyEmptyState => (super.noSuchMethod(
+        Invocation.getter(#showsOnlyEmptyState),
+        returnValue: false,
+        returnValueForMissingStub: false,
+      ) as bool);
+
+  @override
+  bool get hasOnlyArchivedAccounts => (super.noSuchMethod(
+        Invocation.getter(#hasOnlyArchivedAccounts),
+        returnValue: false,
+        returnValueForMissingStub: false,
+      ) as bool);
+
+  @override
+  String get accountsEmptyTitle => (super.noSuchMethod(
+        Invocation.getter(#accountsEmptyTitle),
+        returnValue: _i47.dummyValue<String>(
+          this,
+          Invocation.getter(#accountsEmptyTitle),
+        ),
+        returnValueForMissingStub: _i47.dummyValue<String>(
+          this,
+          Invocation.getter(#accountsEmptyTitle),
+        ),
+      ) as String);
+
+  @override
+  String get accountsEmptyBody => (super.noSuchMethod(
+        Invocation.getter(#accountsEmptyBody),
+        returnValue: _i47.dummyValue<String>(
+          this,
+          Invocation.getter(#accountsEmptyBody),
+        ),
+        returnValueForMissingStub: _i47.dummyValue<String>(
+          this,
+          Invocation.getter(#accountsEmptyBody),
+        ),
+      ) as String);
+
+  @override
   List<_i27.FinancialAccount> get liquidAccounts => (super.noSuchMethod(
         Invocation.getter(#liquidAccounts),
         returnValue: <_i27.FinancialAccount>[],
@@ -6517,6 +6706,99 @@ class MockTreasuryDashboardPresenter extends _i1.Mock
         returnValue: false,
         returnValueForMissingStub: false,
       ) as bool);
+
+  @override
+  List<_i27.FinancialAccount> get plainSavingsAccounts => (super.noSuchMethod(
+        Invocation.getter(#plainSavingsAccounts),
+        returnValue: <_i27.FinancialAccount>[],
+        returnValueForMissingStub: <_i27.FinancialAccount>[],
+      ) as List<_i27.FinancialAccount>);
+
+  @override
+  List<_i27.FinancialAccount> get activeInvestmentAccounts =>
+      (super.noSuchMethod(
+        Invocation.getter(#activeInvestmentAccounts),
+        returnValue: <_i27.FinancialAccount>[],
+        returnValueForMissingStub: <_i27.FinancialAccount>[],
+      ) as List<_i27.FinancialAccount>);
+
+  @override
+  bool get hasGoalsOrSavings => (super.noSuchMethod(
+        Invocation.getter(#hasGoalsOrSavings),
+        returnValue: false,
+        returnValueForMissingStub: false,
+      ) as bool);
+
+  @override
+  List<_i27.FinancialAccount> get startedGoalAccounts => (super.noSuchMethod(
+        Invocation.getter(#startedGoalAccounts),
+        returnValue: <_i27.FinancialAccount>[],
+        returnValueForMissingStub: <_i27.FinancialAccount>[],
+      ) as List<_i27.FinancialAccount>);
+
+  @override
+  List<_i27.FinancialAccount> get notStartedGoalAccounts => (super.noSuchMethod(
+        Invocation.getter(#notStartedGoalAccounts),
+        returnValue: <_i27.FinancialAccount>[],
+        returnValueForMissingStub: <_i27.FinancialAccount>[],
+      ) as List<_i27.FinancialAccount>);
+
+  @override
+  int get goalsActiveFunded => (super.noSuchMethod(
+        Invocation.getter(#goalsActiveFunded),
+        returnValue: 0,
+        returnValueForMissingStub: 0,
+      ) as int);
+
+  @override
+  int get goalsActiveCount => (super.noSuchMethod(
+        Invocation.getter(#goalsActiveCount),
+        returnValue: 0,
+        returnValueForMissingStub: 0,
+      ) as int);
+
+  @override
+  int get goalsNotStartedCount => (super.noSuchMethod(
+        Invocation.getter(#goalsNotStartedCount),
+        returnValue: 0,
+        returnValueForMissingStub: 0,
+      ) as int);
+
+  @override
+  double get goalSetAsidesThisMonth => (super.noSuchMethod(
+        Invocation.getter(#goalSetAsidesThisMonth),
+        returnValue: 0.0,
+        returnValueForMissingStub: 0.0,
+      ) as double);
+
+  @override
+  double get goalSetAsidesFundedThisMonth => (super.noSuchMethod(
+        Invocation.getter(#goalSetAsidesFundedThisMonth),
+        returnValue: 0.0,
+        returnValueForMissingStub: 0.0,
+      ) as double);
+
+  @override
+  double get goalsSavedTowardTargets => (super.noSuchMethod(
+        Invocation.getter(#goalsSavedTowardTargets),
+        returnValue: 0.0,
+        returnValueForMissingStub: 0.0,
+      ) as double);
+
+  @override
+  double get goalsTotalTarget => (super.noSuchMethod(
+        Invocation.getter(#goalsTotalTarget),
+        returnValue: 0.0,
+        returnValueForMissingStub: 0.0,
+      ) as double);
+
+  @override
+  List<_i27.FinancialAccount> get restartableGoalAccounts =>
+      (super.noSuchMethod(
+        Invocation.getter(#restartableGoalAccounts),
+        returnValue: <_i27.FinancialAccount>[],
+        returnValueForMissingStub: <_i27.FinancialAccount>[],
+      ) as List<_i27.FinancialAccount>);
 
   @override
   List<_i27.FinancialAccount> get timeDepositAccounts => (super.noSuchMethod(
@@ -6693,6 +6975,233 @@ class MockTreasuryDashboardPresenter extends _i1.Mock
       ) as double);
 
   @override
+  _i14.MonthEndOutlook get monthEndOutlook => (super.noSuchMethod(
+        Invocation.getter(#monthEndOutlook),
+        returnValue: _FakeMonthEndOutlook_13(
+          this,
+          Invocation.getter(#monthEndOutlook),
+        ),
+        returnValueForMissingStub: _FakeMonthEndOutlook_13(
+          this,
+          Invocation.getter(#monthEndOutlook),
+        ),
+      ) as _i14.MonthEndOutlook);
+
+  @override
+  String get cashflowTitle => (super.noSuchMethod(
+        Invocation.getter(#cashflowTitle),
+        returnValue: _i47.dummyValue<String>(
+          this,
+          Invocation.getter(#cashflowTitle),
+        ),
+        returnValueForMissingStub: _i47.dummyValue<String>(
+          this,
+          Invocation.getter(#cashflowTitle),
+        ),
+      ) as String);
+
+  @override
+  String get daysLeftLabel => (super.noSuchMethod(
+        Invocation.getter(#daysLeftLabel),
+        returnValue: _i47.dummyValue<String>(
+          this,
+          Invocation.getter(#daysLeftLabel),
+        ),
+        returnValueForMissingStub: _i47.dummyValue<String>(
+          this,
+          Invocation.getter(#daysLeftLabel),
+        ),
+      ) as String);
+
+  @override
+  double get cashflowIncomeFraction => (super.noSuchMethod(
+        Invocation.getter(#cashflowIncomeFraction),
+        returnValue: 0.0,
+        returnValueForMissingStub: 0.0,
+      ) as double);
+
+  @override
+  double get cashflowExpenseFraction => (super.noSuchMethod(
+        Invocation.getter(#cashflowExpenseFraction),
+        returnValue: 0.0,
+        returnValueForMissingStub: 0.0,
+      ) as double);
+
+  @override
+  String get monthTotalInflowLabel => (super.noSuchMethod(
+        Invocation.getter(#monthTotalInflowLabel),
+        returnValue: _i47.dummyValue<String>(
+          this,
+          Invocation.getter(#monthTotalInflowLabel),
+        ),
+        returnValueForMissingStub: _i47.dummyValue<String>(
+          this,
+          Invocation.getter(#monthTotalInflowLabel),
+        ),
+      ) as String);
+
+  @override
+  String get monthTotalOutflowLabel => (super.noSuchMethod(
+        Invocation.getter(#monthTotalOutflowLabel),
+        returnValue: _i47.dummyValue<String>(
+          this,
+          Invocation.getter(#monthTotalOutflowLabel),
+        ),
+        returnValueForMissingStub: _i47.dummyValue<String>(
+          this,
+          Invocation.getter(#monthTotalOutflowLabel),
+        ),
+      ) as String);
+
+  @override
+  String get monthNetCashFlowLabel => (super.noSuchMethod(
+        Invocation.getter(#monthNetCashFlowLabel),
+        returnValue: _i47.dummyValue<String>(
+          this,
+          Invocation.getter(#monthNetCashFlowLabel),
+        ),
+        returnValueForMissingStub: _i47.dummyValue<String>(
+          this,
+          Invocation.getter(#monthNetCashFlowLabel),
+        ),
+      ) as String);
+
+  @override
+  bool get monthNetCashFlowNegative => (super.noSuchMethod(
+        Invocation.getter(#monthNetCashFlowNegative),
+        returnValue: false,
+        returnValueForMissingStub: false,
+      ) as bool);
+
+  @override
+  String get spentShareOfIncomeLabel => (super.noSuchMethod(
+        Invocation.getter(#spentShareOfIncomeLabel),
+        returnValue: _i47.dummyValue<String>(
+          this,
+          Invocation.getter(#spentShareOfIncomeLabel),
+        ),
+        returnValueForMissingStub: _i47.dummyValue<String>(
+          this,
+          Invocation.getter(#spentShareOfIncomeLabel),
+        ),
+      ) as String);
+
+  @override
+  bool get hasSavingsRate => (super.noSuchMethod(
+        Invocation.getter(#hasSavingsRate),
+        returnValue: false,
+        returnValueForMissingStub: false,
+      ) as bool);
+
+  @override
+  _i14.RateTone get savingsRateTone => (super.noSuchMethod(
+        Invocation.getter(#savingsRateTone),
+        returnValue: _i14.RateTone.positive,
+        returnValueForMissingStub: _i14.RateTone.positive,
+      ) as _i14.RateTone);
+
+  @override
+  String get savingsRateLabel => (super.noSuchMethod(
+        Invocation.getter(#savingsRateLabel),
+        returnValue: _i47.dummyValue<String>(
+          this,
+          Invocation.getter(#savingsRateLabel),
+        ),
+        returnValueForMissingStub: _i47.dummyValue<String>(
+          this,
+          Invocation.getter(#savingsRateLabel),
+        ),
+      ) as String);
+
+  @override
+  String get monthNetCashFlowCompactLabel => (super.noSuchMethod(
+        Invocation.getter(#monthNetCashFlowCompactLabel),
+        returnValue: _i47.dummyValue<String>(
+          this,
+          Invocation.getter(#monthNetCashFlowCompactLabel),
+        ),
+        returnValueForMissingStub: _i47.dummyValue<String>(
+          this,
+          Invocation.getter(#monthNetCashFlowCompactLabel),
+        ),
+      ) as String);
+
+  @override
+  String get totalAssetsCompactLabel => (super.noSuchMethod(
+        Invocation.getter(#totalAssetsCompactLabel),
+        returnValue: _i47.dummyValue<String>(
+          this,
+          Invocation.getter(#totalAssetsCompactLabel),
+        ),
+        returnValueForMissingStub: _i47.dummyValue<String>(
+          this,
+          Invocation.getter(#totalAssetsCompactLabel),
+        ),
+      ) as String);
+
+  @override
+  String get creditSummaryLabel => (super.noSuchMethod(
+        Invocation.getter(#creditSummaryLabel),
+        returnValue: _i47.dummyValue<String>(
+          this,
+          Invocation.getter(#creditSummaryLabel),
+        ),
+        returnValueForMissingStub: _i47.dummyValue<String>(
+          this,
+          Invocation.getter(#creditSummaryLabel),
+        ),
+      ) as String);
+
+  @override
+  Set<String> get overdrawnAccountIds => (super.noSuchMethod(
+        Invocation.getter(#overdrawnAccountIds),
+        returnValue: <String>{},
+        returnValueForMissingStub: <String>{},
+      ) as Set<String>);
+
+  @override
+  Map<String, String> get dashboardAccountSublines => (super.noSuchMethod(
+        Invocation.getter(#dashboardAccountSublines),
+        returnValue: <String, String>{},
+        returnValueForMissingStub: <String, String>{},
+      ) as Map<String, String>);
+
+  @override
+  List<_i27.FinancialAccount> get goalAndSavingsAccounts => (super.noSuchMethod(
+        Invocation.getter(#goalAndSavingsAccounts),
+        returnValue: <_i27.FinancialAccount>[],
+        returnValueForMissingStub: <_i27.FinancialAccount>[],
+      ) as List<_i27.FinancialAccount>);
+
+  @override
+  double get upcomingBillsTotal => (super.noSuchMethod(
+        Invocation.getter(#upcomingBillsTotal),
+        returnValue: 0.0,
+        returnValueForMissingStub: 0.0,
+      ) as double);
+
+  @override
+  bool get hasOverdueBills => (super.noSuchMethod(
+        Invocation.getter(#hasOverdueBills),
+        returnValue: false,
+        returnValueForMissingStub: false,
+      ) as bool);
+
+  @override
+  double get categorySpendThisMonthTotal => (super.noSuchMethod(
+        Invocation.getter(#categorySpendThisMonthTotal),
+        returnValue: 0.0,
+        returnValueForMissingStub: 0.0,
+      ) as double);
+
+  @override
+  bool get hasMoreCategorySpend => (super.noSuchMethod(
+        Invocation.getter(#hasMoreCategorySpend),
+        returnValue: false,
+        returnValueForMissingStub: false,
+      ) as bool);
+
+  @override
   double get budgetedExpensesRemaining => (super.noSuchMethod(
         Invocation.getter(#budgetedExpensesRemaining),
         returnValue: 0.0,
@@ -6770,6 +7279,48 @@ class MockTreasuryDashboardPresenter extends _i1.Mock
         returnValue: <({double amount, String name})>[],
         returnValueForMissingStub: <({double amount, String name})>[],
       ) as List<({double amount, String name})>);
+
+  @override
+  int get paidBillsThisMonthCount => (super.noSuchMethod(
+        Invocation.getter(#paidBillsThisMonthCount),
+        returnValue: 0,
+        returnValueForMissingStub: 0,
+      ) as int);
+
+  @override
+  int get totalBillsThisMonthCount => (super.noSuchMethod(
+        Invocation.getter(#totalBillsThisMonthCount),
+        returnValue: 0,
+        returnValueForMissingStub: 0,
+      ) as int);
+
+  @override
+  double get totalCreditLimit => (super.noSuchMethod(
+        Invocation.getter(#totalCreditLimit),
+        returnValue: 0.0,
+        returnValueForMissingStub: 0.0,
+      ) as double);
+
+  @override
+  int get activeGoalTargetsCount => (super.noSuchMethod(
+        Invocation.getter(#activeGoalTargetsCount),
+        returnValue: 0,
+        returnValueForMissingStub: 0,
+      ) as int);
+
+  @override
+  double get activeGoalsSavedTotal => (super.noSuchMethod(
+        Invocation.getter(#activeGoalsSavedTotal),
+        returnValue: 0.0,
+        returnValueForMissingStub: 0.0,
+      ) as double);
+
+  @override
+  double get activeGoalsTargetTotal => (super.noSuchMethod(
+        Invocation.getter(#activeGoalsTargetTotal),
+        returnValue: 0.0,
+        returnValueForMissingStub: 0.0,
+      ) as double);
 
   @override
   List<({double amount, String name})> get receivedThisMonth =>
@@ -6915,6 +7466,19 @@ class MockTreasuryDashboardPresenter extends _i1.Mock
       ) as double);
 
   @override
+  _i14.BudgetHealthRow get budgetHealthExpenseTotal => (super.noSuchMethod(
+        Invocation.getter(#budgetHealthExpenseTotal),
+        returnValue: _FakeBudgetHealthRow_14(
+          this,
+          Invocation.getter(#budgetHealthExpenseTotal),
+        ),
+        returnValueForMissingStub: _FakeBudgetHealthRow_14(
+          this,
+          Invocation.getter(#budgetHealthExpenseTotal),
+        ),
+      ) as _i14.BudgetHealthRow);
+
+  @override
   double get totalBudgetRemaining => (super.noSuchMethod(
         Invocation.getter(#totalBudgetRemaining),
         returnValue: 0.0,
@@ -6938,11 +7502,11 @@ class MockTreasuryDashboardPresenter extends _i1.Mock
   @override
   _i14.NextMonthForecast get nextMonthForecast => (super.noSuchMethod(
         Invocation.getter(#nextMonthForecast),
-        returnValue: _FakeNextMonthForecast_13(
+        returnValue: _FakeNextMonthForecast_15(
           this,
           Invocation.getter(#nextMonthForecast),
         ),
-        returnValueForMissingStub: _FakeNextMonthForecast_13(
+        returnValueForMissingStub: _FakeNextMonthForecast_15(
           this,
           Invocation.getter(#nextMonthForecast),
         ),
@@ -7035,6 +7599,18 @@ class MockTreasuryDashboardPresenter extends _i1.Mock
         ),
         returnValueForMissingStub: null,
       );
+
+  @override
+  List<_i27.FinancialAccount> billedWithOptions({String? accountId}) =>
+      (super.noSuchMethod(
+        Invocation.method(
+          #billedWithOptions,
+          [],
+          {#accountId: accountId},
+        ),
+        returnValue: <_i27.FinancialAccount>[],
+        returnValueForMissingStub: <_i27.FinancialAccount>[],
+      ) as List<_i27.FinancialAccount>);
 
   @override
   _i33.Bill? openCreditStatement(_i27.FinancialAccount? a) =>
@@ -7159,6 +7735,111 @@ class MockTreasuryDashboardPresenter extends _i1.Mock
       ) as List<_i27.FinancialAccount>);
 
   @override
+  String creditAvailableLabel(_i27.FinancialAccount? a) => (super.noSuchMethod(
+        Invocation.method(
+          #creditAvailableLabel,
+          [a],
+        ),
+        returnValue: _i47.dummyValue<String>(
+          this,
+          Invocation.method(
+            #creditAvailableLabel,
+            [a],
+          ),
+        ),
+        returnValueForMissingStub: _i47.dummyValue<String>(
+          this,
+          Invocation.method(
+            #creditAvailableLabel,
+            [a],
+          ),
+        ),
+      ) as String);
+
+  @override
+  bool creditNearLimit(_i27.FinancialAccount? a) => (super.noSuchMethod(
+        Invocation.method(
+          #creditNearLimit,
+          [a],
+        ),
+        returnValue: false,
+        returnValueForMissingStub: false,
+      ) as bool);
+
+  @override
+  bool canPayCredit(_i27.FinancialAccount? a) => (super.noSuchMethod(
+        Invocation.method(
+          #canPayCredit,
+          [a],
+        ),
+        returnValue: false,
+        returnValueForMissingStub: false,
+      ) as bool);
+
+  @override
+  String billDueLabel(_i33.Bill? bill) => (super.noSuchMethod(
+        Invocation.method(
+          #billDueLabel,
+          [bill],
+        ),
+        returnValue: _i47.dummyValue<String>(
+          this,
+          Invocation.method(
+            #billDueLabel,
+            [bill],
+          ),
+        ),
+        returnValueForMissingStub: _i47.dummyValue<String>(
+          this,
+          Invocation.method(
+            #billDueLabel,
+            [bill],
+          ),
+        ),
+      ) as String);
+
+  @override
+  _i14.SpendingRangeSummary spendingSummary(
+    _i14.SpendRange? range, {
+    DateTime? now,
+  }) =>
+      (super.noSuchMethod(
+        Invocation.method(
+          #spendingSummary,
+          [range],
+          {#now: now},
+        ),
+        returnValue: _FakeSpendingRangeSummary_16(
+          this,
+          Invocation.method(
+            #spendingSummary,
+            [range],
+            {#now: now},
+          ),
+        ),
+        returnValueForMissingStub: _FakeSpendingRangeSummary_16(
+          this,
+          Invocation.method(
+            #spendingSummary,
+            [range],
+            {#now: now},
+          ),
+        ),
+      ) as _i14.SpendingRangeSummary);
+
+  @override
+  List<_i28.TransactionRecord> recentTransactions({int? limit = 5}) =>
+      (super.noSuchMethod(
+        Invocation.method(
+          #recentTransactions,
+          [],
+          {#limit: limit},
+        ),
+        returnValue: <_i28.TransactionRecord>[],
+        returnValueForMissingStub: <_i28.TransactionRecord>[],
+      ) as List<_i28.TransactionRecord>);
+
+  @override
   List<
       ({
         double billed,
@@ -7212,6 +7893,19 @@ class MockTreasuryDashboardPresenter extends _i1.Mock
         returnValue: false,
         returnValueForMissingStub: false,
       ) as bool);
+
+  @override
+  List<_i14.BudgetHealthRow> budgetHealthRows(
+          {required bool? includeSavings}) =>
+      (super.noSuchMethod(
+        Invocation.method(
+          #budgetHealthRows,
+          [],
+          {#includeSavings: includeSavings},
+        ),
+        returnValue: <_i14.BudgetHealthRow>[],
+        returnValueForMissingStub: <_i14.BudgetHealthRow>[],
+      ) as List<_i14.BudgetHealthRow>);
 
   @override
   ({Map<String, double> averages, int months}) categoryTrailingAverage(
@@ -7329,6 +8023,58 @@ class MockTreasuryDashboardPresenter extends _i1.Mock
             })>[],
           ) as List<
               ({double expense, double income, String label, String month})>);
+
+  @override
+  _i14.NetWorthTrendSummary netWorthTrendSummary({int? months = 6}) =>
+      (super.noSuchMethod(
+        Invocation.method(
+          #netWorthTrendSummary,
+          [],
+          {#months: months},
+        ),
+        returnValue: _FakeNetWorthTrendSummary_17(
+          this,
+          Invocation.method(
+            #netWorthTrendSummary,
+            [],
+            {#months: months},
+          ),
+        ),
+        returnValueForMissingStub: _FakeNetWorthTrendSummary_17(
+          this,
+          Invocation.method(
+            #netWorthTrendSummary,
+            [],
+            {#months: months},
+          ),
+        ),
+      ) as _i14.NetWorthTrendSummary);
+
+  @override
+  _i14.IncomeExpenseTrendSummary incomeExpenseTrendSummary({int? months = 6}) =>
+      (super.noSuchMethod(
+        Invocation.method(
+          #incomeExpenseTrendSummary,
+          [],
+          {#months: months},
+        ),
+        returnValue: _FakeIncomeExpenseTrendSummary_18(
+          this,
+          Invocation.method(
+            #incomeExpenseTrendSummary,
+            [],
+            {#months: months},
+          ),
+        ),
+        returnValueForMissingStub: _FakeIncomeExpenseTrendSummary_18(
+          this,
+          Invocation.method(
+            #incomeExpenseTrendSummary,
+            [],
+            {#months: months},
+          ),
+        ),
+      ) as _i14.IncomeExpenseTrendSummary);
 
   @override
   _i17.Future<void> backfillHistoricalSummariesOnce() => (super.noSuchMethod(
@@ -7607,6 +8353,74 @@ class MockBillsReceivablesPresenter extends _i1.Mock
       ) as List<_i33.Bill>);
 
   @override
+  List<_i33.Bill> get unpaidDueSoon => (super.noSuchMethod(
+        Invocation.getter(#unpaidDueSoon),
+        returnValue: <_i33.Bill>[],
+        returnValueForMissingStub: <_i33.Bill>[],
+      ) as List<_i33.Bill>);
+
+  @override
+  List<_i33.Bill> get unpaidLater => (super.noSuchMethod(
+        Invocation.getter(#unpaidLater),
+        returnValue: <_i33.Bill>[],
+        returnValueForMissingStub: <_i33.Bill>[],
+      ) as List<_i33.Bill>);
+
+  @override
+  List<_i33.Bill> get unpaidBills => (super.noSuchMethod(
+        Invocation.getter(#unpaidBills),
+        returnValue: <_i33.Bill>[],
+        returnValueForMissingStub: <_i33.Bill>[],
+      ) as List<_i33.Bill>);
+
+  @override
+  List<_i33.Bill> get paidBills => (super.noSuchMethod(
+        Invocation.getter(#paidBills),
+        returnValue: <_i33.Bill>[],
+        returnValueForMissingStub: <_i33.Bill>[],
+      ) as List<_i33.Bill>);
+
+  @override
+  double get setAsidePendingTotal => (super.noSuchMethod(
+        Invocation.getter(#setAsidePendingTotal),
+        returnValue: 0.0,
+        returnValueForMissingStub: 0.0,
+      ) as double);
+
+  @override
+  int get setAsidePendingCount => (super.noSuchMethod(
+        Invocation.getter(#setAsidePendingCount),
+        returnValue: 0,
+        returnValueForMissingStub: 0,
+      ) as int);
+
+  @override
+  String get upcomingEmptyMessage => (super.noSuchMethod(
+        Invocation.getter(#upcomingEmptyMessage),
+        returnValue: _i47.dummyValue<String>(
+          this,
+          Invocation.getter(#upcomingEmptyMessage),
+        ),
+        returnValueForMissingStub: _i47.dummyValue<String>(
+          this,
+          Invocation.getter(#upcomingEmptyMessage),
+        ),
+      ) as String);
+
+  @override
+  String get monthSummaryHeadline => (super.noSuchMethod(
+        Invocation.getter(#monthSummaryHeadline),
+        returnValue: _i47.dummyValue<String>(
+          this,
+          Invocation.getter(#monthSummaryHeadline),
+        ),
+        returnValueForMissingStub: _i47.dummyValue<String>(
+          this,
+          Invocation.getter(#monthSummaryHeadline),
+        ),
+      ) as String);
+
+  @override
   List<_i34.Receivable> get receivables => (super.noSuchMethod(
         Invocation.getter(#receivables),
         returnValue: <_i34.Receivable>[],
@@ -7665,11 +8479,11 @@ class MockBillsReceivablesPresenter extends _i1.Mock
   @override
   _i15.LedgerPresenter get ledger => (super.noSuchMethod(
         Invocation.getter(#ledger),
-        returnValue: _FakeLedgerPresenter_14(
+        returnValue: _FakeLedgerPresenter_19(
           this,
           Invocation.getter(#ledger),
         ),
-        returnValueForMissingStub: _FakeLedgerPresenter_14(
+        returnValueForMissingStub: _FakeLedgerPresenter_19(
           this,
           Invocation.getter(#ledger),
         ),
@@ -7694,6 +8508,55 @@ class MockBillsReceivablesPresenter extends _i1.Mock
   @override
   List<_i27.FinancialAccount> get creditAccounts => (super.noSuchMethod(
         Invocation.getter(#creditAccounts),
+        returnValue: <_i27.FinancialAccount>[],
+        returnValueForMissingStub: <_i27.FinancialAccount>[],
+      ) as List<_i27.FinancialAccount>);
+
+  @override
+  List<_i27.FinancialAccount> get creditAccountsWithBalance =>
+      (super.noSuchMethod(
+        Invocation.getter(#creditAccountsWithBalance),
+        returnValue: <_i27.FinancialAccount>[],
+        returnValueForMissingStub: <_i27.FinancialAccount>[],
+      ) as List<_i27.FinancialAccount>);
+
+  @override
+  double get totalCreditAvailable => (super.noSuchMethod(
+        Invocation.getter(#totalCreditAvailable),
+        returnValue: 0.0,
+        returnValueForMissingStub: 0.0,
+      ) as double);
+
+  @override
+  double get creditOwedNow => (super.noSuchMethod(
+        Invocation.getter(#creditOwedNow),
+        returnValue: 0.0,
+        returnValueForMissingStub: 0.0,
+      ) as double);
+
+  @override
+  double get creditUnbilledInstallments => (super.noSuchMethod(
+        Invocation.getter(#creditUnbilledInstallments),
+        returnValue: 0.0,
+        returnValueForMissingStub: 0.0,
+      ) as double);
+
+  @override
+  String get creditLinesDescription => (super.noSuchMethod(
+        Invocation.getter(#creditLinesDescription),
+        returnValue: _i47.dummyValue<String>(
+          this,
+          Invocation.getter(#creditLinesDescription),
+        ),
+        returnValueForMissingStub: _i47.dummyValue<String>(
+          this,
+          Invocation.getter(#creditLinesDescription),
+        ),
+      ) as String);
+
+  @override
+  List<_i27.FinancialAccount> get cardPayerAccounts => (super.noSuchMethod(
+        Invocation.getter(#cardPayerAccounts),
         returnValue: <_i27.FinancialAccount>[],
         returnValueForMissingStub: <_i27.FinancialAccount>[],
       ) as List<_i27.FinancialAccount>);
@@ -7844,6 +8707,93 @@ class MockBillsReceivablesPresenter extends _i1.Mock
       ) as ({bool imminent, String label, bool overdue}));
 
   @override
+  ({int installments, int paid, int receivables, int setAsides, int upcoming})
+      tabCounts(_i78.InstallmentPresenter? installments) => (super.noSuchMethod(
+            Invocation.method(
+              #tabCounts,
+              [installments],
+            ),
+            returnValue: (
+              installments: 0,
+              paid: 0,
+              receivables: 0,
+              setAsides: 0,
+              upcoming: 0
+            ),
+            returnValueForMissingStub: (
+              installments: 0,
+              paid: 0,
+              receivables: 0,
+              setAsides: 0,
+              upcoming: 0
+            ),
+          ) as ({
+            int installments,
+            int paid,
+            int receivables,
+            int setAsides,
+            int upcoming
+          }));
+
+  @override
+  List<({String label, String sub, _i77.BillsSummaryTone tone, String value})>
+      monthSummaryLines(_i78.InstallmentPresenter? installments) =>
+          (super.noSuchMethod(
+            Invocation.method(
+              #monthSummaryLines,
+              [installments],
+            ),
+            returnValue: <({
+              String label,
+              String sub,
+              _i77.BillsSummaryTone tone,
+              String value
+            })>[],
+            returnValueForMissingStub: <({
+              String label,
+              String sub,
+              _i77.BillsSummaryTone tone,
+              String value
+            })>[],
+          ) as List<
+              ({
+                String label,
+                String sub,
+                _i77.BillsSummaryTone tone,
+                String value
+              })>);
+
+  @override
+  String fundingRowDetail(
+          ({
+            _i27.FinancialAccount? account,
+            double billsDue,
+            int count,
+            double setAsides,
+            double total
+          })? row) =>
+      (super.noSuchMethod(
+        Invocation.method(
+          #fundingRowDetail,
+          [row],
+        ),
+        returnValue: _i47.dummyValue<String>(
+          this,
+          Invocation.method(
+            #fundingRowDetail,
+            [row],
+          ),
+        ),
+        returnValueForMissingStub: _i47.dummyValue<String>(
+          this,
+          Invocation.method(
+            #fundingRowDetail,
+            [row],
+          ),
+        ),
+      ) as String);
+
+  @override
   List<_i77.ComingUpItem> comingUpItems(
     _i78.InstallmentPresenter? installments, {
     String? month,
@@ -7971,6 +8921,129 @@ class MockBillsReceivablesPresenter extends _i1.Mock
         returnValue: <_i32.BudgetedExpense>[],
         returnValueForMissingStub: <_i32.BudgetedExpense>[],
       ) as List<_i32.BudgetedExpense>);
+
+  @override
+  String receivableMonthFor({
+    required DateTime? expectedDate,
+    required String? asapMonth,
+  }) =>
+      (super.noSuchMethod(
+        Invocation.method(
+          #receivableMonthFor,
+          [],
+          {
+            #expectedDate: expectedDate,
+            #asapMonth: asapMonth,
+          },
+        ),
+        returnValue: _i47.dummyValue<String>(
+          this,
+          Invocation.method(
+            #receivableMonthFor,
+            [],
+            {
+              #expectedDate: expectedDate,
+              #asapMonth: asapMonth,
+            },
+          ),
+        ),
+        returnValueForMissingStub: _i47.dummyValue<String>(
+          this,
+          Invocation.method(
+            #receivableMonthFor,
+            [],
+            {
+              #expectedDate: expectedDate,
+              #asapMonth: asapMonth,
+            },
+          ),
+        ),
+      ) as String);
+
+  @override
+  DateTime dateInMonth(
+    String? month,
+    int? day,
+  ) =>
+      (super.noSuchMethod(
+        Invocation.method(
+          #dateInMonth,
+          [
+            month,
+            day,
+          ],
+        ),
+        returnValue: _FakeDateTime_12(
+          this,
+          Invocation.method(
+            #dateInMonth,
+            [
+              month,
+              day,
+            ],
+          ),
+        ),
+        returnValueForMissingStub: _FakeDateTime_12(
+          this,
+          Invocation.method(
+            #dateInMonth,
+            [
+              month,
+              day,
+            ],
+          ),
+        ),
+      ) as DateTime);
+
+  @override
+  DateTime defaultDateIn(String? month) => (super.noSuchMethod(
+        Invocation.method(
+          #defaultDateIn,
+          [month],
+        ),
+        returnValue: _FakeDateTime_12(
+          this,
+          Invocation.method(
+            #defaultDateIn,
+            [month],
+          ),
+        ),
+        returnValueForMissingStub: _FakeDateTime_12(
+          this,
+          Invocation.method(
+            #defaultDateIn,
+            [month],
+          ),
+        ),
+      ) as DateTime);
+
+  @override
+  List<String> monthChoices({required String? including}) =>
+      (super.noSuchMethod(
+        Invocation.method(
+          #monthChoices,
+          [],
+          {#including: including},
+        ),
+        returnValue: <String>[],
+        returnValueForMissingStub: <String>[],
+      ) as List<String>);
+
+  @override
+  String? savedElsewhereMessage(
+    String? month,
+    String? noun,
+  ) =>
+      (super.noSuchMethod(
+        Invocation.method(
+          #savedElsewhereMessage,
+          [
+            month,
+            noun,
+          ],
+        ),
+        returnValueForMissingStub: null,
+      ) as String?);
 
   @override
   _i17.Future<void> setMonth(String? month) => (super.noSuchMethod(
@@ -8833,6 +9906,28 @@ class MockBillsReceivablesPresenter extends _i1.Mock
         returnValue: 0.0,
         returnValueForMissingStub: 0.0,
       ) as double);
+
+  @override
+  String creditLineSubtitle(_i27.FinancialAccount? card) => (super.noSuchMethod(
+        Invocation.method(
+          #creditLineSubtitle,
+          [card],
+        ),
+        returnValue: _i47.dummyValue<String>(
+          this,
+          Invocation.method(
+            #creditLineSubtitle,
+            [card],
+          ),
+        ),
+        returnValueForMissingStub: _i47.dummyValue<String>(
+          this,
+          Invocation.method(
+            #creditLineSubtitle,
+            [card],
+          ),
+        ),
+      ) as String);
 
   @override
   List<_i27.FinancialAccount> payerAccountsFor(_i33.Bill? bill) =>

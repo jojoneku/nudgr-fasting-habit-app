@@ -81,4 +81,76 @@ void main() {
       expect(d.value, 1);
     });
   });
+
+  group('HubRings finance rings', () {
+    test('savingsRate idle, positive, and deficit', () {
+      expect(HubRings.savingsRate(rate: null).state, HubRingState.idle);
+
+      final pos = HubRings.savingsRate(rate: 0.25);
+      expect(pos.state, HubRingState.active);
+      expect(pos.value, closeTo(0.25, 0.001));
+      expect(pos.centerValue, '25%');
+      expect(pos.centerLabel, 'SAVED');
+
+      final neg = HubRings.savingsRate(rate: -0.15);
+      expect(neg.state, HubRingState.over);
+      expect(neg.value, 1);
+      expect(neg.centerLabel, 'DEFICIT');
+    });
+
+    test('billsPaid idle, partial, all paid, and overdue', () {
+      expect(
+        HubRings.billsPaid(paidCount: 0, totalCount: 0, hasOverdue: false)
+            .state,
+        HubRingState.idle,
+      );
+
+      final partial =
+          HubRings.billsPaid(paidCount: 2, totalCount: 5, hasOverdue: false);
+      expect(partial.state, HubRingState.active);
+      expect(partial.value, closeTo(0.4, 0.001));
+      expect(partial.centerValue, '2/5');
+      expect(partial.caption, 'Bills');
+
+      final done =
+          HubRings.billsPaid(paidCount: 5, totalCount: 5, hasOverdue: false);
+      expect(done.caption, 'All paid');
+      expect(done.value, 1);
+
+      final overdue =
+          HubRings.billsPaid(paidCount: 1, totalCount: 3, hasOverdue: true);
+      expect(overdue.state, HubRingState.over);
+      expect(overdue.caption, 'Overdue');
+    });
+
+    test('creditUsage idle, normal, and high limit warning', () {
+      expect(
+        HubRings.creditUsage(owed: 0, totalLimit: 0).state,
+        HubRingState.idle,
+      );
+
+      final normal = HubRings.creditUsage(owed: 25000, totalLimit: 100000);
+      expect(normal.state, HubRingState.active);
+      expect(normal.value, closeTo(0.25, 0.001));
+      expect(normal.centerValue, '25%');
+
+      final high = HubRings.creditUsage(owed: 85000, totalLimit: 100000);
+      expect(high.state, HubRingState.over);
+      expect(high.caption, 'High limit');
+    });
+
+    test('goalsProgress idle and active', () {
+      expect(
+        HubRings.goalsProgress(saved: 0, target: 0, goalCount: 0).state,
+        HubRingState.idle,
+      );
+
+      final active =
+          HubRings.goalsProgress(saved: 5000, target: 10000, goalCount: 2);
+      expect(active.state, HubRingState.active);
+      expect(active.value, closeTo(0.5, 0.001));
+      expect(active.centerValue, '50%');
+      expect(active.caption, '2 goals');
+    });
+  });
 }

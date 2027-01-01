@@ -335,7 +335,7 @@ class SettingsScreen extends StatelessWidget {
           ),
           child: Row(
             children: [
-              AppIconBadge(icon: _heroSlotIcon(slots[i])),
+              AppIconBadge(icon: hubHeroSlotIcon(slots[i])),
               const SizedBox(width: 12),
               Expanded(
                 child: Text('Ring ${i + 1}', style: theme.textTheme.bodyLarge),
@@ -351,7 +351,8 @@ class SettingsScreen extends StatelessWidget {
                 },
                 items: [
                   for (final s in HubHeroSlot.values)
-                    DropdownMenuItem(value: s, child: Text(_heroSlotLabel(s))),
+                    DropdownMenuItem(
+                        value: s, child: Text(hubHeroSlotLabel(s))),
                 ],
               ),
             ],
@@ -372,22 +373,6 @@ class SettingsScreen extends StatelessWidget {
       children: children,
     );
   }
-
-  static IconData _heroSlotIcon(HubHeroSlot slot) => switch (slot) {
-        HubHeroSlot.fast => Icons.timer_outlined,
-        HubHeroSlot.food => Icons.restaurant,
-        HubHeroSlot.move => Icons.directions_run,
-        HubHeroSlot.macros => Icons.egg_alt_outlined,
-        HubHeroSlot.finance => Icons.account_balance_wallet_outlined,
-      };
-
-  static String _heroSlotLabel(HubHeroSlot slot) => switch (slot) {
-        HubHeroSlot.fast => 'Fast',
-        HubHeroSlot.food => 'Food',
-        HubHeroSlot.move => 'Move',
-        HubHeroSlot.macros => 'Macros',
-        HubHeroSlot.finance => 'Budget',
-      };
 
   AppGroupedListSection _voiceAssistantSection(BuildContext context) {
     final theme = Theme.of(context);
