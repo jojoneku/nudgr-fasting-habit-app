@@ -29,6 +29,7 @@ import '../utils/food_unit_converter.dart';
 import '../utils/on_device_vision_parser.dart';
 import 'ai_coach_service.dart';
 import 'device_specs_service.dart';
+import 'on_device_load_guard.dart';
 import 'resumable_model_downloader.dart';
 import '../utils/finance_entry_extraction.dart';
 
@@ -46,6 +47,7 @@ class OnDeviceAiCoachService implements AiCoachService {
   final Future<String?> Function()? tokenProvider;
   final DeviceSpecsService _deviceSpecsService;
   final ResumableModelDownloader _downloader;
+  final OnDeviceLoadGuard _loadGuard;
   final Future<String?> Function()? _loadSavedModelKey;
   final Future<void> Function(String?)? _saveModelKey;
 
@@ -53,14 +55,18 @@ class OnDeviceAiCoachService implements AiCoachService {
     this.tokenProvider,
     DeviceSpecsService? deviceSpecsService,
     ResumableModelDownloader? downloader,
+    OnDeviceLoadGuard? loadGuard,
     Future<String?> Function()? loadSavedModelKey,
     Future<void> Function(String?)? saveModelKey,
   })  : _deviceSpecsService = deviceSpecsService ?? DeviceSpecsService(),
         _downloader = downloader ?? createResumableModelDownloader(),
+        _loadGuard = loadGuard ?? createOnDeviceLoadGuard(),
         _loadSavedModelKey = loadSavedModelKey,
         _saveModelKey = saveModelKey;
 
   InferenceModel? _model;
+  Future<InferenceModel?>? _loadingFuture;
+  String? _loadErrorMessage;
   bool _isDownloading = false;
   int _downloadProgress = 0;
   ModelDownloadProgress? _liveProgress;
@@ -84,7 +90,17 @@ class OnDeviceAiCoachService implements AiCoachService {
   AiCoachTier get tier => AiCoachTier.onDevice;
 
   @override
-  bool get isAvailable => _model != null && !_deviceIncompatible;
+  bool get isAvailable =>
+      (_model != null || _installedSpec != null) &&
+      !_deviceIncompatible &&
+      _loadErrorMessage == null;
+
+  /// Whether the native LiteRT-LM model is currently loaded into memory.
+  bool get isModelLoaded => _model != null;
+
+  /// Plain-language error message when the installed model failed or crashed
+  /// while loading natively.
+  String? get loadErrorMessage => _loadErrorMessage;
 
   @override
   bool get supportsVision => isAvailable && activeSpec.supportsVision;
@@ -140,8 +156,9 @@ class OnDeviceAiCoachService implements AiCoachService {
 
   // ── Lifecycle ─────────────────────────────────────────────────────────────
 
-  /// Call once at app start — reads device specs and silently loads any
-  /// already-installed model.
+  /// Call once at app start — reads device specs and reconciles crash-guard
+  /// state without entering native LiteRT-LM FFI. The model is loaded lazily
+  /// on first inference or after a fresh download.
   Future<void> init() async {
     _deviceSpecs = await _deviceSpecsService.getSpecs();
     final savedKey = await _loadSavedModelKey?.call();
@@ -157,8 +174,11 @@ class OnDeviceAiCoachService implements AiCoachService {
     _installedSpec = savedSpec ?? await _detectInstalledSpec();
     if (_installedSpec != null) {
       _selectedSpec = _installedSpec!;
+      final state = await _loadGuard.reconcile(_installedSpec!.fileName);
+      if (state.cpuCrashed) {
+        _loadErrorMessage = _crashMessageFor(_installedSpec!);
+      }
     }
-    await _loadModel();
   }
 
   Future<void> _refreshPartialDownloads() async {
@@ -226,7 +246,7 @@ class OnDeviceAiCoachService implements AiCoachService {
       );
 
       if (_installedSpec?.id == target.id && FlutterGemma.hasActiveModel()) {
-        await _loadModel();
+        await _ensureModelLoaded();
         return;
       }
 
@@ -256,9 +276,11 @@ class OnDeviceAiCoachService implements AiCoachService {
       _installedSpec = target;
       _selectedSpec = target;
       _deviceIncompatible = false;
+      _loadErrorMessage = null;
+      await _loadGuard.clear();
       await _saveModelKey?.call(target.storageKey);
 
-      await _loadModel();
+      await _ensureModelLoaded();
     } finally {
       _isDownloading = false;
       _liveProgress = null;
@@ -292,6 +314,9 @@ class OnDeviceAiCoachService implements AiCoachService {
   Future<void> _uninstallExistingModels({String? exceptFileName}) async {
     await _model?.close();
     _model = null;
+    _loadErrorMessage = null;
+    _deviceIncompatible = false;
+    await _loadGuard.clear();
     _normalizeCache.clear();
     _macroForItemsCache.clear();
     _financeClassifierCache.clear();
@@ -328,34 +353,94 @@ class OnDeviceAiCoachService implements AiCoachService {
     }
   }
 
-  Future<void> _loadModel() async {
-    final enableVision = activeSpec.supportsVision;
-    try {
-      _model = await FlutterGemma.getActiveModel(
-        maxTokens: 4096,
-        preferredBackend: PreferredBackend.gpu,
-        supportImage: enableVision,
-        maxNumImages: enableVision ? 1 : null,
-      );
-    } catch (gpuError) {
+  int _maxTokensForDevice() {
+    final ram = _deviceSpecs.totalRamMb;
+    if (ram != null && ram < 12000) return 2048;
+    return 4096;
+  }
+
+  String _crashMessageFor(OnDeviceModelSpec spec) => switch (spec.id) {
+        OnDeviceModelId.gemma4E4b =>
+          "Gemma 4 E4B couldn't load on this device. Remove it and try Gemma 4 E2B or Qwen3 0.6B, or switch to Cloud AI.",
+        OnDeviceModelId.gemma4E2b =>
+          "Gemma 4 E2B couldn't load on this device. Remove it and try Qwen3 0.6B, or switch to Cloud AI.",
+        OnDeviceModelId.qwen3_06b =>
+          "Qwen3 0.6B couldn't load on this device's hardware. Switch to Cloud AI instead.",
+      };
+
+  Future<InferenceModel?> _ensureModelLoaded() {
+    if (_model != null) return Future.value(_model);
+    if (_installedSpec == null ||
+        _deviceIncompatible ||
+        _loadErrorMessage != null) {
+      return Future.value(null);
+    }
+    final inFlight = _loadingFuture;
+    if (inFlight != null) return inFlight;
+    final future = _loadModelInternal().whenComplete(() {
+      _loadingFuture = null;
+    });
+    _loadingFuture = future;
+    return future;
+  }
+
+  Future<InferenceModel?> _loadModelInternal() async {
+    final spec = activeSpec;
+    final modelFile = spec.fileName;
+    final state = await _loadGuard.reconcile(modelFile);
+    if (state.cpuCrashed) {
+      _loadErrorMessage = _crashMessageFor(spec);
+      return null;
+    }
+
+    final enableVision = spec.supportsVision;
+    final maxTokens = _maxTokensForDevice();
+    final tryGpu = !state.gpuCrashed && !_deviceSpecs.preferCpuBackend;
+
+    if (tryGpu) {
+      await _loadGuard.markAttemptStart(modelFile, 'gpu');
       try {
-        _model = await FlutterGemma.getActiveModel(
-          maxTokens: 4096,
-          preferredBackend: PreferredBackend.cpu,
+        final model = await FlutterGemma.getActiveModel(
+          maxTokens: maxTokens,
+          preferredBackend: PreferredBackend.gpu,
           supportImage: enableVision,
           maxNumImages: enableVision ? 1 : null,
         );
-      } catch (cpuError) {
-        final msg = cpuError.toString().toLowerCase();
-        if (msg.contains('opencl') ||
-            msg.contains('can not find') ||
-            msg.contains('litert')) {
-          _deviceIncompatible = true;
-          debugPrint('OnDeviceAiCoachService: device incompatible — $cpuError');
-        } else {
-          debugPrint('OnDeviceAiCoachService: model load failed: $cpuError');
-        }
+        _model = model;
+        await _loadGuard.markSucceeded(modelFile);
+        return _model;
+      } catch (gpuError) {
+        debugPrint(
+          'OnDeviceAiCoachService: GPU load failed, trying CPU: $gpuError',
+        );
+        await _loadGuard.markFailed(modelFile, 'gpu');
       }
+    }
+
+    await _loadGuard.markAttemptStart(modelFile, 'cpu');
+    try {
+      final model = await FlutterGemma.getActiveModel(
+        maxTokens: maxTokens,
+        preferredBackend: PreferredBackend.cpu,
+        supportImage: enableVision,
+        maxNumImages: enableVision ? 1 : null,
+      );
+      _model = model;
+      await _loadGuard.markSucceeded(modelFile);
+      return _model;
+    } catch (cpuError) {
+      await _loadGuard.markFailed(modelFile, 'cpu');
+      final msg = cpuError.toString().toLowerCase();
+      if (msg.contains('opencl') ||
+          msg.contains('can not find') ||
+          msg.contains('litert')) {
+        _deviceIncompatible = true;
+        debugPrint('OnDeviceAiCoachService: device incompatible — $cpuError');
+      } else {
+        debugPrint('OnDeviceAiCoachService: model load failed: $cpuError');
+      }
+      _loadErrorMessage = _crashMessageFor(spec);
+      return null;
     }
   }
 
@@ -388,9 +473,9 @@ class OnDeviceAiCoachService implements AiCoachService {
     required AiCoachContext context,
     bool isThinking = false,
   }) async* {
-    final model = _model;
+    final model = await _ensureModelLoaded();
     if (model == null) {
-      yield _unavailableMessage(context);
+      yield _loadErrorMessage ?? _unavailableMessage(context);
       return;
     }
 
@@ -493,7 +578,7 @@ class OnDeviceAiCoachService implements AiCoachService {
       return quick;
     }
 
-    final model = _model;
+    final model = await _ensureModelLoaded();
     if (model == null) {
       // No model available — return best-effort rule-based result.
       return quick.isNotEmpty ? quick : null;
@@ -687,7 +772,7 @@ class OnDeviceAiCoachService implements AiCoachService {
     String mimeType,
     String? caption,
   ) async {
-    final model = _model;
+    final model = await _ensureModelLoaded();
     if (model == null || !activeSpec.supportsVision) {
       return const PhotoParseResult(PhotoParseStatus.unavailable);
     }
@@ -710,7 +795,7 @@ class OnDeviceAiCoachService implements AiCoachService {
     String mimeType,
     String? note,
   ) async {
-    final model = _model;
+    final model = await _ensureModelLoaded();
     if (model == null || !activeSpec.supportsVision) {
       return const ReceiptParseResult(ReceiptParseStatus.unavailable);
     }
@@ -769,7 +854,7 @@ class OnDeviceAiCoachService implements AiCoachService {
 
   @override
   Future<AiMealEstimate?> estimateMacros(String description) async {
-    final model = _model;
+    final model = await _ensureModelLoaded();
     if (model == null) return null;
 
     final chat = await model.createChat(
@@ -869,7 +954,7 @@ class OnDeviceAiCoachService implements AiCoachService {
   /// Replaces the old normalize+macro-estimate two-call dance with one pass.
   @override
   Future<List<ExtractedFoodItem>?> extractFoodItems(String text) async {
-    final model = _model;
+    final model = await _ensureModelLoaded();
     if (model == null) return null;
 
     final chat = await model.createChat(
@@ -913,7 +998,7 @@ class OnDeviceAiCoachService implements AiCoachService {
     String text,
     List<FoodSearchCandidate> candidates,
   ) async {
-    final model = _model;
+    final model = await _ensureModelLoaded();
     if (model == null) return null;
 
     final chat = await model.createChat(
@@ -1159,7 +1244,7 @@ class OnDeviceAiCoachService implements AiCoachService {
 
   @override
   Future<List<AiParsedFood>?> normalizeFoodInput(List<String> fragments) async {
-    final model = _model;
+    final model = await _ensureModelLoaded();
     if (model == null || fragments.isEmpty) return null;
 
     final cacheKey = jsonEncode(fragments);
@@ -1241,7 +1326,7 @@ class OnDeviceAiCoachService implements AiCoachService {
     String userQuery,
     List<FoodSearchCandidate> candidates,
   ) async {
-    final model = _model;
+    final model = await _ensureModelLoaded();
     if (model == null || candidates.isEmpty) return null;
 
     // Number candidates 1..N for the prompt; keep ids on a parallel list.
@@ -1324,7 +1409,7 @@ class OnDeviceAiCoachService implements AiCoachService {
       );
     }
 
-    final model = _model;
+    final model = await _ensureModelLoaded();
     if (model == null) return null;
 
     final activeAccounts = accounts
@@ -1392,7 +1477,7 @@ class OnDeviceAiCoachService implements AiCoachService {
     required List<FinancialAccount> accounts,
     required List<FinanceCategory> categories,
   }) async {
-    final model = _model;
+    final model = await _ensureModelLoaded();
     if (model == null || _deviceIncompatible) return null;
     final chat = await model.createChat(
       temperature: 0.1,
@@ -1455,7 +1540,7 @@ class OnDeviceAiCoachService implements AiCoachService {
   @override
   Future<List<AiItemEstimate>?> estimateMacrosForItems(
       List<AiParsedFood> items) async {
-    final model = _model;
+    final model = await _ensureModelLoaded();
     if (model == null || items.isEmpty) return null;
 
     final cacheKey =

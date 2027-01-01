@@ -13,12 +13,47 @@ class DeviceSpecs {
   /// Available internal storage for model files, in megabytes.
   final int? availableStorageMb;
 
+  /// SoC manufacturer reported by Android 12+ (`Build.SOC_MANUFACTURER`).
+  final String? socManufacturer;
+
+  /// Hardware platform name reported by Android (`Build.HARDWARE`).
+  final String? hardware;
+
   const DeviceSpecs({
     this.totalRamMb,
     this.availableStorageMb,
+    this.socManufacturer,
+    this.hardware,
   });
 
   bool get isKnown => totalRamMb != null || availableStorageMb != null;
+
+  /// Whether LiteRT-LM should skip the OpenCL GPU delegate and go straight to
+  /// CPU on this device.
+  ///
+  /// Mali / MediaTek / Exynos / Tensor / Unisoc / Kirin devices hit native
+  /// `SIGSEGV` crashes in `libLiteRtOpenClAccelerator.so` on the bundled
+  /// runtime, so skipping GPU avoids crashing the process before Dart can catch
+  /// an error.
+  bool get preferCpuBackend {
+    final soc = socManufacturer?.toLowerCase() ?? '';
+    final hw = hardware?.toLowerCase() ?? '';
+    if (soc.contains('mediatek') ||
+        soc.contains('samsung') ||
+        soc.contains('google') ||
+        soc.contains('unisoc') ||
+        soc.contains('hisilicon')) {
+      return true;
+    }
+    return hw.startsWith('mt') ||
+        hw.contains('mali') ||
+        hw.contains('exynos') ||
+        hw.contains('tensor') ||
+        hw.contains('gs101') ||
+        hw.contains('gs201') ||
+        hw.contains('zuma') ||
+        hw.contains('kirin');
+  }
 
   /// Human-readable RAM label (e.g. "12 GB RAM").
   ///

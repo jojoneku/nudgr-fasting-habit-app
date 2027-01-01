@@ -940,9 +940,11 @@ class AiCoachPresenter extends ChangeNotifier with SafeNotifier {
       if (_entryPoint == AiCoachEntryPoint.financeAdvisor) {
         if (_preferOffline) {
           if (!_service.isAvailable) {
-            throw const AiCoachException(
-                'No on-device model downloaded yet. Pick one in the model '
-                'switcher or switch back to Cloud.');
+            throw AiCoachException(
+              onDeviceLoadError ??
+                  'No on-device model downloaded yet. Pick one in the model '
+                      'switcher or switch back to Cloud.',
+            );
           }
           _activeTier = AiCoachTier.onDevice;
           final stream = _service.respond(
@@ -1888,6 +1890,8 @@ class AiCoachPresenter extends ChangeNotifier with SafeNotifier {
   ModelDownloadProgress? get liveDownloadProgress =>
       _onDeviceService?.liveDownloadProgress;
 
+  String? get onDeviceLoadError => _onDeviceService?.loadErrorMessage;
+
   ModelDownloadProgress? partialDownloadFor(OnDeviceModelSpec spec) =>
       _onDeviceService?.partialProgressFor(spec);
 
@@ -2055,8 +2059,9 @@ class AiCoachPresenter extends ChangeNotifier with SafeNotifier {
         _modelSwitchNotice = isOfflineModelAvailable
             ? 'Offline mode (${activeModel.displayName}): read-only answers '
                 'from your snapshot. Ledger edits & deep lookups need Cloud.'
-            : 'No offline model downloaded yet. Pick one in the model switcher '
-                'to chat offline.';
+            : (onDeviceLoadError ??
+                'No offline model downloaded yet. Pick one in the model '
+                    'switcher to chat offline.');
       } else if (hadConversation) {
         _modelSwitchNotice =
             'Switched to Offline (${activeModel.displayName}). Continuing '

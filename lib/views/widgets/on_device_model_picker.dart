@@ -29,8 +29,8 @@ class OnDeviceModelPicker extends StatelessWidget {
     final partial = presenter.partialDownloadFor(selected);
     final warning = presenter.modelWarning(selected);
     final canDownload = presenter.canDownloadModel(selected);
-    final isSelectedInstalled =
-        installed?.id == selected.id && presenter.isModelAvailable;
+    final isSelectedInstalled = installed?.id == selected.id;
+    final displayError = presenter.errorMessage ?? presenter.onDeviceLoadError;
     final deviceSummary = presenter.deviceSpecs.summaryLabel;
 
     return Column(
@@ -63,7 +63,7 @@ class OnDeviceModelPicker extends StatelessWidget {
             spec: spec,
             isSelected: selected.id == spec.id,
             isRecommended: recommended.id == spec.id,
-            isInstalled: installed?.id == spec.id && presenter.isModelAvailable,
+            isInstalled: installed?.id == spec.id,
             partialProgress: presenter.partialDownloadFor(spec),
             enabled: !downloading,
             onTap: () => presenter.selectOnDeviceModel(spec),
@@ -94,9 +94,9 @@ class OnDeviceModelPicker extends StatelessWidget {
           ),
           const SizedBox(height: 8),
         ],
-        if (presenter.errorMessage != null) ...[
+        if (displayError != null) ...[
           Text(
-            presenter.errorMessage!,
+            displayError,
             style: theme.textTheme.bodySmall?.copyWith(
               color: cs.error,
               fontSize: 11,

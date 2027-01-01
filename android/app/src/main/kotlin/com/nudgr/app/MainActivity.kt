@@ -247,10 +247,18 @@ class MainActivity : FlutterFragmentActivity() {
                             val stat = StatFs(filesDir.path)
                             val availableStorageMb =
                                 (stat.availableBytes / (1024L * 1024L)).toInt()
+                            val socManufacturer =
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                                    Build.SOC_MANUFACTURER
+                                } else {
+                                    null
+                                }
                             result.success(
                                 mapOf(
                                     "totalRamMb" to totalRamMb,
                                     "availableStorageMb" to availableStorageMb,
+                                    "socManufacturer" to socManufacturer,
+                                    "hardware" to Build.HARDWARE,
                                 ),
                             )
                         } catch (e: Exception) {

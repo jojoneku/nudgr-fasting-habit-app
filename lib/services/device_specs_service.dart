@@ -34,6 +34,8 @@ class DeviceSpecsService {
         _cached = DeviceSpecs(
           totalRamMb: (raw['totalRamMb'] as num?)?.toInt(),
           availableStorageMb: (raw['availableStorageMb'] as num?)?.toInt(),
+          socManufacturer: raw['socManufacturer'] as String?,
+          hardware: raw['hardware'] as String?,
         );
       }
     } on MissingPluginException {

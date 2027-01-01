@@ -119,4 +119,37 @@ void main() {
       expect(OnDeviceModelSpec.fromStorageKey('unknown'), isNull);
     });
   });
+
+  group('DeviceSpecs.preferCpuBackend', () {
+    test('prefers CPU on MediaTek, Samsung/Exynos, Google/Tensor', () {
+      expect(
+        const DeviceSpecs(socManufacturer: 'Mediatek', hardware: 'mt6789')
+            .preferCpuBackend,
+        isTrue,
+      );
+      expect(
+        const DeviceSpecs(socManufacturer: 'Samsung', hardware: 'exynos2400')
+            .preferCpuBackend,
+        isTrue,
+      );
+      expect(
+        const DeviceSpecs(socManufacturer: 'Google', hardware: 'zuma')
+            .preferCpuBackend,
+        isTrue,
+      );
+      expect(
+        const DeviceSpecs(hardware: 'mt6895').preferCpuBackend,
+        isTrue,
+      );
+    });
+
+    test('allows GPU on Qualcomm or unknown hardware', () {
+      expect(
+        const DeviceSpecs(socManufacturer: 'QTI', hardware: 'qcom')
+            .preferCpuBackend,
+        isFalse,
+      );
+      expect(const DeviceSpecs().preferCpuBackend, isFalse);
+    });
+  });
 }
