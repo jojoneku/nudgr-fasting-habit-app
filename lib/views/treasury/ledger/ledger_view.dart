@@ -1118,7 +1118,7 @@ class _FilterSortButton extends StatelessWidget {
           child: GestureDetector(
             onTap: onOpenFilters,
             child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 8),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
               decoration: BoxDecoration(
                 color: active
                     ? blue.withValues(alpha: 0.15)
@@ -1131,7 +1131,7 @@ class _FilterSortButton extends StatelessWidget {
                 children: [
                   Icon(Icons.tune_rounded,
                       size: 15, color: active ? blue : cs.onSurfaceVariant),
-                  const SizedBox(width: 6),
+                  const SizedBox(width: 5),
                   Flexible(
                     child: Text(
                       'Filter & sort',
@@ -1146,7 +1146,7 @@ class _FilterSortButton extends StatelessWidget {
                     ),
                   ),
                   if (count > 0) ...[
-                    const SizedBox(width: 6),
+                    const SizedBox(width: 5),
                     Container(
                       padding: const EdgeInsets.symmetric(
                           horizontal: 6, vertical: 1),
