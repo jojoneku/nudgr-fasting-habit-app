@@ -22,6 +22,7 @@ class IoResumableModelDownloader implements ResumableModelDownloader {
   static const _maxRedirects = 8;
 
   final Future<Directory> Function() _baseDirProvider;
+  final bool _useDefaultDirs;
   final HttpClient Function() _httpClientFactory;
   final int maxAutoRetries;
   final Duration stallTimeout;
@@ -36,7 +37,8 @@ class IoResumableModelDownloader implements ResumableModelDownloader {
     this.maxAutoRetries = 6,
     this.stallTimeout = const Duration(seconds: 45),
     this.retryBaseDelay = const Duration(seconds: 2),
-  })  : _baseDirProvider = baseDirProvider ?? _defaultBaseDir,
+  })  : _useDefaultDirs = baseDirProvider == null,
+        _baseDirProvider = baseDirProvider ?? _defaultBaseDir,
         _httpClientFactory = httpClientFactory ?? HttpClient.new;
 
   static Future<Directory> _defaultBaseDir() async {
@@ -98,6 +100,21 @@ class IoResumableModelDownloader implements ResumableModelDownloader {
     final file = await _finalFile(fileName);
     if (await file.exists() && await file.length() > 0) {
       return file.path;
+    }
+    // Check where legacy flutter_gemma fromNetwork() stored downloaded models.
+    if (_useDefaultDirs) {
+      try {
+        final docsDir = await getApplicationDocumentsDirectory();
+        final legacyFile =
+            File('${docsDir.path}${Platform.pathSeparator}$fileName');
+        if (await legacyFile.exists() && await legacyFile.length() > 0) {
+          return legacyFile.path;
+        }
+      } catch (e) {
+        debugPrint(
+          'ResumableModelDownloader: legacy path lookup failed for $fileName: $e',
+        );
+      }
     }
     return null;
   }

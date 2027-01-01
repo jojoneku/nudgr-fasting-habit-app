@@ -1076,7 +1076,8 @@ class _ModelSwitcherSheet extends StatelessWidget {
                       icon: Icons.phone_android_outlined,
                       title: 'Offline · ${presenter.activeModel.displayName}',
                       subtitle: presenter.isOfflineModelAvailable
-                          ? 'Runs on your phone · private · read-only in Nudgy'
+                          ? 'Runs on your phone · read-only in Nudgy'
+                              '${presenter.onDeviceRuntimeStatsLabel != null ? ' · ${presenter.onDeviceRuntimeStatsLabel}' : ''}'
                           : (presenter.onDeviceLoadError != null
                               ? 'Could not load — pick another model below'
                               : 'Not downloaded yet — pick a model below'),
