@@ -108,6 +108,10 @@ abstract class StorageService {
   static const String kOnDeviceModelId = 'onDeviceModelId';
   // Voice input auto-send preference — DEVICE-LEVEL / UNSCOPED.
   static const String kVoiceAutoSend = 'voice.autoSend';
+  // Nudgy persona preference (preset + optional tone-only custom style) —
+  // DEVICE-LEVEL / UNSCOPED, applies to both Cloud and On-device AI.
+  static const String kNudgyPersonaPreset = 'ai.nudgyPersonaPreset';
+  static const String kNudgyCustomPersona = 'ai.nudgyCustomPersona';
   // Hub hero-ring slot config — DEVICE-LEVEL / UNSCOPED, like [kThemeMode]
   // (it's a UI layout preference). Empty/absent ⇒ auto-resolved default.
   static const String kHeroSlots = 'hub.heroSlots';
@@ -373,6 +377,12 @@ abstract class StorageService {
   Future<bool> loadUseCloudAi();
   Future<void> saveVoiceAutoSend(bool value) async {}
   Future<bool> loadVoiceAutoSend() async => true;
+
+  //  Nudgy persona (device-level / unscoped; applies to Cloud and Offline AI).
+  Future<void> saveNudgyPersonaPreset(String preset) async {}
+  Future<String?> loadNudgyPersonaPreset() async => null;
+  Future<void> saveNudgyCustomPersona(String? customStyle) async {}
+  Future<String?> loadNudgyCustomPersona() async => null;
 
   //  On-device LLM selection (device-level / unscoped). Null clears it.
   Future<void> saveOnDeviceModelId(String? modelId) async {}

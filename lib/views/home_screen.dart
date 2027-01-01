@@ -202,6 +202,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       cloudFallback: _cloudAi,
       toolExecutor: _treasury.financeActions,
       telemetry: _cloudAi,
+      settings: widget.settingsPresenter,
     );
     _aiCoachPresenter.setTier(
       widget.settingsPresenter.useCloudAi

@@ -494,6 +494,9 @@ class CloudAiCoachService
           'profile': profile.trim(),
         if (historical != null && historical.trim().isNotEmpty)
           'historical': historical.trim(),
+        'persona_preset': context.nudgyPersona.preset.storageKey,
+        if (context.nudgyPersona.hasCustomStyle)
+          'custom_persona': context.nudgyPersona.customStyle,
       },
       if (imagePairs.isNotEmpty)
         'images': [
@@ -1341,5 +1344,8 @@ class CloudAiCoachService
         if (ctx.monthBudget != null) 'monthBudget': ctx.monthBudget,
         if (ctx.monthSpent != null) 'monthSpent': ctx.monthSpent,
         if (ctx.selectedMonth != null) 'selectedMonth': ctx.selectedMonth,
+        'personaPreset': ctx.nudgyPersona.preset.storageKey,
+        if (ctx.nudgyPersona.hasCustomStyle)
+          'customPersona': ctx.nudgyPersona.customStyle,
       };
 }
