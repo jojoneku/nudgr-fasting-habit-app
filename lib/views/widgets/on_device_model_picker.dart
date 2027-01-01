@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../app_colors.dart';
 import '../../models/on_device_model_spec.dart';
 import '../../presenters/ai_coach_presenter.dart';
+import '../../services/resumable_model_downloader.dart';
 import 'system/system.dart';
 
 /// Spec-aware selector for the on-device LiteRT-LM model (Gemma 4 E4B / E2B /
@@ -24,6 +25,8 @@ class OnDeviceModelPicker extends StatelessWidget {
     final installed = presenter.installedModel;
     final downloading = presenter.isDownloading;
     final progress = presenter.downloadProgress ?? 0;
+    final liveProgress = presenter.liveDownloadProgress;
+    final partial = presenter.partialDownloadFor(selected);
     final warning = presenter.modelWarning(selected);
     final canDownload = presenter.canDownloadModel(selected);
     final isSelectedInstalled =
@@ -61,6 +64,7 @@ class OnDeviceModelPicker extends StatelessWidget {
             isSelected: selected.id == spec.id,
             isRecommended: recommended.id == spec.id,
             isInstalled: installed?.id == spec.id && presenter.isModelAvailable,
+            partialProgress: presenter.partialDownloadFor(spec),
             enabled: !downloading,
             onTap: () => presenter.selectOnDeviceModel(spec),
           ),
@@ -111,15 +115,21 @@ class OnDeviceModelPicker extends StatelessWidget {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text(
-                progress >= 100
-                    ? 'Loading ${selected.displayName}…'
-                    : 'Downloading ${selected.displayName}…',
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: cs.onSurfaceVariant,
-                  fontSize: 11,
+              Expanded(
+                child: Text(
+                  progress >= 100
+                      ? 'Loading ${selected.displayName}…'
+                      : liveProgress != null
+                          ? 'Downloading ${selected.displayName} · ${liveProgress.formattedProgress}'
+                          : 'Downloading ${selected.displayName}…',
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: cs.onSurfaceVariant,
+                    fontSize: 11,
+                  ),
                 ),
               ),
+              const SizedBox(width: 8),
               Text(
                 '$progress%',
                 style: theme.textTheme.labelSmall?.copyWith(
@@ -129,6 +139,17 @@ class OnDeviceModelPicker extends StatelessWidget {
               ),
             ],
           ),
+          if (progress < 100) ...[
+            const SizedBox(height: 8),
+            SizedBox(
+              height: 44,
+              child: OutlinedButton.icon(
+                onPressed: presenter.pauseModelDownload,
+                icon: const Icon(Icons.pause_outlined, size: 18),
+                label: const Text('Pause download'),
+              ),
+            ),
+          ],
         ] else if (isSelectedInstalled) ...[
           const SizedBox(height: 4),
           SizedBox(
@@ -138,6 +159,24 @@ class OnDeviceModelPicker extends StatelessWidget {
               icon: const Icon(Icons.delete_outline, size: 18),
               label: Text(
                   'Remove ${selected.displayName} (${selected.sizeLabel})'),
+            ),
+          ),
+        ] else if (partial != null) ...[
+          const SizedBox(height: 4),
+          AppPrimaryButton(
+            label:
+                'Resume ${selected.displayName} (${partial.formattedProgress})',
+            leading: Icons.play_arrow_outlined,
+            onPressed: canDownload ? presenter.downloadModel : null,
+            height: 46,
+          ),
+          const SizedBox(height: 4),
+          SizedBox(
+            height: 44,
+            child: TextButton.icon(
+              onPressed: () => presenter.discardPartialDownload(selected),
+              icon: const Icon(Icons.delete_outline, size: 18),
+              label: const Text('Discard partial download'),
             ),
           ),
         ] else ...[
@@ -161,6 +200,7 @@ class _ModelOptionTile extends StatelessWidget {
   final bool isSelected;
   final bool isRecommended;
   final bool isInstalled;
+  final ModelDownloadProgress? partialProgress;
   final bool enabled;
   final VoidCallback onTap;
 
@@ -169,6 +209,7 @@ class _ModelOptionTile extends StatelessWidget {
     required this.isSelected,
     required this.isRecommended,
     required this.isInstalled,
+    this.partialProgress,
     required this.enabled,
     required this.onTap,
   });
@@ -240,6 +281,14 @@ class _ModelOptionTile extends StatelessWidget {
                             AppBadge(
                               text: 'Ready',
                               color: context.appColors.success,
+                              variant: AppBadgeVariant.tonal,
+                            )
+                          else if (partialProgress != null)
+                            AppBadge(
+                              text: partialProgress!.totalBytes != null
+                                  ? 'Paused · ${partialProgress!.percent}%'
+                                  : 'Paused · ${partialProgress!.formattedProgress}',
+                              color: cs.secondary,
                               variant: AppBadgeVariant.tonal,
                             ),
                         ],

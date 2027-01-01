@@ -29,6 +29,7 @@ import '../utils/food_unit_converter.dart';
 import '../utils/on_device_vision_parser.dart';
 import 'ai_coach_service.dart';
 import 'device_specs_service.dart';
+import 'resumable_model_downloader.dart';
 import '../utils/finance_entry_extraction.dart';
 
 /// On-device AI Coach powered by LiteRT-LM via `flutter_gemma` +
@@ -44,21 +45,26 @@ import '../utils/finance_entry_extraction.dart';
 class OnDeviceAiCoachService implements AiCoachService {
   final Future<String?> Function()? tokenProvider;
   final DeviceSpecsService _deviceSpecsService;
+  final ResumableModelDownloader _downloader;
   final Future<String?> Function()? _loadSavedModelKey;
   final Future<void> Function(String?)? _saveModelKey;
 
   OnDeviceAiCoachService({
     this.tokenProvider,
     DeviceSpecsService? deviceSpecsService,
+    ResumableModelDownloader? downloader,
     Future<String?> Function()? loadSavedModelKey,
     Future<void> Function(String?)? saveModelKey,
   })  : _deviceSpecsService = deviceSpecsService ?? DeviceSpecsService(),
+        _downloader = downloader ?? createResumableModelDownloader(),
         _loadSavedModelKey = loadSavedModelKey,
         _saveModelKey = saveModelKey;
 
   InferenceModel? _model;
   bool _isDownloading = false;
   int _downloadProgress = 0;
+  ModelDownloadProgress? _liveProgress;
+  final Map<OnDeviceModelId, ModelDownloadProgress> _partialDownloads = {};
   bool _deviceIncompatible = false;
 
   DeviceSpecs _deviceSpecs = const DeviceSpecs();
@@ -87,6 +93,24 @@ class OnDeviceAiCoachService implements AiCoachService {
 
   @override
   int? get downloadProgress => _isDownloading ? _downloadProgress : null;
+
+  /// Live byte-level download progress while a download is active.
+  ModelDownloadProgress? get liveDownloadProgress =>
+      _isDownloading ? _liveProgress : null;
+
+  /// Persisted partial download progress for [spec], if a `.part` file exists.
+  ModelDownloadProgress? partialProgressFor(OnDeviceModelSpec spec) =>
+      _partialDownloads[spec.id];
+
+  /// Whether [deviceSpecs] has enough free storage to start or resume [spec],
+  /// crediting bytes already written to `<fileName>.part`.
+  bool hasStorageFor(OnDeviceModelSpec spec) {
+    final free = _deviceSpecs.availableStorageMb;
+    if (free == null) return true;
+    final partialMb =
+        (_partialDownloads[spec.id]?.downloadedBytes ?? 0) ~/ (1024 * 1024);
+    return free + partialMb >= spec.minRequiredStorageMb;
+  }
 
   /// Hardware specs read from the host device (empty on web / unsupported).
   DeviceSpecs get deviceSpecs => _deviceSpecs;
@@ -127,6 +151,7 @@ class OnDeviceAiCoachService implements AiCoachService {
     await FlutterGemma.initialize(
       inferenceEngines: [const LiteRtLmEngine()],
     );
+    await _refreshPartialDownloads();
     if (!FlutterGemma.hasActiveModel()) return;
 
     _installedSpec = savedSpec ?? await _detectInstalledSpec();
@@ -134,6 +159,22 @@ class OnDeviceAiCoachService implements AiCoachService {
       _selectedSpec = _installedSpec!;
     }
     await _loadModel();
+  }
+
+  Future<void> _refreshPartialDownloads() async {
+    _partialDownloads.clear();
+    for (final spec in OnDeviceModelSpec.catalog) {
+      try {
+        final partial = await _downloader.getPartialProgress(spec.fileName);
+        if (partial != null) {
+          _partialDownloads[spec.id] = partial;
+        }
+      } catch (e) {
+        debugPrint(
+          'OnDeviceAiCoachService: partial scan for ${spec.fileName} failed: $e',
+        );
+      }
+    }
   }
 
   Future<OnDeviceModelSpec?> _detectInstalledSpec() async {
@@ -162,11 +203,15 @@ class OnDeviceAiCoachService implements AiCoachService {
 
     final target = spec ?? _selectedSpec;
     _selectedSpec = target;
+    final existingPartial = _partialDownloads[target.id];
+    _liveProgress = existingPartial;
+    _downloadProgress = existingPartial?.percent ?? 0;
 
     try {
-      // Refresh free storage right before checking headroom.
+      // Refresh free storage & partial bytes right before checking headroom.
       _deviceSpecs = await _deviceSpecsService.getSpecs(forceRefresh: true);
-      if (!OnDeviceModelSpec.hasEnoughStorage(target, _deviceSpecs)) {
+      await _refreshPartialDownloads();
+      if (!hasStorageFor(target)) {
         throw StateError(
           OnDeviceModelSpec.warningFor(target, _deviceSpecs) ??
               'Not enough free storage to download ${target.displayName}.',
@@ -189,20 +234,25 @@ class OnDeviceAiCoachService implements AiCoachService {
       // leave multi-GB orphaned weights on disk.
       await _uninstallExistingModels(exceptFileName: target.fileName);
 
+      final localPath = await _downloader.download(
+        url: target.downloadUrl,
+        fileName: target.fileName,
+        bearerToken: token,
+        onProgress: (p) {
+          _liveProgress = p;
+          _downloadProgress = p.percent;
+          _partialDownloads[target.id] = p;
+          onProgress?.call(p.percent);
+        },
+      );
+
+      // Register the completed file in place (no copy).
       await FlutterGemma.installModel(
         modelType: _modelTypeFor(target),
         fileType: ModelFileType.litertlm,
-      )
-          .fromNetwork(
-        target.downloadUrl,
-        token: token,
-        foreground: true,
-      )
-          .withProgress((p) {
-        _downloadProgress = p;
-        onProgress?.call(p);
-      }).install();
+      ).fromFile(localPath).install();
 
+      _partialDownloads.remove(target.id);
       _installedSpec = target;
       _selectedSpec = target;
       _deviceIncompatible = false;
@@ -211,7 +261,23 @@ class OnDeviceAiCoachService implements AiCoachService {
       await _loadModel();
     } finally {
       _isDownloading = false;
+      _liveProgress = null;
+      await _refreshPartialDownloads();
     }
+  }
+
+  /// Pause an active download while preserving every byte saved to `.part`.
+  void pauseDownload() {
+    if (!_isDownloading) return;
+    _downloader.pause();
+  }
+
+  /// Delete an unfinished `.part` download for [spec] to reclaim disk space.
+  Future<void> discardPartialDownload(OnDeviceModelSpec spec) async {
+    if (_isDownloading) return;
+    await _downloader.discardPartial(spec.fileName);
+    _partialDownloads.remove(spec.id);
+    _deviceSpecs = await _deviceSpecsService.getSpecs(forceRefresh: true);
   }
 
   /// Uninstall the currently downloaded model to free device storage.
@@ -245,6 +311,20 @@ class OnDeviceAiCoachService implements AiCoachService {
       }
     } catch (e) {
       debugPrint('OnDeviceAiCoachService: cleanup failed: $e');
+    }
+
+    // FlutterGemma.uninstallModel does not delete FileSource files on disk, so
+    // clean up our managed model directory explicitly.
+    for (final spec in OnDeviceModelSpec.catalog) {
+      if (exceptFileName != null && spec.fileName == exceptFileName) continue;
+      try {
+        await _downloader.deleteModelFiles(spec.fileName);
+        _partialDownloads.remove(spec.id);
+      } catch (e) {
+        debugPrint(
+          'OnDeviceAiCoachService: delete local files for ${spec.fileName} failed: $e',
+        );
+      }
     }
   }
 
