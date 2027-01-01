@@ -65,12 +65,22 @@ class OnDeviceAiCoachService implements AiCoachService {
         _saveModelKey = saveModelKey;
 
   InferenceModel? _model;
+  bool _modelHasVision = false;
+  PreferredBackend? _activeBackend;
+  InferenceChat? _activeChat;
+  OnDeviceModelId? _activeChatModelId;
+  AiCoachEntryPoint? _activeChatEntryPoint;
+  bool? _activeChatThinking;
+  List<({AiChatRole role, String text})> _activeChatHistory = const [];
+  TurnMetrics? _lastTurnMetrics;
+  double? _fallbackTps;
   Future<InferenceModel?>? _loadingFuture;
   String? _loadErrorMessage;
   bool _isDownloading = false;
   int _downloadProgress = 0;
   ModelDownloadProgress? _liveProgress;
   final Map<OnDeviceModelId, ModelDownloadProgress> _partialDownloads = {};
+  final Set<OnDeviceModelId> _installedModelIds = {};
   bool _deviceIncompatible = false;
 
   DeviceSpecs _deviceSpecs = const DeviceSpecs();
@@ -97,6 +107,72 @@ class OnDeviceAiCoachService implements AiCoachService {
 
   /// Whether the native LiteRT-LM model is currently loaded into memory.
   bool get isModelLoaded => _model != null;
+
+  /// All model tiers currently installed on disk.
+  Set<OnDeviceModelId> get installedModelIds =>
+      Set.unmodifiable(_installedModelIds);
+
+  /// Whether [spec] is currently downloaded and ready to activate.
+  bool isModelInstalled(OnDeviceModelSpec spec) =>
+      _installedModelIds.contains(spec.id);
+
+  /// Compact backend + throughput telemetry for the active model (e.g.
+  /// `'GPU · 7.4 tok/s · 0.6s first token'`), or null if not yet loaded.
+  String? get runtimeStatsLabel => formatRuntimeStats(
+        backend: _activeBackend,
+        metrics: _lastTurnMetrics,
+        fallbackTps: _fallbackTps,
+      );
+
+  /// Pure formatter for backend/TPS/TTFT display so it is unit-testable.
+  @visibleForTesting
+  static String? formatRuntimeStats({
+    required PreferredBackend? backend,
+    TurnMetrics? metrics,
+    double? fallbackTps,
+  }) {
+    final backendLabel = switch (backend) {
+      PreferredBackend.gpu => 'GPU',
+      PreferredBackend.cpu => 'CPU',
+      PreferredBackend.npu => 'NPU',
+      null => null,
+    };
+    final tps = metrics?.tokensPerSecond ?? fallbackTps;
+    final ttft = metrics?.timeToFirstToken;
+    final parts = <String>[
+      if (backendLabel != null) backendLabel,
+      if (tps != null && tps > 0) '${tps.toStringAsFixed(1)} tok/s',
+      if (ttft != null && ttft.inMilliseconds > 0)
+        '${(ttft.inMilliseconds / 1000).toStringAsFixed(1)}s first token',
+    ];
+    if (parts.isEmpty) return null;
+    if (parts.length == 1 && backendLabel != null) {
+      return '$backendLabel ready';
+    }
+    return parts.join(' · ');
+  }
+
+  /// Pure guard deciding whether an active KV-cache chat session can be reused
+  /// for [incoming] instead of re-prefilling the system prompt & history.
+  @visibleForTesting
+  static bool canReuseChatSession({
+    required List<({AiChatRole role, String text})> cachedHistory,
+    required List<AiChatMessage> incoming,
+    required bool sameSessionConfig,
+    int maxTurns = 12,
+  }) {
+    if (!sameSessionConfig || cachedHistory.isEmpty) return false;
+    if (incoming.length != cachedHistory.length + 1) return false;
+    if (incoming.length > maxTurns) return false;
+    for (var i = 0; i < cachedHistory.length; i++) {
+      if (incoming[i].role != cachedHistory[i].role ||
+          incoming[i].text != cachedHistory[i].text) {
+        return false;
+      }
+    }
+    final last = incoming.last;
+    return last.role == AiChatRole.user && last.text.trim().isNotEmpty;
+  }
 
   /// Plain-language error message when the installed model failed or crashed
   /// while loading natively.
@@ -169,15 +245,102 @@ class OnDeviceAiCoachService implements AiCoachService {
       inferenceEngines: [const LiteRtLmEngine(backendFallback: false)],
     );
     await _refreshPartialDownloads();
-    if (!FlutterEdgeAi.hasActiveModel()) return;
+    await _refreshInstalledModels();
 
-    _installedSpec = savedSpec ?? await _detectInstalledSpec();
-    if (_installedSpec != null) {
-      _selectedSpec = _installedSpec!;
-      final state = await _loadGuard.reconcile(_installedSpec!.fileName);
-      if (state.cpuCrashed) {
-        _loadErrorMessage = _crashMessageFor(_installedSpec!);
+    if (savedSpec != null && _installedModelIds.contains(savedSpec.id)) {
+      _installedSpec = savedSpec;
+    } else if (FlutterEdgeAi.hasActiveModel()) {
+      final detected = await _detectInstalledSpec();
+      if (detected != null && _installedModelIds.contains(detected.id)) {
+        _installedSpec = detected;
       }
+    }
+
+    if (_installedSpec == null && _installedModelIds.isNotEmpty) {
+      for (final spec in OnDeviceModelSpec.catalog) {
+        if (_installedModelIds.contains(spec.id)) {
+          _installedSpec = spec;
+          break;
+        }
+      }
+    }
+
+    final active = _installedSpec;
+    if (active == null) return;
+
+    _selectedSpec = active;
+    if (!FlutterEdgeAi.hasActiveModel()) {
+      await _registerInstalledSpec(active);
+    }
+    final state = await _loadGuard.reconcile(active.fileName);
+    if (state.cpuCrashed) {
+      _loadErrorMessage = _crashMessageFor(active);
+    }
+  }
+
+  Future<void> _refreshInstalledModels() async {
+    _installedModelIds.clear();
+    List<String> registeredFiles = const [];
+    try {
+      registeredFiles = await FlutterEdgeAi.listInstalledModels();
+    } catch (e) {
+      debugPrint('OnDeviceAiCoachService: listInstalledModels failed: $e');
+    }
+
+    for (final spec in OnDeviceModelSpec.catalog) {
+      var found = registeredFiles.contains(spec.fileName);
+      if (!found) {
+        try {
+          final path = await _downloader.getCompletedFilePath(spec.fileName);
+          found = path != null;
+        } catch (e) {
+          debugPrint(
+            'OnDeviceAiCoachService: completed scan for ${spec.fileName} failed: $e',
+          );
+        }
+      }
+      if (found) {
+        _installedModelIds.add(spec.id);
+      }
+    }
+  }
+
+  Future<void> _registerInstalledSpec(OnDeviceModelSpec spec) async {
+    try {
+      final localPath = await _downloader.getCompletedFilePath(spec.fileName);
+      if (localPath != null) {
+        await FlutterEdgeAi.installModel(
+          modelType: _modelTypeFor(spec),
+          fileType: ModelFileType.litertlm,
+        ).fromFile(localPath).install();
+      } else {
+        await FlutterEdgeAi.activateModel(spec.fileName);
+      }
+    } catch (e) {
+      debugPrint(
+        'OnDeviceAiCoachService: register/activate ${spec.fileName} failed: $e',
+      );
+    }
+  }
+
+  /// Switch the active model to an already-installed [spec] without deleting
+  /// other downloaded models or re-downloading weights.
+  Future<void> activateModel(OnDeviceModelSpec spec) async {
+    if (_isDownloading || !isModelInstalled(spec)) return;
+    if (_installedSpec?.id == spec.id && _loadErrorMessage == null) return;
+
+    await _closeActiveEngine();
+    _loadErrorMessage = null;
+    _deviceIncompatible = false;
+
+    await _registerInstalledSpec(spec);
+    _installedSpec = spec;
+    _selectedSpec = spec;
+    await _saveModelKey?.call(spec.storageKey);
+
+    final state = await _loadGuard.reconcile(spec.fileName);
+    if (state.cpuCrashed) {
+      _loadErrorMessage = _crashMessageFor(spec);
     }
   }
 
@@ -245,19 +408,16 @@ class OnDeviceAiCoachService implements AiCoachService {
         inferenceEngines: [const LiteRtLmEngine(backendFallback: false)],
       );
 
-      if (_installedSpec?.id == target.id && FlutterEdgeAi.hasActiveModel()) {
+      if (isModelInstalled(target)) {
+        await activateModel(target);
         await _ensureModelLoaded();
         return;
       }
 
-      // Remove any previously installed model so switching tiers does not
-      // leave multi-GB orphaned weights on disk.
-      await _uninstallExistingModels(exceptFileName: target.fileName);
-      if (_installedSpec != null &&
-          _installedSpec!.fileName != target.fileName) {
-        _installedSpec = null;
-        await _saveModelKey?.call(null);
-      }
+      // Close any currently loaded engine to free RAM while downloading and
+      // registering the new model, but keep other downloaded models on disk so
+      // users can instant-switch between tiers (e.g. Gemma 4 E4B & E2B).
+      await _closeActiveEngine();
 
       final localPath = await _downloader.download(
         url: target.downloadUrl,
@@ -278,6 +438,7 @@ class OnDeviceAiCoachService implements AiCoachService {
       ).fromFile(localPath).install();
 
       _partialDownloads.remove(target.id);
+      _installedModelIds.add(target.id);
       _installedSpec = target;
       _selectedSpec = target;
       _deviceIncompatible = false;
@@ -307,58 +468,101 @@ class OnDeviceAiCoachService implements AiCoachService {
     _deviceSpecs = await _deviceSpecsService.getSpecs(forceRefresh: true);
   }
 
-  /// Uninstall the currently downloaded model to free device storage.
-  Future<void> deleteModel() async {
+  /// Uninstall [spec] (or the currently active model) to free device storage,
+  /// leaving any other downloaded models intact.
+  Future<void> deleteModel([OnDeviceModelSpec? spec]) async {
     if (_isDownloading) return;
-    await _uninstallExistingModels();
-    _installedSpec = null;
-    await _saveModelKey?.call(null);
+    final target = spec ?? _installedSpec ?? _selectedSpec;
+    final removingActive = _installedSpec?.id == target.id;
+
+    if (removingActive) {
+      await _closeActiveEngine();
+      _loadErrorMessage = null;
+      _deviceIncompatible = false;
+      await _loadGuard.clear();
+    }
+
+    try {
+      await FlutterEdgeAi.uninstallModel(target.fileName);
+    } catch (e) {
+      debugPrint(
+        'OnDeviceAiCoachService: uninstall ${target.fileName} failed: $e',
+      );
+    }
+    try {
+      await _downloader.deleteModelFiles(target.fileName);
+    } catch (e) {
+      debugPrint(
+        'OnDeviceAiCoachService: delete local files for ${target.fileName} failed: $e',
+      );
+    }
+
+    _installedModelIds.remove(target.id);
+    _partialDownloads.remove(target.id);
+
+    if (removingActive) {
+      OnDeviceModelSpec? next;
+      for (final candidate in OnDeviceModelSpec.catalog) {
+        if (_installedModelIds.contains(candidate.id)) {
+          next = candidate;
+          break;
+        }
+      }
+      if (next != null) {
+        await activateModel(next);
+      } else {
+        _installedSpec = null;
+        try {
+          await FlutterEdgeAi.clearActiveInferenceIdentity();
+        } catch (e) {
+          debugPrint('OnDeviceAiCoachService: clear active failed: $e');
+        }
+        await _saveModelKey?.call(null);
+      }
+    }
+
     _deviceSpecs = await _deviceSpecsService.getSpecs(forceRefresh: true);
   }
 
-  Future<void> _uninstallExistingModels({String? exceptFileName}) async {
-    await _model?.close();
+  Future<void> _closeActiveChat() async {
+    final chat = _activeChat;
+    _activeChat = null;
+    _activeChatModelId = null;
+    _activeChatEntryPoint = null;
+    _activeChatThinking = null;
+    _activeChatHistory = const [];
+    if (chat != null) {
+      try {
+        await chat.close();
+      } catch (_) {}
+    }
+  }
+
+  Future<void> _closeActiveEngine() async {
+    await _closeActiveChat();
+    final model = _model;
     _model = null;
-    _loadErrorMessage = null;
-    _deviceIncompatible = false;
-    await _loadGuard.clear();
+    _modelHasVision = false;
+    _activeBackend = null;
+    _lastTurnMetrics = null;
+    _fallbackTps = null;
     _normalizeCache.clear();
     _macroForItemsCache.clear();
     _financeClassifierCache.clear();
-
-    try {
-      final installedFiles = await FlutterEdgeAi.listInstalledModels();
-      for (final file in installedFiles) {
-        if (exceptFileName != null && file == exceptFileName) continue;
-        try {
-          await FlutterEdgeAi.uninstallModel(file);
-        } catch (e) {
-          debugPrint('OnDeviceAiCoachService: uninstall $file failed: $e');
-        }
-      }
-      if (exceptFileName == null) {
-        await FlutterEdgeAi.clearActiveInferenceIdentity();
-      }
-    } catch (e) {
-      debugPrint('OnDeviceAiCoachService: cleanup failed: $e');
-    }
-
-    // FlutterEdgeAi.uninstallModel does not delete FileSource files on disk, so
-    // clean up our managed model directory explicitly.
-    for (final spec in OnDeviceModelSpec.catalog) {
-      if (exceptFileName != null && spec.fileName == exceptFileName) continue;
+    if (model != null) {
       try {
-        await _downloader.deleteModelFiles(spec.fileName);
-        _partialDownloads.remove(spec.id);
-      } catch (e) {
-        debugPrint(
-          'OnDeviceAiCoachService: delete local files for ${spec.fileName} failed: $e',
-        );
-      }
+        await model.close();
+      } catch (_) {}
     }
   }
 
   int _maxTokensForDevice() {
+    // Keep Gemma 4 at 2048 so LiteRT-LM stays on fast FP16 GPU kernels
+    // (above 2048 it switches Gemma 4 to FP32, doubling memory & halving TPS).
+    if (activeSpec.id == OnDeviceModelId.gemma4E4b ||
+        activeSpec.id == OnDeviceModelId.gemma4E2b) {
+      return 2048;
+    }
     final ram = _deviceSpecs.totalRamMb;
     if (ram != null && ram < 12000) return 2048;
     return 4096;
@@ -373,23 +577,38 @@ class OnDeviceAiCoachService implements AiCoachService {
           "Qwen3 0.6B couldn't load on this device's hardware. Switch to Cloud AI instead.",
       };
 
-  Future<InferenceModel?> _ensureModelLoaded() {
-    if (_model != null) return Future.value(_model);
+  Future<InferenceModel?> _ensureModelLoaded({bool requireVision = false}) {
+    if (_model != null && (!requireVision || _modelHasVision)) {
+      return Future.value(_model);
+    }
     if (_installedSpec == null ||
         _deviceIncompatible ||
         _loadErrorMessage != null) {
       return Future.value(null);
     }
     final inFlight = _loadingFuture;
-    if (inFlight != null) return inFlight;
-    final future = _loadModelInternal().whenComplete(() {
+    if (inFlight != null) {
+      return inFlight.then((_) => _ensureModelLoaded(
+            requireVision: requireVision,
+          ));
+    }
+    final future = _reloadModel(enableVision: requireVision).whenComplete(() {
       _loadingFuture = null;
     });
     _loadingFuture = future;
     return future;
   }
 
-  Future<InferenceModel?> _loadModelInternal() async {
+  Future<InferenceModel?> _reloadModel({required bool enableVision}) async {
+    if (_model != null && enableVision && !_modelHasVision) {
+      await _closeActiveEngine();
+    }
+    return _loadModelInternal(enableVision: enableVision);
+  }
+
+  Future<InferenceModel?> _loadModelInternal({
+    required bool enableVision,
+  }) async {
     final spec = activeSpec;
     final modelFile = spec.fileName;
     final state = await _loadGuard.reconcile(modelFile);
@@ -398,7 +617,6 @@ class OnDeviceAiCoachService implements AiCoachService {
       return null;
     }
 
-    final enableVision = spec.supportsVision;
     final maxTokens = _maxTokensForDevice();
     // Try GPU first on every device (LiteRT-LM 0.21.0 carries upstream Mali
     // OpenCL fixes); OnDeviceLoadGuard still falls back to CPU automatically
@@ -415,6 +633,8 @@ class OnDeviceAiCoachService implements AiCoachService {
           maxNumImages: enableVision ? 1 : null,
         );
         _model = model;
+        _modelHasVision = enableVision;
+        _activeBackend = model.activeBackend ?? PreferredBackend.gpu;
         await _loadGuard.markSucceeded(modelFile);
         return _model;
       } catch (gpuError) {
@@ -434,6 +654,8 @@ class OnDeviceAiCoachService implements AiCoachService {
         maxNumImages: enableVision ? 1 : null,
       );
       _model = model;
+      _modelHasVision = enableVision;
+      _activeBackend = model.activeBackend ?? PreferredBackend.cpu;
       await _loadGuard.markSucceeded(modelFile);
       return _model;
     } catch (cpuError) {
@@ -454,8 +676,7 @@ class OnDeviceAiCoachService implements AiCoachService {
 
   @override
   void dispose() {
-    unawaited(_model?.close());
-    _model = null;
+    unawaited(_closeActiveEngine());
   }
 
   // ── Cache helpers ─────────────────────────────────────────────────────────
@@ -488,41 +709,56 @@ class OnDeviceAiCoachService implements AiCoachService {
       return;
     }
 
-    final chat = await model.openChat(
-      temperature: isThinking ? 0.7 : 0.5,
-      topK: isThinking ? 40 : 20,
-      enableThinking: isThinking,
-      modelType: _activeModelType,
-    );
+    final sameConfig = _activeChatModelId == activeSpec.id &&
+        _activeChatEntryPoint == context.entryPoint &&
+        _activeChatThinking == isThinking;
+    final canReuse = _activeChat != null &&
+        canReuseChatSession(
+          cachedHistory: _activeChatHistory,
+          incoming: messages,
+          sameSessionConfig: sameConfig,
+        );
+
+    final InferenceChat chat;
+    if (canReuse) {
+      chat = _activeChat!;
+    } else {
+      await _closeActiveChat();
+      chat = await model.openChat(
+        temperature: isThinking ? 0.7 : 0.5,
+        topK: isThinking ? 32 : 16,
+        enableThinking: isThinking,
+        modelType: _activeModelType,
+        systemInstruction: _buildSystemTurn(context),
+        maxOutputTokens: isThinking ? 512 : 320,
+      );
+    }
+
+    var completed = false;
+    final replyBuffer = StringBuffer();
+    final sw = Stopwatch()..start();
+    var chunkCount = 0;
 
     try {
-      // Rebuild multi-turn context in the fresh session.
-      // flutter_gemma has no systemInstruction param, so prepend the system
-      // prompt to the first user message. Replay both user AND assistant turns
-      // so the model has full conversation context.
-      final systemContext = _buildSystemTurn(context);
-      bool systemPrepended = false;
-
-      for (final msg in messages) {
-        if (msg.role == AiChatRole.user) {
-          final text =
-              systemPrepended ? msg.text : '$systemContext\n\n${msg.text}';
-          systemPrepended = true;
-          await chat.addQuery(Message(text: text, isUser: true));
-        } else if (msg.text.isNotEmpty) {
-          // Replay previous assistant responses to rebuild context.
-          await chat.addQuery(Message(text: msg.text, isUser: false));
+      if (canReuse) {
+        // Warm KV cache: only append the newest user message.
+        await chat.addQuery(Message(text: messages.last.text, isUser: true));
+      } else if (messages.isEmpty) {
+        await chat.addQuery(
+          const Message(text: 'Give me a concise status check.', isUser: true),
+        );
+      } else {
+        for (final msg in messages) {
+          if (msg.role == AiChatRole.user) {
+            await chat.addQuery(Message(text: msg.text, isUser: true));
+          } else if (msg.text.isNotEmpty) {
+            await chat.addQuery(Message(text: msg.text, isUser: false));
+          }
         }
       }
 
-      if (!systemPrepended) {
-        // Edge case: no user messages yet — send system context alone.
-        await chat.addQuery(Message(text: systemContext, isUser: true));
-      }
-
       // Stream tokens in real time. Think-block tokens (<think>…</think>)
-      // are silently stripped so they never appear in chat. During the
-      // thinking phase message.text stays empty → typing indicator shows.
+      // are silently stripped so they never appear in chat.
       bool hasContent = false;
       await for (final token in _filterThinkTokens(
         chat.generateChatResponseAsync().timeout(
@@ -531,11 +767,33 @@ class OnDeviceAiCoachService implements AiCoachService {
             ),
       )) {
         hasContent = true;
+        chunkCount++;
+        replyBuffer.write(token);
         yield token;
+      }
+
+      sw.stop();
+      _lastTurnMetrics = chat.lastTurnMetrics;
+      if (_lastTurnMetrics?.tokensPerSecond == null &&
+          chunkCount > 0 &&
+          sw.elapsedMilliseconds > 0) {
+        _fallbackTps = chunkCount / (sw.elapsedMilliseconds / 1000.0);
+      } else if (_lastTurnMetrics?.tokensPerSecond != null) {
+        _fallbackTps = null;
       }
 
       if (!hasContent) {
         yield 'I could not generate a response. Please try again.';
+      } else {
+        completed = true;
+        _activeChat = chat;
+        _activeChatModelId = activeSpec.id;
+        _activeChatEntryPoint = context.entryPoint;
+        _activeChatThinking = isThinking;
+        _activeChatHistory = [
+          for (final m in messages) (role: m.role, text: m.text),
+          (role: AiChatRole.assistant, text: replyBuffer.toString()),
+        ];
       }
     } catch (e) {
       final msg = e.toString().toLowerCase();
@@ -551,9 +809,15 @@ class OnDeviceAiCoachService implements AiCoachService {
         yield 'AI Coach encountered an error. Please try again.';
       }
     } finally {
-      try {
-        await chat.close();
-      } catch (_) {}
+      if (!completed) {
+        if (identical(_activeChat, chat)) {
+          await _closeActiveChat();
+        } else {
+          try {
+            await chat.close();
+          } catch (_) {}
+        }
+      }
     }
   }
 
@@ -593,7 +857,7 @@ class OnDeviceAiCoachService implements AiCoachService {
       return quick.isNotEmpty ? quick : null;
     }
 
-    // Model path: ask Qwen3 to extract structured food items.
+    await _closeActiveChat();
     final chat = await model.openChat(
       temperature: 0.1,
       topK: 1,
@@ -704,8 +968,42 @@ class OnDeviceAiCoachService implements AiCoachService {
   String _buildSystemTurn(AiCoachContext context) {
     final persona =
         _personas[context.entryPoint] ?? _personas[AiCoachEntryPoint.general]!;
-    return '$persona\n\n${context.toPromptSummary()}\n\nRespond concisely. '
-        'Do not repeat the stats back. Be direct and helpful.';
+    final compact = _buildCompactOfflineSummary(context);
+    return '$persona\n$compact\nBe concise and direct. Do not repeat stats back.';
+  }
+
+  /// Trimmed context summary for faster on-device prefill on mobile GPUs/CPUs.
+  String _buildCompactOfflineSummary(AiCoachContext context) {
+    final lines = <String>[
+      'Lv${context.playerLevel} XP${context.playerXp} HP${context.playerHp} Streak:${context.fastingStreak}d',
+    ];
+    if (context.isFasting && context.elapsedFastMinutes != null) {
+      final h = context.elapsedFastMinutes! ~/ 60;
+      final m = context.elapsedFastMinutes! % 60;
+      lines.add('Fast: ${h}h${m}m/${context.fastingGoalHours ?? 16}h');
+    } else {
+      lines.add('Not fasting');
+    }
+    if (context.todayCalories != null) {
+      final p = context.todayProtein?.round() ?? 0;
+      final c = context.todayCarbs?.round() ?? 0;
+      final f = context.todayFat?.round() ?? 0;
+      lines.add(
+        'Food: ${context.todayCalories}/${context.calorieGoal ?? '?'}kcal P$p C$c F${f}g',
+      );
+    }
+    if (context.monthBudget != null && context.monthSpent != null) {
+      lines.add(
+        'Month spend: ${context.monthSpent!.toStringAsFixed(0)}/${context.monthBudget!.toStringAsFixed(0)}',
+      );
+    }
+    if (context.latestWeightKg != null) {
+      lines.add('Wt: ${context.latestWeightKg!.toStringAsFixed(1)}kg');
+    }
+    if (context.todaySteps != null) {
+      lines.add('Steps: ${context.todaySteps}');
+    }
+    return lines.join(' | ');
   }
 
   String _unavailableMessage(AiCoachContext context) =>
@@ -781,8 +1079,11 @@ class OnDeviceAiCoachService implements AiCoachService {
     String mimeType,
     String? caption,
   ) async {
-    final model = await _ensureModelLoaded();
-    if (model == null || !activeSpec.supportsVision) {
+    if (!activeSpec.supportsVision) {
+      return const PhotoParseResult(PhotoParseStatus.unavailable);
+    }
+    final model = await _ensureModelLoaded(requireVision: true);
+    if (model == null) {
       return const PhotoParseResult(PhotoParseStatus.unavailable);
     }
     try {
@@ -804,8 +1105,11 @@ class OnDeviceAiCoachService implements AiCoachService {
     String mimeType,
     String? note,
   ) async {
-    final model = await _ensureModelLoaded();
-    if (model == null || !activeSpec.supportsVision) {
+    if (!activeSpec.supportsVision) {
+      return const ReceiptParseResult(ReceiptParseStatus.unavailable);
+    }
+    final model = await _ensureModelLoaded(requireVision: true);
+    if (model == null) {
       return const ReceiptParseResult(ReceiptParseStatus.unavailable);
     }
     try {
@@ -826,12 +1130,14 @@ class OnDeviceAiCoachService implements AiCoachService {
     required String prompt,
     required Uint8List imageBytes,
   }) async {
+    await _closeActiveChat();
     final chat = await model.openChat(
       temperature: 0.1,
       topK: 10,
       enableThinking: false,
       modelType: _activeModelType,
       supportImage: true,
+      visualTokenBudget: 256,
     );
     try {
       await chat.addQuery(
@@ -875,6 +1181,7 @@ class OnDeviceAiCoachService implements AiCoachService {
     final model = await _ensureModelLoaded();
     if (model == null) return null;
 
+    await _closeActiveChat();
     final chat = await model.openChat(
       temperature: 0.1,
       topK: 1,
@@ -975,6 +1282,7 @@ class OnDeviceAiCoachService implements AiCoachService {
     final model = await _ensureModelLoaded();
     if (model == null) return null;
 
+    await _closeActiveChat();
     final chat = await model.openChat(
       temperature: 0.1,
       topK: 1,
@@ -1019,6 +1327,7 @@ class OnDeviceAiCoachService implements AiCoachService {
     final model = await _ensureModelLoaded();
     if (model == null) return null;
 
+    await _closeActiveChat();
     final chat = await model.openChat(
       temperature: 0.1,
       topK: 1,
@@ -1269,6 +1578,7 @@ class OnDeviceAiCoachService implements AiCoachService {
     final cached = _cacheGet(_normalizeCache, cacheKey);
     if (cached != null) return cached;
 
+    await _closeActiveChat();
     final chat = await model.openChat(
       temperature: 0.1,
       topK: 1,
@@ -1357,6 +1667,7 @@ class OnDeviceAiCoachService implements AiCoachService {
       );
     }
 
+    await _closeActiveChat();
     final chat = await model.openChat(
       temperature: 0.1,
       topK: 1,
@@ -1448,6 +1759,7 @@ class OnDeviceAiCoachService implements AiCoachService {
     final cached = _cacheGet(_financeClassifierCache, cacheKey);
     if (cached != null) return cached;
 
+    await _closeActiveChat();
     final chat = await model.openChat(
       temperature: 0.1,
       topK: 1,
@@ -1497,6 +1809,7 @@ class OnDeviceAiCoachService implements AiCoachService {
   }) async {
     final model = await _ensureModelLoaded();
     if (model == null || _deviceIncompatible) return null;
+    await _closeActiveChat();
     final chat = await model.openChat(
       temperature: 0.1,
       topK: 1,
@@ -1566,6 +1879,7 @@ class OnDeviceAiCoachService implements AiCoachService {
     final cached = _cacheGet(_macroForItemsCache, cacheKey);
     if (cached != null) return cached;
 
+    await _closeActiveChat();
     final chat = await model.openChat(
       temperature: 0.1,
       topK: 1,
