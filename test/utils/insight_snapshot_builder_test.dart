@@ -76,6 +76,27 @@ void main() {
       expect(snapshot.nutrition.markers['fatTargetGrams'], 70);
     });
 
+    test('nutrition omits stale 7d averages when loggedDaysLast7 is 0', () {
+      final snapshot = InsightSnapshotBuilder.build(
+        const InsightSnapshotInputs(
+          sevenDayAvgCalories: 2100,
+          sevenDayAvgFatGrams: 95,
+          proteinHitRate7d: 0.1,
+          loggedDaysLast7: 0,
+          daysSinceLastNutritionLog: 150,
+        ),
+        fixedNow,
+      );
+      expect(snapshot.nutrition.markers.containsKey('sevenDayAvgCalories'),
+          isFalse);
+      expect(snapshot.nutrition.markers.containsKey('sevenDayAvgFatGrams'),
+          isFalse);
+      expect(
+          snapshot.nutrition.markers.containsKey('proteinHitRate7d'), isFalse);
+      expect(snapshot.nutrition.markers['loggedDaysLast7'], 0);
+      expect(snapshot.nutrition.markers['daysSinceLastNutritionLog'], 150);
+    });
+
     test('body section rounds weight to 1 decimal', () {
       final snapshot = InsightSnapshotBuilder.build(
         const InsightSnapshotInputs(

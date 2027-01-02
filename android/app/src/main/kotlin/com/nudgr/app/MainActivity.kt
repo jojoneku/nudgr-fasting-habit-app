@@ -25,6 +25,10 @@ class MainActivity : FlutterFragmentActivity() {
     private val captureChannel = "com.nudgr.app/capture"
     private val otaInstallerChannel = "com.nudgr.app/ota_installer"
     private val widgetsChannelName = "com.nudgr.app/widgets"
+    private val summaryBatchChannelName = "com.nudgr.app/summary_batch"
+
+    private var summaryBatchChannel: MethodChannel? = null
+    private var pendingAnalysisPayload: String? = null
 
     private var widgetsMethodChannel: MethodChannel? = null
     private var pendingWidgetLaunch: Map<String, String>? = null
@@ -50,6 +54,7 @@ class MainActivity : FlutterFragmentActivity() {
         // visible makes the lock screen flash before the alarm appears.
         applyLockScreenFlagsFor(intent)
         captureWidgetLaunch(intent, deliverImmediately = false)
+        captureAnalysisLaunch(intent, deliverImmediately = false)
         pendingColdStartVoiceIntent = intent
         super.onCreate(savedInstanceState)
     }
@@ -73,6 +78,7 @@ class MainActivity : FlutterFragmentActivity() {
         // app is warm comes through here rather than onCreate.
         applyLockScreenFlagsFor(intent)
         captureWidgetLaunch(intent, deliverImmediately = true)
+        captureAnalysisLaunch(intent, deliverImmediately = true)
         voiceAssistantHandler?.handleWarmStartIntent(intent)
     }
 
@@ -161,6 +167,31 @@ class MainActivity : FlutterFragmentActivity() {
             flutterEngine.dartExecutor.binaryMessenger,
             VoiceAssistantHandler.CHANNEL_NAME,
         )
+        val batchChannel = MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            summaryBatchChannelName,
+        )
+        summaryBatchChannel = batchChannel
+        batchChannel.setMethodCallHandler { call, result ->
+            when (call.method) {
+                "schedule" -> {
+                    val hour = call.argument<Int>("hour") ?: 5
+                    val minute = call.argument<Int>("minute") ?: 0
+                    SummaryBatchScheduler.schedule(this, hour, minute)
+                    result.success(null)
+                }
+                "cancel" -> {
+                    SummaryBatchScheduler.cancel(this)
+                    result.success(null)
+                }
+                "takePendingPayload" -> {
+                    val payload = pendingAnalysisPayload
+                    pendingAnalysisPayload = null
+                    result.success(payload)
+                }
+                else -> result.notImplemented()
+            }
+        }
         val assistantHandler = VoiceAssistantHandler(this, voiceAssistantChannel).also {
             it.recordColdStartIntent(pendingColdStartVoiceIntent)
             pendingColdStartVoiceIntent = null
@@ -458,6 +489,20 @@ class MainActivity : FlutterFragmentActivity() {
      * Android 11+ can open our listener's own toggle page; anything older (or a
      * ROM that lacks the detail page) gets the generic Notification access list.
      */
+    private fun captureAnalysisLaunch(intent: Intent?, deliverImmediately: Boolean) {
+        val payload = intent?.getStringExtra(SummaryBatchScheduler.EXTRA_ANALYSIS_PAYLOAD)
+        if (payload.isNullOrBlank()) return
+        intent.removeExtra(SummaryBatchScheduler.EXTRA_ANALYSIS_PAYLOAD)
+        val ch = summaryBatchChannel
+        if (deliverImmediately && ch != null) {
+            Handler(Looper.getMainLooper()).post {
+                ch.invokeMethod("onAnalysisLaunch", payload)
+            }
+        } else {
+            pendingAnalysisPayload = payload
+        }
+    }
+
     private fun openCaptureAccessSettings() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             try {

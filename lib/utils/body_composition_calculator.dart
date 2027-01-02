@@ -179,18 +179,102 @@ abstract final class BodyCompositionCalculator {
 
   // ── 7-day stats ──────────────────────────────────────────────────────────────
 
-  static int sevenDayAvgCalories(List<DailyNutritionLog> history) {
-    final days = history.take(7).where((l) => l.totalCalories > 0).toList();
+  static DateTime _dateOnly(DateTime d) => DateTime(d.year, d.month, d.day);
+
+  /// Parses a `yyyy-MM-dd` log date into a local date-only [DateTime].
+  static DateTime? _parseLogDate(String raw) {
+    final parsed = DateTime.tryParse(raw.trim());
+    if (parsed == null) return null;
+    return DateTime(parsed.year, parsed.month, parsed.day);
+  }
+
+  /// Keeps only logs whose calendar date falls inside `[ref - days, ref]`.
+  /// Prevents stale history (e.g. 5-month-old entries returned by storage's
+  /// "last 30 logged days" query) from masquerading as "this week".
+  static List<DailyNutritionLog> _withinLastDays(
+    List<DailyNutritionLog> history, {
+    DateTime? now,
+    int days = 7,
+  }) {
+    final ref = _dateOnly(now ?? DateTime.now());
+    final cutoff = ref.subtract(Duration(days: days));
+    return history.where((l) {
+      final d = _parseLogDate(l.date);
+      if (d == null) return false;
+      return !d.isBefore(cutoff) && !d.isAfter(ref);
+    }).toList();
+  }
+
+  /// Distinct calendar days with calories logged inside the last 7 days
+  /// (optionally including [todayLog]).
+  static int loggedDaysLast7(
+    List<DailyNutritionLog> history, {
+    DailyNutritionLog? todayLog,
+    DateTime? now,
+  }) {
+    final recent = _withinLastDays(history, now: now);
+    final dates = <String>{
+      for (final l in recent)
+        if (l.totalCalories > 0) l.date,
+    };
+    if (todayLog != null && todayLog.totalCalories > 0) {
+      final ref = _dateOnly(now ?? DateTime.now());
+      final cutoff = ref.subtract(const Duration(days: 7));
+      final td = _parseLogDate(todayLog.date);
+      if (td != null && !td.isBefore(cutoff) && !td.isAfter(ref)) {
+        dates.add(todayLog.date);
+      }
+    }
+    return dates.length;
+  }
+
+  /// Calendar days elapsed since the most recent logged meal, or `null` when
+  /// no positive-calorie nutrition log exists.
+  static int? daysSinceLastNutritionLog(
+    List<DailyNutritionLog> history, {
+    DailyNutritionLog? todayLog,
+    DateTime? now,
+  }) {
+    final ref = _dateOnly(now ?? DateTime.now());
+    DateTime? latest;
+    void consider(DailyNutritionLog l) {
+      if (l.totalCalories <= 0) return;
+      final d = _parseLogDate(l.date);
+      if (d == null || d.isAfter(ref)) return;
+      if (latest == null || d.isAfter(latest!)) latest = d;
+    }
+
+    for (final l in history) {
+      consider(l);
+    }
+    if (todayLog != null) consider(todayLog);
+    final mostRecent = latest;
+    if (mostRecent == null) return null;
+    return ref.difference(mostRecent).inDays;
+  }
+
+  static int sevenDayAvgCalories(
+    List<DailyNutritionLog> history, {
+    DateTime? now,
+  }) {
+    final days = _withinLastDays(history, now: now)
+        .where((l) => l.totalCalories > 0)
+        .toList();
     if (days.isEmpty) return 0;
     return (days.fold(0, (s, l) => s + l.totalCalories) / days.length).round();
   }
 
-  /// Average fat grams over the last (up to) 7 logged days. Mirrors
-  /// [sevenDayAvgCalories]: only days with something logged (calories > 0)
-  /// count, so a run of empty days can't drag the average toward zero.
-  /// Returns 0 when nothing is logged — callers treat that as "no data".
-  static double sevenDayAvgFatGrams(List<DailyNutritionLog> history) {
-    final days = history.take(7).where((l) => l.totalCalories > 0).toList();
+  /// Average fat grams over logged days within the last 7 calendar days.
+  /// Mirrors [sevenDayAvgCalories]: only days with something logged
+  /// (calories > 0) inside the real calendar window count. Returns 0 when
+  /// nothing is logged recently — callers treat that as "no data".
+  static double sevenDayAvgFatGrams(
+    List<DailyNutritionLog> history, {
+    DateTime? now,
+  }) {
+    final days = _withinLastDays(history, now: now)
+        .where((l) => l.totalCalories > 0)
+        .toList();
     if (days.isEmpty) return 0;
     return days.fold(0.0, (s, l) => s + l.totalFat) / days.length;
   }
@@ -198,19 +282,27 @@ abstract final class BodyCompositionCalculator {
   static double? proteinHitRate7d({
     required NutritionGoals goals,
     required List<DailyNutritionLog> history,
+    DateTime? now,
   }) {
     final goal = goals.proteinGrams;
     if (goal == null || goal <= 0) return null;
-    final days = history.take(7).toList();
+    final days = _withinLastDays(history, now: now)
+        .where((l) => l.totalCalories > 0)
+        .toList();
     if (days.isEmpty) return null;
     final hits = days.where((l) => l.totalProtein >= goal).length;
     return hits / days.length;
   }
 
-  static double loggingConsistency7d(List<DailyNutritionLog> history) {
-    final days = history.take(7).toList();
-    if (days.isEmpty) return 0.0;
-    return days.where((l) => l.totalCalories > 0).length / days.length;
+  static double loggingConsistency7d(
+    List<DailyNutritionLog> history, {
+    DateTime? now,
+  }) {
+    final loggedDates = <String>{
+      for (final l in _withinLastDays(history, now: now))
+        if (l.totalCalories > 0) l.date,
+    };
+    return loggedDates.length / 7.0;
   }
 
   // ── Dashboard status ───────────────────────────────────────────────────────
@@ -221,8 +313,9 @@ abstract final class BodyCompositionCalculator {
     required NutritionGoals goals,
     required List<WeightEntry> weightLog,
     required List<BodyMeasurementEntry> measurementLog,
+    DateTime? now,
   }) {
-    final loggedDays = history.take(7).where((l) => l.totalCalories > 0).length;
+    final loggedDays = loggedDaysLast7(history, now: now);
     if (loggedDays < 3) {
       return const DashboardStatus(
         label: GoalStatusLabel.needsMoreData,
@@ -231,7 +324,7 @@ abstract final class BodyCompositionCalculator {
       );
     }
 
-    final avg = sevenDayAvgCalories(history);
+    final avg = sevenDayAvgCalories(history, now: now);
 
     if (profile == null || goals.mode != TrackingMode.standard) {
       return DashboardStatus(
@@ -242,7 +335,7 @@ abstract final class BodyCompositionCalculator {
     }
 
     final target = profile.targetCalories;
-    final phr = proteinHitRate7d(goals: goals, history: history);
+    final phr = proteinHitRate7d(goals: goals, history: history, now: now);
     final delta = avg - target;
     final sign = delta >= 0 ? '+' : '';
     final detail = '7-day avg $avg kcal · $sign$delta vs target';

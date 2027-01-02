@@ -23,6 +23,7 @@ import 'package:intermittent_fasting/models/advisor_reply.dart';
 import 'package:intermittent_fasting/models/ai_tool.dart';
 import 'package:intermittent_fasting/models/ai_chat_message.dart';
 import 'package:intermittent_fasting/models/ai_coach_context.dart';
+import 'package:intermittent_fasting/models/ai_financial_analysis.dart';
 import 'package:intermittent_fasting/models/ai_meal_estimate.dart';
 import 'package:intermittent_fasting/models/ai_parsed_food.dart';
 import 'package:intermittent_fasting/models/daily_nutrition_log.dart';
@@ -170,6 +171,12 @@ class _NoOpAiCoach implements AiCoachService {
     String query,
     List<FoodSearchCandidate> candidates,
   ) async =>
+      null;
+
+  @override
+  Future<String?> generateFinancialAnalysis({
+    required FinancialPeriodFacts facts,
+  }) async =>
       null;
 
   @override

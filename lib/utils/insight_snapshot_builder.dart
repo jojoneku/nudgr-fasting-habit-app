@@ -32,6 +32,8 @@ class InsightSnapshotInputs {
     this.fatTargetGrams,
     this.proteinHitRate7d,
     this.loggingConsistency7d,
+    this.loggedDaysLast7,
+    this.daysSinceLastNutritionLog,
     this.logStreak,
     this.goalStreak,
 
@@ -93,6 +95,12 @@ class InsightSnapshotInputs {
   /// NutritionPresenter.loggingConsistency7d — fraction of the last 7 days
   /// with at least one entry logged.
   final double? loggingConsistency7d;
+
+  /// Distinct calendar days with calories logged inside the last 7 days.
+  final int? loggedDaysLast7;
+
+  /// Days since the most recent logged meal, or null when no meal exists.
+  final int? daysSinceLastNutritionLog;
 
   /// NutritionPresenter.logStreak
   final int? logStreak;
@@ -182,19 +190,23 @@ abstract final class InsightSnapshotBuilder {
   }
 
   static SnapshotSection _nutritionSection(InsightSnapshotInputs i) {
+    final noRecentLogs = i.loggedDaysLast7 != null && i.loggedDaysLast7! == 0;
     return SnapshotSection(
       name: 'nutrition',
       markers: _dropNulls({
         'todayCalories': i.todayCalories,
         'effectiveGoal': i.effectiveGoal,
-        'sevenDayAvgCalories': i.sevenDayAvgCalories,
+        'sevenDayAvgCalories': noRecentLogs ? null : i.sevenDayAvgCalories,
         // Rounded to whole grams before hashing so sub-gram jitter in the
         // 7-day average can't look like a state change (same rationale as
         // kcal/currency rounding elsewhere in this builder).
-        'sevenDayAvgFatGrams': i.sevenDayAvgFatGrams?.round(),
+        'sevenDayAvgFatGrams':
+            noRecentLogs ? null : i.sevenDayAvgFatGrams?.round(),
         'fatTargetGrams': i.fatTargetGrams?.round(),
-        'proteinHitRate7d': i.proteinHitRate7d,
+        'proteinHitRate7d': noRecentLogs ? null : i.proteinHitRate7d,
         'loggingConsistency7d': i.loggingConsistency7d,
+        'loggedDaysLast7': i.loggedDaysLast7,
+        'daysSinceLastNutritionLog': i.daysSinceLastNutritionLog,
         'logStreak': i.logStreak,
         'goalStreak': i.goalStreak,
       }),

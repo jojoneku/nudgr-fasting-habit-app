@@ -379,6 +379,17 @@ class NutritionPresenter extends ChangeNotifier with SafeNotifier {
   double get loggingConsistency7d =>
       BodyCompositionCalculator.loggingConsistency7d(history);
 
+  int get loggedDaysLast7 => BodyCompositionCalculator.loggedDaysLast7(
+        history,
+        todayLog: _todayLog,
+      );
+
+  int? get daysSinceLastNutritionLog =>
+      BodyCompositionCalculator.daysSinceLastNutritionLog(
+        history,
+        todayLog: _todayLog,
+      );
+
   WeightTrendDirection get weightTrendDirection =>
       BodyCompositionCalculator.weightTrend(_weightLog);
 

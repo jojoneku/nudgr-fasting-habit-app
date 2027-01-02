@@ -2,6 +2,7 @@ import 'dart:typed_data';
 
 import '../models/ai_chat_message.dart';
 import '../models/ai_coach_context.dart';
+import '../models/ai_financial_analysis.dart';
 import '../models/ai_tool.dart';
 import '../models/advisor_event.dart';
 import '../models/ai_meal_estimate.dart';
@@ -139,6 +140,12 @@ class NullAiCoachService implements AiCoachService {
     required List<FinancialAccount> accounts,
     required Map<String, String> learnedMappings,
     required int turnCount,
+  }) async =>
+      null;
+
+  @override
+  Future<String?> generateFinancialAnalysis({
+    required FinancialPeriodFacts facts,
   }) async =>
       null;
 
