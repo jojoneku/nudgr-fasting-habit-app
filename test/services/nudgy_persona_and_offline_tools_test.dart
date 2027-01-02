@@ -296,11 +296,12 @@ void main() {
 
   group('OnDeviceAiCoachService offline tool allowlist & transcript trimming',
       () {
-    test('filterOfflineTools exposes exact 6 safe tools and zero destroy tools',
+    test('filterOfflineTools exposes exact 7 safe tools and zero destroy tools',
         () {
       final filtered = OnDeviceAiCoachService.filterOfflineTools(kFinanceTools);
       final names = filtered.map((t) => t.name).toSet();
       expect(names, {
+        'getView',
         'queryFinance',
         'queryHealthStatus',
         'logTransactions',
@@ -387,8 +388,8 @@ void main() {
             'parameters': t.parameters,
           },
       ]);
-      expect(encoded.length, lessThan(2400));
-      expect(encoded, isNot(contains('getView')));
+      expect(encoded.length, lessThan(2900));
+      expect(encoded, contains('getView'));
       expect(encoded, isNot(contains('findTransactions')));
       expect(encoded, isNot(contains('editTransaction')));
       expect(encoded, isNot(contains('deleteTransaction')));
@@ -397,6 +398,110 @@ void main() {
       expect(queryFinance.parameters['required'], ['metric']);
       final logTx = compact.firstWhere((t) => t.name == 'logTransactions');
       expect(logTx.parameters['required'], ['entries']);
+    });
+
+    test(
+        'buildOfflineAdvisorSnapshot includes Cloud-parity finance sections and enforces maxChars',
+        () {
+      final ctx = AiCoachContext(
+        entryPoint: AiCoachEntryPoint.financeAdvisor,
+        today: DateTime(2027, 1, 2),
+        fastingStreak: 4,
+        isFasting: true,
+        elapsedFastMinutes: 600,
+        fastingGoalHours: 16,
+        netWorth: 245000,
+        netWorthMonthDelta: 12000,
+        netWorthMonthDeltaPct: 0.051,
+        totalLiquidCash: 80000,
+        heldForOthers: 5000,
+        totalSavingsAndGoals: 120000,
+        monthIncome: 65000,
+        monthSpent: 18500,
+        monthBudget: 40000,
+        monthNetCashFlow: 46500,
+        savingsRatePct: 22,
+        forecastedNetBalance: 98000,
+        daysLeftInMonth: 29,
+        totalCreditOwed: 14000,
+        totalCreditAvailable: 86000,
+        outstandingBillsTotal: 9500,
+        pendingReceivablesTotal: 3000,
+        liquidAccounts: const [
+          AdvisorAccountLine(name: 'BPI', balance: 50000),
+          AdvisorAccountLine(name: 'GCash', balance: 30000),
+        ],
+        investmentAccounts: const [
+          AdvisorAccountLine(name: 'MP2', balance: 60000),
+        ],
+        creditLines: const [
+          AdvisorCreditLine(
+            name: 'BDO Visa',
+            owed: 14000,
+            statementRemaining: 8000,
+            dueLabel: 'due Jan 15',
+          ),
+        ],
+        outstandingBills: const [
+          AdvisorBillLine(name: 'Internet', amount: 1699, dueLabel: 'Jan 10'),
+        ],
+        goals: const [
+          AdvisorGoalLine(name: 'Emergency', saved: 100000, target: 150000),
+        ],
+        recentTransactions: const [
+          AdvisorTxnLine(
+            dateLabel: 'Jan 2',
+            description: 'Grab Food',
+            amount: 450,
+            category: 'Dining',
+          ),
+        ],
+        netWorthTrend: const [
+          AdvisorNetWorthPoint(label: 'Nov', value: 220000),
+          AdvisorNetWorthPoint(label: 'Dec', value: 233000),
+        ],
+        incomeExpenseTrend: const [
+          AdvisorMonthFlow(label: 'Dec', income: 60000, expense: 32000),
+        ],
+      );
+
+      final snapshot = OnDeviceAiCoachService.buildOfflineAdvisorSnapshot(ctx);
+      expect(snapshot, contains('Today: 2027-01-02'));
+      expect(snapshot, contains('Net worth: ₱245000 (+₱12000/+5.1%)'));
+      expect(
+          snapshot, contains('Liquid cash: ₱80000 (held for others: ₱5000)'));
+      expect(snapshot, contains('Savings&goals: ₱120000'));
+      expect(snapshot, contains('Income: ₱65000'));
+      expect(snapshot, contains('Spend: ₱18500/₱40000'));
+      expect(snapshot, contains('Month-end forecast: ₱98000'));
+      expect(snapshot, contains('Credit: ₱14000 owed/₱86000 avail'));
+      expect(snapshot, contains('Bills due: ₱9500'));
+      expect(snapshot, contains('Cash accts: BPI ₱50000, GCash ₱30000'));
+      expect(snapshot, contains('Investments: MP2 ₱60000'));
+      expect(snapshot,
+          contains('Cards: BDO Visa ₱14000 owed stmt ₱8000 due Jan 15'));
+      expect(snapshot, contains('Bills unpaid: Internet ₱1699 (Jan 10)'));
+      expect(snapshot, contains('Goals: Emergency ₱100000/₱150000'));
+      expect(snapshot, contains('Recent: Jan 2 Grab Food ₱450'));
+      expect(snapshot, contains('NW trend: Nov ₱220000, Dec ₱233000'));
+      expect(snapshot, contains('Flow trend: Dec +₱60000/-₱32000'));
+
+      // Priority truncation keeps headlines and caps total length.
+      final tight = OnDeviceAiCoachService.buildOfflineAdvisorSnapshot(
+        ctx,
+        maxChars: 350,
+      );
+      expect(tight.length, lessThanOrEqualTo(350));
+      expect(tight, contains('Net worth: ₱245000'));
+      expect(tight, contains('truncated; use getView/queryFinance'));
+
+      // Qwen3 fallback buildSystemPrompt also carries headline finance figures.
+      final qwenPrompt = OnDeviceAiCoachService.buildSystemPrompt(ctx);
+      expect(qwenPrompt, contains('Net worth: ₱245000'));
+      expect(qwenPrompt, contains('Cash: ₱80000'));
+      expect(qwenPrompt, contains('Debt: ₱14000'));
+      expect(qwenPrompt, contains('Bills due: ₱9500'));
+      expect(qwenPrompt, contains('Forecast: ₱98000'));
     });
 
     test(
@@ -426,6 +531,8 @@ void main() {
         );
         const ctx = AiCoachContext(
           entryPoint: AiCoachEntryPoint.financeAdvisor,
+          netWorth: 245000,
+          totalLiquidCash: 80000,
         );
 
         // Hop 1: Gemma 4 returns native SDK tool_calls JSON.
@@ -436,7 +543,15 @@ void main() {
         ).toList();
 
         expect(fakeModel.chatRequests.first.supportsFunctionCalls, isTrue);
-        expect(fakeModel.chatRequests.first.tools, hasLength(6));
+        expect(fakeModel.chatRequests.first.tools, hasLength(7));
+        expect(
+          fakeModel.chatRequests.first.systemInstruction,
+          contains('Net worth: ₱245000'),
+        );
+        expect(
+          fakeModel.chatRequests.first.systemInstruction,
+          contains('Liquid cash: ₱80000'),
+        );
         expect(
           hop1Events.where((e) => e.kind == AdvisorEventKind.delta),
           isEmpty,
@@ -657,6 +772,7 @@ void main() {
       expect(local.respondCalls, 0);
       expect(executor.readCalls.map((c) => c.name), ['queryFinance']);
       expect(local.lastTools.map((t) => t.name).toSet(), {
+        'getView',
         'queryFinance',
         'queryHealthStatus',
         'startFast',
