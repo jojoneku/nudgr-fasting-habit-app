@@ -1,3 +1,6 @@
+import 'dart:convert';
+
+import 'package:flutter_edge_ai/engine.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:intermittent_fasting/models/advisor_event.dart';
 import 'package:intermittent_fasting/models/advisor_reply.dart';
@@ -145,6 +148,113 @@ AiChatMessage _assistantText(String text) => AiChatMessage(
       timestamp: DateTime(2027, 1, 1),
     );
 
+base class _FakeGemma4Session extends InferenceModelSession
+    with RawSdkResponseSession {
+  _FakeGemma4Session({
+    required this.streamChunks,
+    this.rawResponse,
+  });
+
+  final List<String> streamChunks;
+  final String? rawResponse;
+  final List<Message> queuedMessages = [];
+
+  @override
+  String? lastRawResponse;
+
+  @override
+  Future<void> addQueryChunk(Message message) async {
+    queuedMessages.add(message);
+  }
+
+  @override
+  Future<String> getResponse() async {
+    lastRawResponse = rawResponse ?? streamChunks.join();
+    return streamChunks.join();
+  }
+
+  @override
+  Stream<String> getResponseAsync() async* {
+    for (final chunk in streamChunks) {
+      yield chunk;
+    }
+    lastRawResponse = rawResponse ?? streamChunks.join();
+  }
+
+  @override
+  Future<int> sizeInTokens(String text) async => (text.length / 4).ceil();
+
+  @override
+  Future<void> stopGeneration() async {}
+
+  @override
+  SessionMetrics getSessionMetrics() => SessionMetrics(
+        inputTokens: 32,
+        outputTokens: 16,
+        totalTokens: 48,
+      );
+
+  @override
+  Future<void> closeSession() async {}
+}
+
+base class _FakeGemma4Model extends InferenceModel {
+  _FakeGemma4Model({required List<_FakeGemma4Session> sessions})
+      : _plannedSessions = List.of(sessions);
+
+  final List<_FakeGemma4Session> _plannedSessions;
+  final List<ChatRequest> chatRequests = [];
+  final List<SessionRequest> sessionRequests = [];
+  final List<_FakeGemma4Session> openedSessions = [];
+
+  @override
+  InferenceModelSession? get session => null;
+
+  @override
+  int get maxTokens => 2048;
+
+  @override
+  ModelFileType get fileType => ModelFileType.litertlm;
+
+  @override
+  PreferredBackend? get activeBackend => PreferredBackend.gpu;
+
+  @override
+  ResolvedChatRequest resolveChatRequest(ChatRequest request) {
+    chatRequests.add(request);
+    return super.resolveChatRequest(request);
+  }
+
+  @override
+  Future<InferenceModelSession> openEngineSession(
+    SessionRequest request,
+  ) async {
+    sessionRequests.add(request);
+    final next = _plannedSessions.removeAt(0);
+    openedSessions.add(next);
+    return next;
+  }
+
+  @override
+  Future<InferenceModelSession> createSession({
+    double? temperature,
+    int? randomSeed,
+    int? topK,
+    double? topP,
+    String? loraPath,
+    bool? enableVisionModality,
+    bool? enableAudioModality,
+    String? systemInstruction,
+    bool enableThinking = false,
+    List<Tool> tools = const [],
+    int? maxOutputTokens,
+  }) =>
+      throw UnimplementedError();
+
+  @override
+  Future<void> closeModel() async {}
+}
+
 void main() {
   group('OnDeviceAiCoachService persona & zero-RPG prompts', () {
     final banned = RegExp(
@@ -239,6 +349,144 @@ void main() {
       expect(trimmed.first.text, 'msg 2');
       expect(trimmed.any((m) => m.text == 'how much did I spend?'), isTrue);
       expect(trimmed.last.contentBlocks.first['type'], 'tool_result');
+    });
+
+    test(
+        'trimOfflineAdvisorTranscript drops leading assistant messages for role replay',
+        () {
+      final messages = [
+        _assistantText('Welcome!'),
+        AiChatMessage.user('msg 1'),
+        _assistantText('reply 1'),
+        AiChatMessage.user('msg 2'),
+        _assistantText('reply 2'),
+      ];
+
+      final trimmed = OnDeviceAiCoachService.trimOfflineAdvisorTranscript(
+        messages,
+        maxConversationalTurns: 3,
+      );
+      expect(trimmed.first.role, AiChatRole.user);
+      expect(trimmed.first.text, 'msg 2');
+    });
+
+    test(
+        'compactOfflineTools stays compact, strips Cloud-only refs, and preserves schemas',
+        () {
+      final compact = OnDeviceAiCoachService.compactOfflineTools(kFinanceTools);
+      expect(
+        compact.map((t) => t.name).toSet(),
+        OnDeviceAiCoachService.offlineAdvisorToolNames,
+      );
+
+      final encoded = jsonEncode([
+        for (final t in compact)
+          {
+            'name': t.name,
+            'description': t.description,
+            'parameters': t.parameters,
+          },
+      ]);
+      expect(encoded.length, lessThan(2400));
+      expect(encoded, isNot(contains('getView')));
+      expect(encoded, isNot(contains('findTransactions')));
+      expect(encoded, isNot(contains('editTransaction')));
+      expect(encoded, isNot(contains('deleteTransaction')));
+
+      final queryFinance = compact.firstWhere((t) => t.name == 'queryFinance');
+      expect(queryFinance.parameters['required'], ['metric']);
+      final logTx = compact.firstWhere((t) => t.name == 'logTransactions');
+      expect(logTx.parameters['required'], ['entries']);
+    });
+
+    test(
+        'adviseFinance enables supportsFunctionCalls and parses Gemma 4 SDK tool calls without leaking JSON',
+        () async {
+      const rawToolCallJson =
+          '{"role":"assistant","tool_calls":[{"type":"function","function":{"name":"queryFinance","arguments":{"metric":"spend"}}}]}';
+
+      for (final spec in [
+        OnDeviceModelSpec.gemma4E2b,
+        OnDeviceModelSpec.gemma4E4b,
+      ]) {
+        final hop1Session = _FakeGemma4Session(
+          streamChunks: const [rawToolCallJson],
+          rawResponse: rawToolCallJson,
+        );
+        final hop2Session = _FakeGemma4Session(
+          streamChunks: const ['You can safely spend ', '₱500 today.'],
+          rawResponse: 'You can safely spend ₱500 today.',
+        );
+        final fakeModel = _FakeGemma4Model(
+          sessions: [hop1Session, hop2Session],
+        );
+        final service = OnDeviceAiCoachService(
+          initialModel: fakeModel,
+          initialInstalledSpec: spec,
+        );
+        const ctx = AiCoachContext(
+          entryPoint: AiCoachEntryPoint.financeAdvisor,
+        );
+
+        // Hop 1: Gemma 4 returns native SDK tool_calls JSON.
+        final hop1Events = await service.adviseFinance(
+          messages: [AiChatMessage.user('What can I safely spend today?')],
+          context: ctx,
+          tools: kFinanceTools,
+        ).toList();
+
+        expect(fakeModel.chatRequests.first.supportsFunctionCalls, isTrue);
+        expect(fakeModel.chatRequests.first.tools, hasLength(6));
+        expect(
+          hop1Events.where((e) => e.kind == AdvisorEventKind.delta),
+          isEmpty,
+          reason: '${spec.displayName} leaked raw tool-call JSON into chat',
+        );
+
+        final hop1Reply =
+            hop1Events.firstWhere((e) => e.kind == AdvisorEventKind.end).reply!;
+        expect(hop1Reply.text, isEmpty);
+        expect(hop1Reply.wantsTools, isTrue);
+        expect(hop1Reply.toolCalls, hasLength(1));
+        expect(hop1Reply.toolCalls.single.name, 'queryFinance');
+        expect(hop1Reply.toolCalls.single.input, {'metric': 'spend'});
+
+        // Hop 2: replay user + assistant tool_use + user tool_result -> prose.
+        final oversizedSummary = 'Total spent: ₱1,200. ${'x' * 900}';
+        final hop2Events = await service.adviseFinance(
+          messages: [
+            AiChatMessage.user('What can I safely spend today?'),
+            AiChatMessage.assistantToolUse(
+              text: hop1Reply.text,
+              contentBlocks: hop1Reply.assistantContent,
+            ),
+            AiChatMessage.toolResults([
+              {
+                'type': 'tool_result',
+                'tool_use_id': hop1Reply.toolCalls.single.id,
+                'content': oversizedSummary,
+                'is_error': false,
+              },
+            ]),
+          ],
+          context: ctx,
+          tools: kFinanceTools,
+        ).toList();
+
+        expect(
+          hop2Session.queuedMessages.map((m) => m.type).toList(),
+          [MessageType.text, MessageType.toolCall, MessageType.toolResponse],
+        );
+        final toolResp = hop2Session.queuedMessages.last;
+        expect(toolResp.toolName, 'queryFinance');
+        final payload = jsonDecode(toolResp.text) as Map<String, dynamic>;
+        expect((payload['summary'] as String).length, lessThanOrEqualTo(601));
+
+        final hop2Reply =
+            hop2Events.firstWhere((e) => e.kind == AdvisorEventKind.end).reply!;
+        expect(hop2Reply.wantsTools, isFalse);
+        expect(hop2Reply.text, 'You can safely spend ₱500 today.');
+      }
     });
   });
 
@@ -465,6 +713,40 @@ void main() {
       expect(local.respondCalls, 1);
       expect(local.adviseCalls, 0);
       expect(presenter.messages.last.text, 'Qwen read-only reply');
+    });
+
+    test(
+        'offline advisor switch notice reflects tool support for Gemma 4 vs read-only for Qwen3',
+        () {
+      final gemma4 = _FakeOnDeviceAdvisor(spec: OnDeviceModelSpec.gemma4E4b);
+      final gemmaPresenter = buildPresenter(
+        local: gemma4,
+        executor: _FakeToolExecutor(),
+      );
+      gemmaPresenter.openSession(AiCoachEntryPoint.financeAdvisor);
+      gemmaPresenter.selectChatModel(
+        tier: AiCoachTier.onDevice,
+        thinking: false,
+      );
+      expect(
+        gemmaPresenter.modelSwitchNotice,
+        contains('quick lookups & approvals run on-device'),
+      );
+
+      final qwen = _FakeOnDeviceAdvisor(spec: OnDeviceModelSpec.qwen3_06b);
+      final qwenPresenter = buildPresenter(
+        local: qwen,
+        executor: _FakeToolExecutor(),
+      );
+      qwenPresenter.openSession(AiCoachEntryPoint.financeAdvisor);
+      qwenPresenter.selectChatModel(
+        tier: AiCoachTier.onDevice,
+        thinking: false,
+      );
+      expect(
+        qwenPresenter.modelSwitchNotice,
+        contains('read-only answers from your snapshot'),
+      );
     });
   });
 }
