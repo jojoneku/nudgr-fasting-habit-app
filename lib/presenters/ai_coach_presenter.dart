@@ -1994,8 +1994,7 @@ class AiCoachPresenter extends ChangeNotifier with SafeNotifier {
       // once the download finishes.
       if (_preferOffline && isOfflineModelAvailable) {
         _modelSwitchNotice = _entryPoint == AiCoachEntryPoint.financeAdvisor
-            ? 'Offline mode (${activeModel.displayName}): read-only answers '
-                'from your snapshot. Ledger edits & deep lookups need Cloud.'
+            ? _offlineAdvisorNotice()
             : null;
       }
     } on ModelDownloadPausedException {
@@ -2036,8 +2035,7 @@ class AiCoachPresenter extends ChangeNotifier with SafeNotifier {
     await svc.activateModel(spec);
     if (_preferOffline && _entryPoint == AiCoachEntryPoint.financeAdvisor) {
       _modelSwitchNotice = isOfflineModelAvailable
-          ? 'Offline mode (${activeModel.displayName}): read-only answers '
-              'from your snapshot. Ledger edits & deep lookups need Cloud.'
+          ? _offlineAdvisorNotice()
           : (onDeviceLoadError ??
               'No offline model downloaded yet. Pick one in the model '
                   'switcher to chat offline.');
@@ -2098,6 +2096,12 @@ class AiCoachPresenter extends ChangeNotifier with SafeNotifier {
     safeNotify();
   }
 
+  String _offlineAdvisorNotice() => _canRunOfflineAdvisorTools
+      ? 'Offline mode (${activeModel.displayName}): quick lookups & approvals '
+          'run on-device. Deep analysis needs Cloud.'
+      : 'Offline mode (${activeModel.displayName}): read-only answers '
+          'from your snapshot. Ledger edits & deep lookups need Cloud.';
+
   /// Switch chat model/mode (Cloud Fast, Cloud Think, or Offline on-device).
   ///
   /// Returns `false` when blocked by a mid-conversation guardrail (active
@@ -2124,8 +2128,7 @@ class AiCoachPresenter extends ChangeNotifier with SafeNotifier {
     if (_preferOffline && !wasOffline) {
       if (_entryPoint == AiCoachEntryPoint.financeAdvisor) {
         _modelSwitchNotice = isOfflineModelAvailable
-            ? 'Offline mode (${activeModel.displayName}): read-only answers '
-                'from your snapshot. Ledger edits & deep lookups need Cloud.'
+            ? _offlineAdvisorNotice()
             : (onDeviceLoadError ??
                 'No offline model downloaded yet. Pick one in the model '
                     'switcher to chat offline.');
