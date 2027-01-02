@@ -128,7 +128,7 @@ class _ModeToggle extends StatelessWidget {
                 child: AnimatedContainer(
                   duration: const Duration(milliseconds: 160),
                   curve: Curves.easeOut,
-                  constraints: const BoxConstraints(minHeight: 36),
+                  constraints: const BoxConstraints(minHeight: 44),
                   alignment: Alignment.center,
                   decoration: BoxDecoration(
                     color: value == mode ? cs.primary : Colors.transparent,

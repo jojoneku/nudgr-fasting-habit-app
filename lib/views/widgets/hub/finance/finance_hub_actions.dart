@@ -55,8 +55,12 @@ class _HubPayBillSheetState extends State<_HubPayBillSheet> {
       text: widget.bill.amount.toStringAsFixed(2),
     );
     final accounts = widget.bills.accounts;
-    _accountId = widget.bill.accountId ??
-        (accounts.isNotEmpty ? accounts.first.id : null);
+    final preferredId = widget.bill.accountId;
+    final hasPreferred =
+        preferredId != null && accounts.any((a) => a.id == preferredId);
+    _accountId = hasPreferred
+        ? preferredId
+        : (accounts.isNotEmpty ? accounts.first.id : null);
   }
 
   @override
@@ -123,7 +127,19 @@ class _HubPayBillSheetState extends State<_HubPayBillSheet> {
                   height: 18,
                   child: CircularProgressIndicator(strokeWidth: 2),
                 )
-              : Text('Confirm payment · ${formatPeso(widget.bill.amount)}'),
+              : ValueListenableBuilder<TextEditingValue>(
+                  valueListenable: _amountCtrl,
+                  builder: (context, value, _) {
+                    final parsed = double.tryParse(
+                      value.text.trim().replaceAll(',', '.'),
+                    );
+                    final displayAmount = (parsed != null && parsed > 0)
+                        ? parsed
+                        : widget.bill.amount;
+                    return Text(
+                        'Confirm payment · ${formatPeso(displayAmount)}');
+                  },
+                ),
         ),
       ],
     );

@@ -535,9 +535,9 @@ class _ActiveCardRow extends StatelessWidget {
           TextButton(
             onPressed: onCycleDensity,
             style: TextButton.styleFrom(
-              minimumSize: const Size(52, 34),
+              minimumSize: const Size(52, 44),
               padding: const EdgeInsets.symmetric(horizontal: 8),
-              visualDensity: VisualDensity.compact,
+              tapTargetSize: MaterialTapTargetSize.padded,
               backgroundColor: cs.surfaceContainerHighest,
               foregroundColor: cs.onSurfaceVariant,
             ),
@@ -548,7 +548,7 @@ class _ActiveCardRow extends StatelessWidget {
           ),
           IconButton(
             tooltip: 'Remove ${meta.label}',
-            constraints: const BoxConstraints(minWidth: 40, minHeight: 40),
+            constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
             icon: Icon(
               Icons.remove_circle_outline_rounded,
               size: 20,
@@ -645,9 +645,9 @@ class _GalleryTile extends StatelessWidget {
           FilledButton.tonalIcon(
             onPressed: onAdd,
             style: FilledButton.styleFrom(
-              minimumSize: const Size(44, 36),
+              minimumSize: const Size(44, 44),
               padding: const EdgeInsets.symmetric(horizontal: 10),
-              visualDensity: VisualDensity.compact,
+              tapTargetSize: MaterialTapTargetSize.padded,
             ),
             icon: const Icon(Icons.add, size: 16),
             label: const Text('Add', style: TextStyle(fontSize: 12)),

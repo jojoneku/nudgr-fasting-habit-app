@@ -159,9 +159,12 @@ class _DonutPainter extends CustomPainter {
     final rect = Rect.fromCircle(center: center, radius: radius);
 
     final sliceSum = slices.fold(0.0, (s, e) => s + e.$2);
-    final denom = sliceSum > 0 ? sliceSum : total;
+    final remainder = math.max(0.0, total - sliceSum);
+    final hasOther = remainder > 0.01;
+    final denom = hasOther ? total : (sliceSum > 0 ? sliceSum : total);
+    final arcCount = slices.length + (hasOther ? 1 : 0);
     var start = -math.pi / 2;
-    final usable = (2 * math.pi - _gap * slices.length) * progress;
+    final usable = (2 * math.pi - _gap * arcCount) * progress;
 
     for (var i = 0; i < slices.length; i++) {
       final (cat, amount) = slices[i];
@@ -179,6 +182,21 @@ class _DonutPainter extends CustomPainter {
           ..strokeCap = StrokeCap.butt,
       );
       start += sweep + _gap;
+    }
+
+    if (hasOther) {
+      final sweep = (remainder / denom) * usable;
+      canvas.drawArc(
+        rect,
+        start,
+        sweep,
+        false,
+        Paint()
+          ..color = mutedColor.withValues(alpha: 0.25)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = _stroke
+          ..strokeCap = StrokeCap.butt,
+      );
     }
 
     if (progress > 0.75) {
@@ -207,7 +225,9 @@ class _DonutPainter extends CustomPainter {
   bool shouldRepaint(_DonutPainter old) =>
       old.progress != progress ||
       old.total != total ||
-      old.brightness != brightness;
+      old.brightness != brightness ||
+      old.slices.length != slices.length ||
+      old.mutedColor != mutedColor;
 }
 
 class _SliceLegendRow extends StatelessWidget {

@@ -368,11 +368,7 @@ class HubPresenter extends ChangeNotifier with SafeNotifier {
   }
 
   List<String> _serializableOrder(List<HubCardType> order) => order
-      .where((t) =>
-          t != HubCardType.bodyMeasurements &&
-          (isDefaultVisibleHubCard(t) ||
-              _cardConfigs.containsKey(t) ||
-              order.contains(t)))
+      .where((t) => t != HubCardType.bodyMeasurements)
       .map((t) => t.name)
       .toList();
 
