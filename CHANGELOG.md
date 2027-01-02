@@ -13,6 +13,20 @@ distributed via `manifest.json`.
 
 ## [Unreleased]
 
+## [1.1.151] - 2027-01-02
+
+### Added
+- grounded financial summaries, hub brief upgrade, and 5am batch
+- add customizable Nudgy persona and Gemma 4 offline tool calling
+- add customizable widget studio, quick-jump launcher, and finance widgets suite
+
+### Fixed
+- fix sync error propagation, AOT entrypoint, LiteRT session close, settings sync, and touch targets
+- enforce 44dp touch targets, add Other donut slice, and harden bill pay sheet
+- stub persona storage in voice assistant test and omit default persona from advisor payload
+- guard _onInstallTap against unexpected installer exceptions
+- show inline installer progress and auto-dismiss update banner
+
 ## [1.1.150] - 2027-01-01
 
 ### Added
@@ -1287,7 +1301,7 @@ distributed via `manifest.json`.
 - narrow on-device step SPN match to documented phone prefix
 - merge on-device step labels so Health Connect relabels don't drop data
 
-[Unreleased]: https://github.com/jojoneku/nudgr-fasting-habit-app/compare/v1.1.150...HEAD
+[Unreleased]: https://github.com/jojoneku/nudgr-fasting-habit-app/compare/v1.1.151...HEAD
 [1.1.0]: https://github.com/jojoneku/nudgr-fasting-habit-app/releases/tag/v1.1.0
 [1.1.1]: https://github.com/jojoneku/nudgr-fasting-habit-app/releases/tag/v1.1.1
 [1.1.2]: https://github.com/jojoneku/nudgr-fasting-habit-app/releases/tag/v1.1.2
@@ -1439,3 +1453,4 @@ distributed via `manifest.json`.
 [1.1.148]: https://github.com/jojoneku/nudgr-fasting-habit-app/releases/tag/v1.1.148
 [1.1.149]: https://github.com/jojoneku/nudgr-fasting-habit-app/releases/tag/v1.1.149
 [1.1.150]: https://github.com/jojoneku/nudgr-fasting-habit-app/releases/tag/v1.1.150
+[1.1.151]: https://github.com/jojoneku/nudgr-fasting-habit-app/releases/tag/v1.1.151
