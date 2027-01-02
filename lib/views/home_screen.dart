@@ -350,6 +350,8 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     _widgetBridge?.detach();
     _widgetPlatform.setLaunchHandler(null);
     NotificationService.onAnalysisNotification = null;
+    const MethodChannel('com.nudgr.app/summary_batch')
+        .setMethodCallHandler(null);
     _deepLinkRoute.dispose();
     super.dispose();
   }
@@ -361,6 +363,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     final parts = rest.split(':');
     final cadence = parts.isNotEmpty ? SummaryCadence.tryParse(parts[0]) : null;
     final periodKey = parts.length >= 2 ? parts.sublist(1).join(':') : null;
+    unawaited(_treasury.financialAnalysis.reloadFromDisk());
     Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => AiAnalysisScreen(
@@ -614,7 +617,11 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       // forget — neither throws.
       _insightsPresenter.refresh();
       _insightsPresenter.generateDailyBriefIfDue();
-      unawaited(_treasury.financialAnalysis.generateDueSummariesIfNeeded());
+      unawaited(_treasury.financialAnalysis.reloadFromDisk().then((_) {
+        if (mounted) {
+          return _treasury.financialAnalysis.generateDueSummariesIfNeeded();
+        }
+      }));
       // Apply any widget-tap actions queued while the app was backgrounded,
       // then force-refresh all widgets (also hydrates newly-pinned widgets on
       // launchers like POCO/HyperOS that throttle background APPWIDGET_UPDATE).

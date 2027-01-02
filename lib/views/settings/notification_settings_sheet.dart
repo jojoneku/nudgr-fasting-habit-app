@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../models/ai_financial_analysis.dart';
 import '../../models/notification_preferences.dart';
+import '../../presenters/financial_analysis_presenter.dart';
 import '../../services/notification_service.dart';
 import '../../services/storage_service.dart';
 import '../../services/summary_batch_service.dart';
@@ -13,6 +14,7 @@ Future<void> showNotificationSettingsSheet(
   BuildContext context, {
   required StorageService storage,
   required NotificationService notifications,
+  FinancialAnalysisPresenter? financialAnalysis,
   Future<void> Function()? onMasterReenabled,
 }) {
   return showModalBottomSheet(
@@ -22,6 +24,7 @@ Future<void> showNotificationSettingsSheet(
     builder: (_) => _NotificationSettingsSheet(
       storage: storage,
       notifications: notifications,
+      financialAnalysis: financialAnalysis,
       onMasterReenabled: onMasterReenabled,
     ),
   );
@@ -30,11 +33,13 @@ Future<void> showNotificationSettingsSheet(
 class _NotificationSettingsSheet extends StatefulWidget {
   final StorageService storage;
   final NotificationService notifications;
+  final FinancialAnalysisPresenter? financialAnalysis;
   final Future<void> Function()? onMasterReenabled;
 
   const _NotificationSettingsSheet({
     required this.storage,
     required this.notifications,
+    this.financialAnalysis,
     this.onMasterReenabled,
   });
 
@@ -69,16 +74,30 @@ class _NotificationSettingsSheetState
 
   Future<void> _loadPrefs() async {
     final prefs = await widget.storage.loadNotificationPreferences();
-    final batchEnabled = await widget.storage.loadSummaryBatchEnabled();
-    final batchHour = await widget.storage.loadSummaryBatchHour();
-    final batchMinute = await widget.storage.loadSummaryBatchMinute();
-    final enginePref = await widget.storage.loadSummaryEnginePref();
+    final fa = widget.financialAnalysis;
+    final bool batchEnabled;
+    final int batchHour;
+    final int batchMinute;
+    final SummaryEnginePreference engine;
+    if (fa != null) {
+      batchEnabled = fa.batchEnabled;
+      batchHour = fa.batchHour;
+      batchMinute = fa.batchMinute;
+      engine = fa.enginePreference;
+    } else {
+      batchEnabled = await widget.storage.loadSummaryBatchEnabled();
+      batchHour = await widget.storage.loadSummaryBatchHour();
+      batchMinute = await widget.storage.loadSummaryBatchMinute();
+      engine = SummaryEnginePreference.fromName(
+        await widget.storage.loadSummaryEnginePref(),
+      );
+    }
     if (mounted) {
       setState(() {
         _prefs = prefs;
         _summaryBatchEnabled = batchEnabled;
         _summaryBatchTime = TimeOfDay(hour: batchHour, minute: batchMinute);
-        _summaryEngine = SummaryEnginePreference.fromName(enginePref);
+        _summaryEngine = engine;
         _loading = false;
       });
     }
@@ -86,6 +105,15 @@ class _NotificationSettingsSheetState
 
   Future<void> _toggleSummaryBatch(bool v) async {
     setState(() => _summaryBatchEnabled = v);
+    final fa = widget.financialAnalysis;
+    if (fa != null) {
+      await fa.setBatchSchedule(
+        enabled: v,
+        hour: _summaryBatchTime.hour,
+        minute: _summaryBatchTime.minute,
+      );
+      return;
+    }
     await widget.storage.saveSummaryBatchEnabled(v);
     if (v) {
       await _batchBridge.schedule(
@@ -104,6 +132,15 @@ class _NotificationSettingsSheetState
     );
     if (picked == null || !mounted) return;
     setState(() => _summaryBatchTime = picked);
+    final fa = widget.financialAnalysis;
+    if (fa != null) {
+      await fa.setBatchSchedule(
+        enabled: _summaryBatchEnabled,
+        hour: picked.hour,
+        minute: picked.minute,
+      );
+      return;
+    }
     await widget.storage.saveSummaryBatchHour(picked.hour);
     await widget.storage.saveSummaryBatchMinute(picked.minute);
     if (_summaryBatchEnabled) {
@@ -113,6 +150,11 @@ class _NotificationSettingsSheetState
 
   Future<void> _setSummaryEngine(SummaryEnginePreference pref) async {
     setState(() => _summaryEngine = pref);
+    final fa = widget.financialAnalysis;
+    if (fa != null) {
+      await fa.setEnginePreference(pref);
+      return;
+    }
     await widget.storage.saveSummaryEnginePref(pref.name);
   }
 
@@ -460,6 +502,8 @@ class _NotificationSettingsSheetState
                                 label: Text(pref.label),
                                 selected: _summaryEngine == pref,
                                 onSelected: (_) => _setSummaryEngine(pref),
+                                materialTapTargetSize:
+                                    MaterialTapTargetSize.padded,
                               ),
                           ],
                         ),

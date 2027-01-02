@@ -2529,8 +2529,9 @@ class OnDeviceAiCoachService implements AiCoachService {
   // ── Grounded Financial Summary (single-shot, FP16-safe) ───────────────────
 
   /// Runs a dedicated single-shot session (`enableThinking: false`) inside
-  /// Gemma 4's 2,048-token FP16 GPU ceiling and closes it in `finally` so the
-  /// cached multi-turn chat session (`_activeChat`) is never disturbed.
+  /// Gemma 4's 2,048-token FP16 GPU ceiling. Closes any active cached chat
+  /// session first (LiteRT-LM allows one active session at a time) and closes
+  /// the single-shot chat in `finally`.
   @override
   Future<String?> generateFinancialAnalysis({
     required FinancialPeriodFacts facts,
@@ -2538,6 +2539,7 @@ class OnDeviceAiCoachService implements AiCoachService {
     final model = await _ensureModelLoaded(requireVision: false);
     if (model == null) return null;
 
+    await _closeActiveChat();
     InferenceChat? chat;
     try {
       chat = await model.openChat(
@@ -2568,7 +2570,7 @@ class OnDeviceAiCoachService implements AiCoachService {
       return null;
     } finally {
       try {
-        await chat?.session.close();
+        await chat?.close();
       } catch (_) {}
     }
   }

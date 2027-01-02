@@ -9,6 +9,7 @@ import '../presenters/app_lock_presenter.dart';
 import '../presenters/auth_presenter.dart';
 import 'treasury/capture/capture_settings_sheet.dart';
 import '../presenters/fasting_presenter.dart';
+import '../presenters/financial_analysis_presenter.dart';
 import '../presenters/nutrition_presenter.dart';
 import '../presenters/onboarding_presenter.dart';
 import '../presenters/settings_presenter.dart';
@@ -49,6 +50,7 @@ class SettingsScreen extends StatelessWidget {
     this.appLockPresenter,
     this.captureInboxPresenter,
     this.voiceAssistantPresenter,
+    this.financialAnalysisPresenter,
   });
 
   final FastingPresenter fastingPresenter;
@@ -77,6 +79,9 @@ class SettingsScreen extends StatelessWidget {
 
   /// Voice assistant settings (Android only).
   final VoiceAssistantPresenter? voiceAssistantPresenter;
+
+  /// AI financial summary settings (wired to NotificationSettingsSheet).
+  final FinancialAnalysisPresenter? financialAnalysisPresenter;
 
   @override
   Widget build(BuildContext context) {
@@ -257,6 +262,7 @@ class SettingsScreen extends StatelessWidget {
           context,
           storage: storageService!,
           notifications: notificationService ?? NotificationService(),
+          financialAnalysis: financialAnalysisPresenter,
           onMasterReenabled: fastingPresenter.rearmAlarms,
         ),
       ));

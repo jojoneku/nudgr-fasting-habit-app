@@ -954,6 +954,7 @@ class _HubScreenState extends State<HubScreen> {
           appLockPresenter: widget.appLockPresenter,
           captureInboxPresenter: widget.captureInboxPresenter,
           voiceAssistantPresenter: widget.voiceAssistantPresenter,
+          financialAnalysisPresenter: widget.financialAnalysisPresenter,
         ),
       ),
     );

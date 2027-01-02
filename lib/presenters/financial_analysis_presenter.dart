@@ -192,6 +192,13 @@ class FinancialAnalysisPresenter extends ChangeNotifier with SafeNotifier {
     safeNotify();
   }
 
+  /// Refreshes SharedPreferences from disk (picking up entries written by the
+  /// headless 5:00 AM `SummaryBatchService` isolate) and reloads state.
+  Future<void> reloadFromDisk() async {
+    await _storage.reloadSharedPreferences();
+    await load();
+  }
+
   @override
   void dispose() {
     _ledger.removeListener(_onFinanceChanged);

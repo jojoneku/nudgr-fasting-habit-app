@@ -428,4 +428,5 @@ abstract class StorageService {
   Future<void> saveSummaryBatchHour(int hour) async {}
   Future<int> loadSummaryBatchMinute() async => 0;
   Future<void> saveSummaryBatchMinute(int minute) async {}
+  Future<void> reloadSharedPreferences() async {}
 }

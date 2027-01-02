@@ -1537,6 +1537,19 @@ class SyncService {
         'SyncService: advisorState — applied remote (remote=$remoteTime)');
   }
 
+  static bool _isMissingTableError(Object error) {
+    if (error is PostgrestException) {
+      final code = error.code ?? '';
+      if (code == '42P01' || code == 'PGRST205') return true;
+      final msg = error.message.toLowerCase();
+      if (msg.contains('does not exist') ||
+          msg.contains('could not find the table')) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   // Tolerant until docs/supabase_migration_059_ai_financial_summaries.sql is
   // applied on the project: missing-table errors are logged and skipped cleanly.
   Future<_PushOutcome> _pushFinancialSummaries(SyncQueueEntry entry) async {
@@ -1570,9 +1583,12 @@ class SyncService {
       _noteWritten(entry, DateTime.now().toUtc());
       return _PushOutcome.pushed;
     } catch (e) {
-      debugPrint(
-          'SyncService: financialSummary push skipped (table missing or error): $e');
-      return _PushOutcome.skipped;
+      if (_isMissingTableError(e)) {
+        debugPrint(
+            'SyncService: financialSummary push skipped (table missing): $e');
+        return _PushOutcome.skipped;
+      }
+      rethrow;
     }
   }
 
@@ -1635,8 +1651,12 @@ class SyncService {
       });
       _appliedRemoteThisPull = true;
     } catch (e) {
-      debugPrint(
-          'SyncService: financialSummary pull skipped (table missing or error): $e');
+      if (_isMissingTableError(e)) {
+        debugPrint(
+            'SyncService: financialSummary pull skipped (table missing): $e');
+        return;
+      }
+      rethrow;
     }
   }
 

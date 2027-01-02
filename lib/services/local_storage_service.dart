@@ -2323,4 +2323,10 @@ class LocalStorageService extends StorageService {
     await prefs.setInt(
         StorageService.keySummaryBatchMinute, minute.clamp(0, 59));
   }
+
+  @override
+  Future<void> reloadSharedPreferences() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.reload();
+  }
 }
