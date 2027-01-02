@@ -61,11 +61,20 @@ class OnDeviceAiCoachService implements AiCoachService {
     OnDeviceLoadGuard? loadGuard,
     Future<String?> Function()? loadSavedModelKey,
     Future<void> Function(String?)? saveModelKey,
+    @visibleForTesting InferenceModel? initialModel,
+    @visibleForTesting OnDeviceModelSpec? initialInstalledSpec,
   })  : _deviceSpecsService = deviceSpecsService ?? DeviceSpecsService(),
         _downloader = downloader ?? createResumableModelDownloader(),
         _loadGuard = loadGuard ?? createOnDeviceLoadGuard(),
         _loadSavedModelKey = loadSavedModelKey,
-        _saveModelKey = saveModelKey;
+        _saveModelKey = saveModelKey,
+        _model = initialModel,
+        _installedSpec = initialInstalledSpec {
+    if (initialInstalledSpec != null) {
+      _selectedSpec = initialInstalledSpec;
+      _installedModelIds.add(initialInstalledSpec.id);
+    }
+  }
 
   InferenceModel? _model;
   bool _modelHasVision = false;
@@ -213,8 +222,139 @@ class OnDeviceAiCoachService implements AiCoachService {
       )
       .toList(growable: false);
 
+  /// Builds compact LiteRT-LM [Tool] definitions for Gemma 4's 2,048-token
+  /// FP16 window, removing Cloud-only tool references and verbose prose while
+  /// preserving exact parameter names, types, enums, and required fields.
+  @visibleForTesting
+  static List<Tool> compactOfflineTools(List<AiTool> tools) => [
+        for (final t in filterOfflineTools(tools))
+          _compactOfflineToolSpecs[t.name] ??
+              Tool(
+                name: t.name,
+                description: t.description,
+                parameters: Map<String, dynamic>.from(t.inputSchema),
+              ),
+      ];
+
+  static const Map<String, Tool> _compactOfflineToolSpecs = {
+    'queryFinance': Tool(
+      name: 'queryFinance',
+      description:
+          'Sum or group ledger totals (spend, income, net, count, setAside). '
+          'Quote returned figures verbatim.',
+      parameters: {
+        'type': 'object',
+        'required': ['metric'],
+        'properties': {
+          'metric': {
+            'type': 'string',
+            'enum': ['spend', 'income', 'net', 'count', 'setAside'],
+          },
+          'groupBy': {
+            'type': 'string',
+            'enum': ['none', 'category', 'account', 'month', 'description'],
+          },
+          'category': {'type': 'string'},
+          'account': {'type': 'string'},
+          'query': {'type': 'string'},
+          'type': {
+            'type': 'string',
+            'enum': ['outflow', 'inflow', 'transfer'],
+          },
+          'from': {'type': 'string', 'description': 'YYYY-MM-DD'},
+          'to': {'type': 'string', 'description': 'YYYY-MM-DD'},
+          'month': {'type': 'string', 'description': 'YYYY-MM'},
+          'top': {'type': 'integer'},
+          'average': {'type': 'boolean'},
+        },
+      },
+    ),
+    'queryHealthStatus': Tool(
+      name: 'queryHealthStatus',
+      description:
+          'Read live fasting timer, streak, today calories/macros, meals, '
+          'weight, quests, and steps.',
+      parameters: {'type': 'object', 'properties': <String, Object?>{}},
+    ),
+    'logTransactions': Tool(
+      name: 'logTransactions',
+      description:
+          'Propose spending, income, or transfer entries for the user to '
+          'approve on a review card.',
+      parameters: {
+        'type': 'object',
+        'required': ['entries'],
+        'properties': {
+          'entries': {
+            'type': 'array',
+            'minItems': 1,
+            'maxItems': 10,
+            'items': {
+              'type': 'object',
+              'required': ['amount', 'description'],
+              'properties': {
+                'amount': {'type': 'number', 'description': 'Positive pesos'},
+                'description': {'type': 'string'},
+                'type': {
+                  'type': 'string',
+                  'enum': ['outflow', 'inflow', 'transfer'],
+                },
+                'account': {'type': 'string'},
+                'category': {'type': 'string'},
+                'transferTo': {'type': 'string'},
+                'date': {'type': 'string', 'description': 'YYYY-MM-DD'},
+                'note': {'type': 'string'},
+              },
+            },
+          },
+        },
+      },
+    ),
+    'startFast': Tool(
+      name: 'startFast',
+      description: 'Propose starting an intermittent fast for user approval.',
+      parameters: {
+        'type': 'object',
+        'properties': {
+          'goalHours': {
+            'type': 'integer',
+            'minimum': 12,
+            'maximum': 72,
+            'description': 'Target hours (default 16)',
+          },
+        },
+      },
+    ),
+    'stopFast': Tool(
+      name: 'stopFast',
+      description: 'Propose ending the active fast for user approval.',
+      parameters: {
+        'type': 'object',
+        'properties': {
+          'note': {'type': 'string'},
+        },
+      },
+    ),
+    'logWeight': Tool(
+      name: 'logWeight',
+      description: 'Propose logging body weight in kg for user approval.',
+      parameters: {
+        'type': 'object',
+        'required': ['weightKg'],
+        'properties': {
+          'weightKg': {'type': 'number', 'minimum': 20, 'maximum': 350},
+          'date': {'type': 'string', 'description': 'YYYY-MM-DD'},
+          'note': {'type': 'string'},
+        },
+      },
+    ),
+  };
+
   /// Trims plain conversational history while keeping any active trailing
   /// `tool_use` / `tool_result` exchange intact for Gemma 4's 2,048-token budget.
+  ///
+  /// Drops leading assistant messages so LiteRT-LM always receives a
+  /// user-first history for structured role replay (`liteRtLmReplay`).
   @visibleForTesting
   static List<AiChatMessage> trimOfflineAdvisorTranscript(
     List<AiChatMessage> messages, {
@@ -244,7 +384,13 @@ class OnDeviceAiCoachService implements AiCoachService {
     final trimmedPrefix = prefix.length > maxConversationalTurns
         ? prefix.sublist(prefix.length - maxConversationalTurns)
         : prefix;
-    return [...trimmedPrefix, ...tail];
+    final combined = [...trimmedPrefix, ...tail];
+    var firstUser = 0;
+    while (firstUser < combined.length &&
+        combined[firstUser].role != AiChatRole.user) {
+      firstUser++;
+    }
+    return firstUser == 0 ? combined : combined.sublist(firstUser);
   }
 
   bool get isDeviceIncompatible => _deviceIncompatible;
@@ -923,15 +1069,7 @@ class OnDeviceAiCoachService implements AiCoachService {
 
     await _closeActiveChat();
 
-    final safeTools = filterOfflineTools(tools);
-    final edgeTools = [
-      for (final t in safeTools)
-        Tool(
-          name: t.name,
-          description: t.description,
-          parameters: Map<String, dynamic>.from(t.inputSchema),
-        ),
-    ];
+    final edgeTools = compactOfflineTools(tools);
     final systemPrompt = _buildOfflineAdvisorSystemPrompt(
       context,
       profile: profile,
@@ -945,6 +1083,7 @@ class OnDeviceAiCoachService implements AiCoachService {
       modelType: _activeModelType,
       systemInstruction: systemPrompt,
       tools: edgeTools,
+      supportsFunctionCalls: edgeTools.isNotEmpty,
       toolChoice: edgeTools.isNotEmpty ? ToolChoice.auto : ToolChoice.none,
       maxOutputTokens: 320,
     );
@@ -1131,7 +1270,8 @@ class OnDeviceAiCoachService implements AiCoachService {
         final toolUseId = (block['tool_use_id'] as String?) ?? '';
         final toolName = toolNameById[toolUseId] ?? 'tool';
         final isError = block['is_error'] == true;
-        final summary = block['content']?.toString() ?? '';
+        final rawSummary = block['content']?.toString() ?? '';
+        final summary = _clipToolResultForOffline(rawSummary);
         await chat.addQuery(
           Message.toolResponse(
             toolName: toolName,
@@ -1167,6 +1307,12 @@ class OnDeviceAiCoachService implements AiCoachService {
           : 'Only cite numbers from the snapshot. Keep replies concise.',
     ];
     return lines.join('\n');
+  }
+
+  static String _clipToolResultForOffline(String raw, {int maxChars = 600}) {
+    final cleaned = raw.trim();
+    if (cleaned.length <= maxChars) return cleaned;
+    return '${cleaned.substring(0, maxChars).trimRight()}…';
   }
 
   static String? _clipProfileForOffline(String? raw) {
@@ -1291,9 +1437,11 @@ class OnDeviceAiCoachService implements AiCoachService {
       }
     }
 
-    // Flush any buffered text that wasn't inside a think block.
+    // Flush any buffered text that wasn't inside a think block. Keep any
+    // leading space so the 7-char lookahead tail does not glue onto the
+    // previous yielded chunk (e.g. "₱500" + " today.").
     if (!inThink && buf.isNotEmpty) {
-      final flushed = buf.toString().replaceAll(specialTokenRe, '').trim();
+      final flushed = buf.toString().replaceAll(specialTokenRe, '').trimRight();
       if (flushed.isNotEmpty) yield flushed;
     }
   }
