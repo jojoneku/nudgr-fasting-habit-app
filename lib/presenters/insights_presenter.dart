@@ -108,16 +108,18 @@ class InsightsPresenter extends ChangeNotifier with SafeNotifier {
       'You are a warm, practical personal coach. Given this status digest, '
       'write a 2-3 sentence morning check-in in plain, everyday language: one '
       'observation about a recent trend or change, then one concrete thing to '
-      'focus on today. Only comment on domains present in the digest — never '
-      'mention or nag about absent/unused areas (like food or weight if they '
-      'are not in the digest). Sound natural and encouraging — no game, RPG, '
-      'or military framing, no preamble.';
+      'focus on today. Only comment on metrics explicitly present in the '
+      'digest — never mention protein, calories, nutrition, or weight when '
+      'loggedDaysLast7 is 0 or those markers are absent. Never invent numbers. '
+      'Sound natural and encouraging — no game, RPG, or military framing, no '
+      'preamble.';
 
   static const String _kNudgeInstruction =
       'You are a warm, practical personal coach. Rewrite the following '
       'suggestion as one short, specific, encouraging line (max 22 words) in '
-      'plain everyday language, using the status digest for context. No game, '
-      'RPG, or military framing, no preamble, no quotes.';
+      'plain everyday language, using only metrics explicitly present in the '
+      'status digest. Never mention protein/nutrition when loggedDaysLast7 is '
+      '0 or absent. No game, RPG, or military framing, no preamble, no quotes.';
 
   // ── State ─────────────────────────────────────────────────────────────────
 
@@ -547,10 +549,10 @@ class InsightsPresenter extends ChangeNotifier with SafeNotifier {
     }
 
     // Drop the entire nutrition section when the user hasn't logged any food
-    // in the last 7 days — otherwise the digest sends `todayCalories: 0` +
-    // `logStreak: 0` and the daily brief nags about food every morning.
-    final nutritionActive = n != null &&
-        (n.todayCalories > 0 || n.loggingConsistency7d > 0 || n.logStreak > 0);
+    // in the last 7 real calendar days — otherwise the digest sends stale or
+    // zeroed nutrition metrics and the daily brief hallucinates about protein.
+    final logged7 = n?.loggedDaysLast7 ?? 0;
+    final nutritionActive = n != null && (n.todayCalories > 0 || logged7 > 0);
     final historyEmpty = !nutritionActive || n.history.isEmpty;
 
     return InsightSnapshotInputs(
@@ -566,6 +568,9 @@ class InsightsPresenter extends ChangeNotifier with SafeNotifier {
       fatTargetGrams: nutritionActive ? n.fatTargetGrams : null,
       proteinHitRate7d: nutritionActive ? n.proteinHitRate7d : null,
       loggingConsistency7d: nutritionActive ? n.loggingConsistency7d : null,
+      loggedDaysLast7: nutritionActive ? logged7 : null,
+      daysSinceLastNutritionLog:
+          nutritionActive ? n.daysSinceLastNutritionLog : null,
       logStreak: nutritionActive ? n.logStreak : null,
       goalStreak: nutritionActive ? n.goalStreak : null,
       // Finance

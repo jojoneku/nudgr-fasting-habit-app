@@ -141,6 +141,59 @@ class HubRingsHero extends StatelessWidget {
           size: ringSize,
           strokeWidth: strokeWidth,
         );
+      case HubHeroSlot.savingsRate:
+        final data = HubRings.savingsRate(rate: treasury?.savingsRate);
+        return _HeroRing(
+          data: data,
+          arc: data.isOver ? cs.error : c.move,
+          track: data.isOver ? cs.error.withValues(alpha: 0.16) : c.moveTrack,
+          size: ringSize,
+          strokeWidth: strokeWidth,
+        );
+      case HubHeroSlot.billsPaid:
+        final t = treasury;
+        final data = HubRings.billsPaid(
+          paidCount: t?.paidBillsThisMonthCount ?? 0,
+          totalCount: t?.totalBillsThisMonthCount ?? 0,
+          hasOverdue: t?.hasOverdueBills ?? false,
+        );
+        final allPaid = !data.isIdle && !data.isOver && data.value >= 1;
+        final arc = data.isOver ? cs.error : (allPaid ? c.move : c.bills);
+        return _HeroRing(
+          data: data,
+          arc: arc,
+          track: arc.withValues(alpha: 0.18),
+          size: ringSize,
+          strokeWidth: strokeWidth,
+        );
+      case HubHeroSlot.creditUsage:
+        final t = treasury;
+        final data = HubRings.creditUsage(
+          owed: t?.totalCreditOwed ?? 0.0,
+          totalLimit: t?.totalCreditLimit ?? 0.0,
+        );
+        final arc = data.isOver ? cs.error : c.fast;
+        return _HeroRing(
+          data: data,
+          arc: arc,
+          track: data.isOver ? cs.error.withValues(alpha: 0.16) : c.fastTrack,
+          size: ringSize,
+          strokeWidth: strokeWidth,
+        );
+      case HubHeroSlot.goalsProgress:
+        final t = treasury;
+        final data = HubRings.goalsProgress(
+          saved: t?.activeGoalsSavedTotal ?? 0.0,
+          target: t?.activeGoalsTargetTotal ?? 0.0,
+          goalCount: t?.activeGoalTargetsCount ?? 0,
+        );
+        return _HeroRing(
+          data: data,
+          arc: c.treasury,
+          track: c.treasury.withValues(alpha: 0.2),
+          size: ringSize,
+          strokeWidth: strokeWidth,
+        );
     }
   }
 }

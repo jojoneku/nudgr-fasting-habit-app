@@ -2,6 +2,7 @@ import 'dart:typed_data';
 
 import '../models/ai_chat_message.dart';
 import '../models/ai_coach_context.dart';
+import '../models/ai_financial_analysis.dart';
 import '../models/ai_tool.dart';
 import '../models/advisor_event.dart';
 import '../models/ai_meal_estimate.dart';
@@ -269,6 +270,17 @@ abstract class AiCoachService {
     required Map<String, String> learnedMappings,
     required String Function(String categoryId) categoryNameFor,
     DateTime? now,
+  });
+
+  /// Generates a grounded JSON narrative for a single completed financial
+  /// period from deterministic [facts].
+  ///
+  /// Returns raw model text (expected to be JSON matching
+  /// [AiFinancialNarrative]), or `null` when this tier is unavailable, times
+  /// out, or fails. Callers MUST pass the returned text through
+  /// `AnalysisGroundingValidator.validate()` before persisting or rendering.
+  Future<String?> generateFinancialAnalysis({
+    required FinancialPeriodFacts facts,
   });
 
   void dispose();

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'services/notification_service.dart';
+import 'services/summary_batch_service.dart' as summary_batch;
 import 'views/fasting_app.dart';
 import 'widget_overlay_main.dart';
 
@@ -9,6 +10,12 @@ import 'widget_overlay_main.dart';
 /// re-exported) so Flutter's AOT release runtime resolves it cleanly.
 @pragma('vm:entry-point')
 Future<void> widgetOverlayMain() => runWidgetOverlay();
+
+/// Direct root-library entrypoint for Android's `SummaryBatchService`.
+/// Must be declared directly in `main.dart` (not re-exported) so Flutter's
+/// AOT release runtime resolves it cleanly.
+@pragma('vm:entry-point')
+Future<void> summaryBatchMain() => summary_batch.summaryBatchMain();
 
 void main() async {
   try {

@@ -73,7 +73,9 @@ final List<InsightTrigger> _kTriggers = <InsightTrigger>[
     test: (s) {
       final avg = _num(s.nutrition.markers, 'sevenDayAvgFatGrams');
       final target = _num(s.nutrition.markers, 'fatTargetGrams');
+      final loggedDays7 = _num(s.nutrition.markers, 'loggedDaysLast7');
       if (avg == null || target == null || target <= 0) return false;
+      if (loggedDays7 != null && loggedDays7 < 3) return false;
       return avg > target * 1.25;
     },
     fallbackText: (s) => 'Your fat intake has been high for a few days — try '
@@ -87,10 +89,10 @@ final List<InsightTrigger> _kTriggers = <InsightTrigger>[
       final rate = _num(s.nutrition.markers, 'proteinHitRate7d');
       final consistency = _num(s.nutrition.markers, 'loggingConsistency7d');
       if (rate == null) return false;
-      // "≥5 logged days" out of the last 7 — approximated from the logging
-      // consistency fraction (no distinct logged-day counter in the digest).
-      final loggedDays7 = ((consistency ?? 0) * 7).round();
-      return rate < 0.4 && loggedDays7 >= 5;
+      final loggedDays7 =
+          _num(s.nutrition.markers, 'loggedDaysLast7')?.round() ??
+              ((consistency ?? 0) * 7).round();
+      return rate < 0.4 && loggedDays7 >= 4;
     },
     fallbackText: (s) => 'Protein has come up short most days this week — try '
         'to work a protein source into your next meal.',
@@ -205,7 +207,11 @@ final List<InsightTrigger> _kTriggers = <InsightTrigger>[
 
       final spent = _num(s.finance.markers, 'monthSpent');
       final budget = _num(s.finance.markers, 'monthBudget');
-      if (spent != null && budget != null && budget > 0 && spent <= budget) {
+      if (spent != null &&
+          budget != null &&
+          budget > 0 &&
+          spent > 0 &&
+          spent <= budget) {
         green++;
       }
 
@@ -214,7 +220,13 @@ final List<InsightTrigger> _kTriggers = <InsightTrigger>[
 
       final steps = _num(s.activity.markers, 'stepsToday');
       final stepsAvg = _num(s.activity.markers, 'steps7dAvg');
-      if (steps != null && stepsAvg != null && steps >= stepsAvg) green++;
+      if (steps != null &&
+          stepsAvg != null &&
+          steps > 0 &&
+          stepsAvg > 0 &&
+          steps >= stepsAvg) {
+        green++;
+      }
 
       return green >= 3;
     },

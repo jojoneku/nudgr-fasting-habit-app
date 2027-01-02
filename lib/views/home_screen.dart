@@ -1,7 +1,9 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import '../models/ai_financial_analysis.dart';
 import '../models/widget/widget_snapshot.dart';
 import '../presenters/app_lock_presenter.dart';
 import '../presenters/activity_presenter.dart';
@@ -35,6 +37,7 @@ import '../services/snapshot_service.dart';
 import '../services/remote_secrets_service.dart';
 import '../services/sync_service.dart';
 import '../services/sync_queue.dart';
+import '../services/summary_batch_service.dart';
 import '../services/widget_bridge_service.dart';
 import '../presenters/auth_presenter.dart';
 import '../presenters/onboarding_presenter.dart';
@@ -45,6 +48,7 @@ import '../presenters/update_presenter.dart';
 import '../presenters/voice_assistant_presenter.dart';
 import '../services/voice_assistant_service.dart';
 import 'auth/login_view.dart';
+import 'analysis/ai_analysis_screen.dart';
 import 'hub_screen.dart';
 import 'onboarding/onboarding_flow.dart';
 import 'widgets/system/system.dart';
@@ -156,6 +160,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       // Android notification capture (Plan 070). The bridge reports itself
       // unsupported off Android, so the inbox is inert there.
       captureBridge: const MethodChannelCaptureBridge(),
+      summaryBatchBridge: const MethodChannelSummaryBatchBridge(),
     );
     _ledgerPresenter = _treasury.ledger;
     _treasuryPresenter = _treasury.dashboard;
@@ -202,6 +207,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       cloudFallback: _cloudAi,
       toolExecutor: _treasury.financeActions,
       telemetry: _cloudAi,
+      settings: widget.settingsPresenter,
     );
     _aiCoachPresenter.setTier(
       widget.settingsPresenter.useCloudAi
@@ -220,6 +226,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       treasury: _treasuryPresenter,
       nutrition: _nutritionPresenter,
       activity: _activityPresenter,
+      captureInbox: _captureInboxPresenter,
     );
     _onboardingPresenter = OnboardingPresenter(
       storage: _storage,
@@ -241,6 +248,16 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     _widgetPlatform = MethodChannelWidgetPlatformBridge();
     _widgetPlatform.setLaunchHandler((action) {
       if (mounted) _deepLinkRoute.value = action;
+    });
+
+    NotificationService.onAnalysisNotification = (payload) {
+      if (mounted) _openAnalysisFromPayload(payload);
+    };
+    const MethodChannel('com.nudgr.app/summary_batch')
+        .setMethodCallHandler((call) async {
+      if (call.method == 'onAnalysisLaunch' && call.arguments is String) {
+        if (mounted) _openAnalysisFromPayload(call.arguments as String);
+      }
     });
 
     // Run heavy I/O after the first frame so the widget tree renders first.
@@ -294,6 +311,20 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       // Check Digital Assistant status and any cold-start voice launch
       // (Power/Home assistant button, Quick Settings tile, or app shortcut).
       await _voiceAssistantPresenter.init();
+      // Route cold-start taps from the 05:00 AM financial brief notification.
+      final pendingNotif = NotificationService.takePendingAnalysisPayload();
+      if (pendingNotif != null && mounted) {
+        _openAnalysisFromPayload(pendingNotif);
+      } else {
+        try {
+          final nativePending =
+              await const MethodChannel('com.nudgr.app/summary_batch')
+                  .invokeMethod<String>('takePendingPayload');
+          if (nativePending != null && mounted) {
+            _openAnalysisFromPayload(nativePending);
+          }
+        } catch (_) {}
+      }
     });
   }
 
@@ -318,8 +349,31 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     _syncPresenter?.dispose();
     _widgetBridge?.detach();
     _widgetPlatform.setLaunchHandler(null);
+    NotificationService.onAnalysisNotification = null;
+    const MethodChannel('com.nudgr.app/summary_batch')
+        .setMethodCallHandler(null);
     _deepLinkRoute.dispose();
     super.dispose();
+  }
+
+  void _openAnalysisFromPayload(String payload) {
+    if (!payload.startsWith(NotificationService.analysisPayloadPrefix)) return;
+    final rest =
+        payload.substring(NotificationService.analysisPayloadPrefix.length);
+    final parts = rest.split(':');
+    final cadence = parts.isNotEmpty ? SummaryCadence.tryParse(parts[0]) : null;
+    final periodKey = parts.length >= 2 ? parts.sublist(1).join(':') : null;
+    unawaited(_treasury.financialAnalysis.reloadFromDisk());
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => AiAnalysisScreen(
+          presenter: _treasury.financialAnalysis,
+          aiCoachPresenter: _aiCoachPresenter,
+          initialCadence: cadence,
+          initialPeriodKey: periodKey,
+        ),
+      ),
+    );
   }
 
   void _onSettingsChanged() {
@@ -519,6 +573,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         debugPrint('AppShell._reloadAll: presenter load failed: $e');
       }
     }));
+    unawaited(_treasury.financialAnalysis.generateDueSummariesIfNeeded());
     // Steps/distance: loadState above only rehydrates the cached log, which is
     // why the Hub's Activity card sat at stale/zero steps until the Activity
     // screen was opened. Now that availability/permission are resolved, pull
@@ -562,6 +617,11 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       // forget — neither throws.
       _insightsPresenter.refresh();
       _insightsPresenter.generateDailyBriefIfDue();
+      unawaited(_treasury.financialAnalysis.reloadFromDisk().then((_) {
+        if (mounted) {
+          return _treasury.financialAnalysis.generateDueSummariesIfNeeded();
+        }
+      }));
       // Apply any widget-tap actions queued while the app was backgrounded,
       // then force-refresh all widgets (also hydrates newly-pinned widgets on
       // launchers like POCO/HyperOS that throttle background APPWIDGET_UPDATE).
@@ -598,6 +658,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           activityPresenter: _activityPresenter,
           aiCoachPresenter: _aiCoachPresenter,
           insightsPresenter: _insightsPresenter,
+          financialAnalysisPresenter: _treasury.financialAnalysis,
           treasuryPresenter: _treasuryPresenter,
           ledgerPresenter: _ledgerPresenter,
           billsPresenter: _billsPresenter,

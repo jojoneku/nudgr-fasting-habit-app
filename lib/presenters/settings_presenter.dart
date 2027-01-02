@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../models/nudgy_persona.dart';
 import '../services/storage_service.dart';
 import '../utils/hub_hero_slots.dart';
 
@@ -14,6 +15,9 @@ class SettingsPresenter extends ChangeNotifier {
   bool _voiceAutoSend = true;
   bool get voiceAutoSend => _voiceAutoSend;
 
+  NudgyPersona _nudgyPersona = NudgyPersona.defaultPersona;
+  NudgyPersona get nudgyPersona => _nudgyPersona;
+
   /// Hub hero-ring slot configuration. `null` means "not configured" — the Hub
   /// auto-resolves the default (Fast/Food/Move, or macro-split slot 1 for
   /// non-fasters). See [resolveHeroSlots].
@@ -27,6 +31,10 @@ class SettingsPresenter extends ChangeNotifier {
     _themeMode = _parse(saved);
     _useCloudAi = await _storage.loadUseCloudAi();
     _voiceAutoSend = await _storage.loadVoiceAutoSend();
+    _nudgyPersona = NudgyPersona.fromRaw(
+      presetKey: await _storage.loadNudgyPersonaPreset(),
+      customStyle: await _storage.loadNudgyCustomPersona(),
+    );
     _heroSlots = _parseHeroSlots(await _storage.loadHeroSlots());
     notifyListeners();
   }
@@ -50,6 +58,21 @@ class SettingsPresenter extends ChangeNotifier {
     _voiceAutoSend = value;
     notifyListeners();
     await _storage.saveVoiceAutoSend(value);
+  }
+
+  Future<void> setNudgyPersonaPreset(NudgyPersonaPreset preset) async {
+    if (_nudgyPersona.preset == preset) return;
+    _nudgyPersona = _nudgyPersona.copyWith(preset: preset);
+    notifyListeners();
+    await _storage.saveNudgyPersonaPreset(preset.storageKey);
+  }
+
+  Future<void> setNudgyCustomPersona(String? rawCustomStyle) async {
+    final sanitized = NudgyPersona.sanitizeCustomStyle(rawCustomStyle);
+    if (_nudgyPersona.customStyle == sanitized) return;
+    _nudgyPersona = _nudgyPersona.copyWith(customStyle: sanitized);
+    notifyListeners();
+    await _storage.saveNudgyCustomPersona(sanitized.isEmpty ? null : sanitized);
   }
 
   /// Sets (or clears, with `null`) the hero-slot configuration. Clearing

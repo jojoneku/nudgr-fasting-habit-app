@@ -214,6 +214,22 @@ class NotificationService {
   /// isolate (fresh memory), where the drain happens on next foreground.
   static void Function()? onQuestActionDrain;
 
+  /// Payload prefix for morning financial analysis notifications.
+  static const String analysisPayloadPrefix = 'ai_analysis:';
+
+  /// Set by the app shell so tapping a morning financial analysis notification
+  /// routes straight to `AiAnalysisScreen`.
+  static void Function(String payload)? onAnalysisNotification;
+
+  static String? _pendingAnalysisPayload;
+
+  /// Claims a cold-start analysis notification payload, if any.
+  static String? takePendingAnalysisPayload() {
+    final p = _pendingAnalysisPayload;
+    _pendingAnalysisPayload = null;
+    return p;
+  }
+
   /// Set by the app shell so a full-screen alarm arriving while the app is
   /// alive routes straight to the alarm screen.
   static void Function(AlarmNotification)? onAlarmNotification;
@@ -401,6 +417,16 @@ class NotificationService {
       onDidReceiveNotificationResponse: (response) {
         debugPrint('Notification clicked: ${response.payload}');
         if (_handleInstallApkPayload(response.payload)) return;
+        if (response.payload != null &&
+            response.payload!.startsWith(analysisPayloadPrefix)) {
+          final p = response.payload!;
+          if (onAnalysisNotification != null) {
+            onAnalysisNotification!(p);
+          } else {
+            _pendingAnalysisPayload = p;
+          }
+          return;
+        }
         // Route action-button taps that were delivered to the main isolate
         // (some Android versions/states) through the same handler.
         if (response.actionId != null) {

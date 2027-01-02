@@ -42,6 +42,18 @@ class _FakeAssistantStorage implements StorageService {
   Future<void> saveHeroSlots(List<String> slots) async {}
 
   @override
+  Future<String?> loadNudgyPersonaPreset() async => null;
+
+  @override
+  Future<void> saveNudgyPersonaPreset(String preset) async {}
+
+  @override
+  Future<String?> loadNudgyCustomPersona() async => null;
+
+  @override
+  Future<void> saveNudgyCustomPersona(String? customStyle) async {}
+
+  @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 

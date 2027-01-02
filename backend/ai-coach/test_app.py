@@ -691,11 +691,11 @@ class TestRespondOp:
     @pytest.mark.parametrize(
         "entry_point,expected_phrase",
         [
-            ("nutrition", "nutritionist and macro strategist"),
+            ("nutrition", "practical nutrition and macro coach"),
             ("fasting", "intermittent fasting and metabolic phase coach"),
-            ("stats", "RPG strategist and XP/streak tactician"),
-            ("treasury", "personal finance analyst"),
-            ("general", "holistic habits, health, and money coach"),
+            ("stats", "habit and consistency coach"),
+            ("treasury", "personal finance coach"),
+            ("general", "practical health, fasting, habits, and personal finance coach"),
         ],
     )
     def test_tailors_persona_for_each_entry_point(

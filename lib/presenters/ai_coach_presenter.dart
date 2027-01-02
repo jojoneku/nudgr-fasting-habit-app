@@ -22,6 +22,7 @@ import '../models/finance/finance_parse_result.dart';
 import '../models/finance/financial_account.dart';
 import '../models/food_db_entry.dart';
 import '../models/food_parse_result.dart';
+import '../models/nudgy_persona.dart';
 import '../models/on_device_model_spec.dart';
 import '../presenters/activity_presenter.dart';
 import '../presenters/budget_presenter.dart';
@@ -33,6 +34,7 @@ import '../presenters/ledger_presenter.dart';
 import '../presenters/finance_tool_executor.dart';
 import '../presenters/nutrition_presenter.dart';
 import '../presenters/quest_presenter.dart';
+import '../presenters/settings_presenter.dart';
 import '../presenters/stats_presenter.dart';
 import '../presenters/treasury_dashboard_presenter.dart';
 import '../presenters/treasury_history_presenter.dart';
@@ -132,6 +134,9 @@ class AiCoachPresenter extends ChangeNotifier with SafeNotifier {
   /// to the local regex quick-log / Haiku-vs-Sonnet router.
   final MessageRouter? _messageRouter;
 
+  /// Optional settings source for Nudgy's customizable persona (Cloud & Offline).
+  final SettingsPresenter? _settings;
+
   /// The trace id of the user message the running advisor turn answers, for
   /// the client events it sends. Null outside an advisor turn's lifetime.
   String? _turnTraceId;
@@ -210,6 +215,7 @@ class AiCoachPresenter extends ChangeNotifier with SafeNotifier {
     FinanceToolExecutor? toolExecutor,
     AdvisorTelemetry? telemetry,
     MessageRouter? messageRouter,
+    SettingsPresenter? settings,
     Duration retryHorizon = defaultRetryHorizon,
     DateTime Function()? clock,
   })  : _retryHorizon = retryHorizon,
@@ -230,6 +236,7 @@ class AiCoachPresenter extends ChangeNotifier with SafeNotifier {
         _toolExecutor = toolExecutor,
         _telemetry = telemetry,
         _messageRouter = messageRouter,
+        _settings = settings,
         _imageCompressor = imageCompressor ?? const ImageCompressor(),
         _service = service ?? NullAiCoachService() {
     if (toolExecutor is FinanceActionsExecutor) {
@@ -947,18 +954,30 @@ class AiCoachPresenter extends ChangeNotifier with SafeNotifier {
             );
           }
           _activeTier = AiCoachTier.onDevice;
-          final stream = _service.respond(
-            messages: _offlineWindowedTranscript(),
-            context: context,
-            isThinking: false,
-          );
-          await for (final token in stream) {
-            if (isDisposed) break;
-            buffer.write(token);
-            _updateLastMessage(buffer.toString(), isStreaming: true);
+          if (_canRunOfflineAdvisorTools) {
+            _advisorRunning = true;
+            _stopRequested = false;
             safeNotify();
+            try {
+              await _runAdvisorTurn(_service, context);
+            } finally {
+              _advisorRunning = false;
+              _cancelHop = null;
+            }
+          } else {
+            final stream = _service.respond(
+              messages: _offlineWindowedTranscript(),
+              context: context,
+              isThinking: false,
+            );
+            await for (final token in stream) {
+              if (isDisposed) break;
+              buffer.write(token);
+              _updateLastMessage(buffer.toString(), isStreaming: true);
+              safeNotify();
+            }
+            _updateLastMessage(buffer.toString(), isStreaming: false);
           }
-          _updateLastMessage(buffer.toString(), isStreaming: false);
         } else {
           // Advisor uses the stronger-model op and may run a tool loop, so it
           // does not share the token-stream path below.
@@ -1138,6 +1157,13 @@ class AiCoachPresenter extends ChangeNotifier with SafeNotifier {
   /// measured one.
   static const int maxToolHops = 5;
 
+  /// Tighter hop cap for on-device Gemma 4 to stay responsive inside 2,048 tokens.
+  static const int maxOfflineToolHops = 2;
+
+  bool get _canRunOfflineAdvisorTools =>
+      _service is OnDeviceAiCoachService &&
+      (_service as OnDeviceAiCoachService).supportsToolCalling;
+
   /// Run one advisor turn, including any tool loop it asks for.
   ///
   /// The transcript sent to the model is local to this turn rather than
@@ -1147,22 +1173,28 @@ class AiCoachPresenter extends ChangeNotifier with SafeNotifier {
   /// replaying a half-finished tool loop would carry tool ids that mean
   /// nothing to a later turn.
   Future<void> _runAdvisorTurn(
-    AiCoachService cloud,
+    AiCoachService service,
     AiCoachContext context, {
     List<AiChatMessage>? resumeFrom,
     AdvisorRoute? decidedRoute,
     Map<String, Object?>? turnHints,
   }) async {
+    final isOffline = service.tier == AiCoachTier.onDevice;
+    final maxHops = isOffline ? maxOfflineToolHops : maxToolHops;
     _turnTraceId = context.traceId;
-    final historical = context.financeHistoricalSummary();
+    final historical = isOffline ? '' : context.financeHistoricalSummary();
     // A resumed turn carries on from the protocol transcript saved with its
     // batch, which already ends in that batch's results.
-    final transcript = resumeFrom ?? _requestTranscript();
+    final transcript = resumeFrom ??
+        (isOffline ? _offlineWindowedTranscript() : _requestTranscript());
     // Tools are offered only when something can actually run them. Declaring
     // them with no executor would let the model propose changes that silently
     // never happen, which is worse than not offering.
-    final tools = _availableAdvisorTools();
-    _decideRoute(context, decidedRoute: decidedRoute);
+    final tools =
+        isOffline ? _availableOfflineAdvisorTools() : _availableAdvisorTools();
+    if (!isOffline) {
+      _decideRoute(context, decidedRoute: decidedRoute);
+    }
     // The first hop needs no strip: the bubble is empty, so its own thinking
     // label is on screen. The strip is for after the model has written words.
     _advisorStatus = null;
@@ -1172,15 +1204,15 @@ class AiCoachPresenter extends ChangeNotifier with SafeNotifier {
     // writes words of its own.
     var carried = '';
     var resumed = false;
-    for (var hop = 1; hop <= maxToolHops; hop++) {
+    for (var hop = 1; hop <= maxHops; hop++) {
       if (_turnOver) return;
       final reply = await _streamAdvisorHopWithRetries(
-        cloud,
+        service,
         context: context,
         transcript: transcript,
         historical: historical,
         tools: tools,
-        turnHints: turnHints,
+        turnHints: isOffline ? null : turnHints,
       );
       if (_turnOver || reply == null) return;
       final text = reply.text.isEmpty ? carried : reply.text;
@@ -1192,7 +1224,7 @@ class AiCoachPresenter extends ChangeNotifier with SafeNotifier {
           // tool call, so no card ever appeared. Ask once more, on a fresh
           // hop with a fresh budget, for just that call. Once only: a second
           // cut means the call itself is too large to finish.
-          if (!resumed && reply.text.isNotEmpty && hop < maxToolHops) {
+          if (!resumed && reply.text.isNotEmpty && hop < maxHops) {
             resumed = true;
             carried = reply.text;
             _updateLastMessage(carried, isStreaming: true);
@@ -1223,11 +1255,11 @@ class AiCoachPresenter extends ChangeNotifier with SafeNotifier {
         safeNotify();
       }
 
-      if (hop == maxToolHops) {
+      if (hop == maxHops) {
         // Out of hops with a tool call still pending. Say so rather than
         // leaving the last partial thought looking like a finished answer.
         // A routed conversation that runs out of hops goes to Sonnet.
-        _escalateRoute();
+        if (!isOffline) _escalateRoute();
         _updateLastMessage(
           reply.text.isEmpty
               ? "I couldn't finish that one. Try asking for one change at a time."
@@ -1427,7 +1459,10 @@ class AiCoachPresenter extends ChangeNotifier with SafeNotifier {
     final savedAt = DateTime.tryParse(saved['savedAt'] as String? ?? '');
     final stale = savedAt == null ||
         DateTime.now().difference(savedAt) > openBatchLifetime;
-    final cloud = _advisorService;
+    final targetService =
+        _preferOffline && _canRunOfflineAdvisorTools && _service.isAvailable
+            ? _service
+            : _advisorService;
     final savedTrace = saved['traceId'];
     _turnTraceId = savedTrace is String ? savedTrace : null;
 
@@ -1438,7 +1473,7 @@ class AiCoachPresenter extends ChangeNotifier with SafeNotifier {
     safeNotify();
     try {
       final List<AiToolResult> answers;
-      if (stale || cloud == null || _toolExecutor == null) {
+      if (stale || targetService == null || _toolExecutor == null) {
         _logEvent(AdvisorClientEvent.batchResumed,
             {'items': writes.length, 'outcome': 'not_reviewed'});
         answers = [for (final c in writes) _notReviewed(c.id)];
@@ -1459,11 +1494,15 @@ class AiCoachPresenter extends ChangeNotifier with SafeNotifier {
         for (final r in answers) r.toContentBlock(),
         if (revision != null) {'type': 'text', 'text': revision},
       ]));
-      if (cloud == null) {
+      if (targetService == null) {
         _messages.removeLast();
         return;
       }
-      await _runAdvisorTurn(cloud, _buildContext(), resumeFrom: transcript);
+      await _runAdvisorTurn(
+        targetService,
+        _buildContext(),
+        resumeFrom: transcript,
+      );
     } finally {
       _advisorRunning = false;
       _isResponding = false;
@@ -1710,7 +1749,7 @@ class AiCoachPresenter extends ChangeNotifier with SafeNotifier {
   /// Mirrors what `respond()` already does for the general coach: accumulate,
   /// update, notify, and stop the moment the sheet goes away.
   Future<AdvisorHopOutcome> _streamAdvisorHop(
-    AiCoachService cloud, {
+    AiCoachService service, {
     required AiCoachContext context,
     required List<AiChatMessage> transcript,
     required String historical,
@@ -1719,17 +1758,18 @@ class AiCoachPresenter extends ChangeNotifier with SafeNotifier {
   }) async {
     final buffer = StringBuffer();
     AdvisorReply? finished;
+    final isCloud = service.tier == AiCoachTier.cloud;
 
     try {
-      final stream = _stoppable(cloud.adviseFinance(
+      final stream = _stoppable(service.adviseFinance(
         messages: transcript,
         context: context,
         profile: _advisorProfile.promptSummary(),
         historical: historical.isEmpty ? null : historical,
         tools: tools,
         // Read on each hop, so an escalation takes effect on the next one.
-        route: _currentConversation?.route?.wireName,
-        turnHints: turnHints,
+        route: isCloud ? _currentConversation?.route?.wireName : null,
+        turnHints: isCloud ? turnHints : null,
       ));
 
       await for (final event in stream) {
@@ -2902,6 +2942,7 @@ class AiCoachPresenter extends ChangeNotifier with SafeNotifier {
       imageMimeType: isAdvisor && images.isNotEmpty ? 'image/jpeg' : null,
       // Built once per user message, so every hop and retry of it shares it.
       traceId: isAdvisor ? newTraceId() : null,
+      nudgyPersona: _settings?.nudgyPersona ?? NudgyPersona.defaultPersona,
       // Absent on finance-only surfaces (web): report "not fasting" rather than
       // inventing a fast, and omit the goal entirely.
       isFasting: _fasting?.isFasting ?? false,
@@ -3324,6 +3365,9 @@ class AiCoachPresenter extends ChangeNotifier with SafeNotifier {
       }
     }).toList(growable: false);
   }
+
+  List<AiTool> _availableOfflineAdvisorTools() =>
+      OnDeviceAiCoachService.filterOfflineTools(_availableAdvisorTools());
 
   String? _buildTodayMealsSummary() {
     return _safeNonEmptyString(() {

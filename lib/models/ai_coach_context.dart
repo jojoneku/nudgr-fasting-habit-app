@@ -1,5 +1,7 @@
 import 'dart:typed_data';
 
+import 'nudgy_persona.dart';
+
 enum AiCoachEntryPoint {
   nutrition,
   fasting,
@@ -503,6 +505,9 @@ class AiCoachContext {
   /// phase 2). Transient — never serialized. Null outside the advisor.
   final String? traceId;
 
+  /// Customizable tone/persona directive applied to both Cloud and Offline AI.
+  final NudgyPersona nudgyPersona;
+
   // ── Nutrition ──────────────────────────────────────────────────────────────
   final int? todayCalories;
   final int? calorieGoal;
@@ -690,6 +695,7 @@ class AiCoachContext {
     this.images = const [],
     this.imageMimeType,
     this.traceId,
+    this.nudgyPersona = NudgyPersona.defaultPersona,
     this.todayCalories,
     this.calorieGoal,
     this.todayProtein,

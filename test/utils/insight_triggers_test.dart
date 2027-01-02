@@ -222,6 +222,20 @@ void main() {
       );
     });
 
+    test('does not fire when loggedDaysLast7 is 0', () {
+      expect(
+        fires(
+          'nutrition.proteinLow',
+          const InsightSnapshotInputs(
+            proteinHitRate7d: 0.1,
+            loggingConsistency7d: 1.0,
+            loggedDaysLast7: 0,
+          ),
+        ),
+        isFalse,
+      );
+    });
+
     test('does not fire above the 0.4 threshold', () {
       expect(
         fires(
@@ -290,6 +304,24 @@ void main() {
         isFalse,
       );
     });
+
+    test('zero spend and zero steps do not count as green domains', () {
+      expect(
+        fires(
+          'positive.onFire',
+          const InsightSnapshotInputs(
+            todayCalories: 0,
+            effectiveGoal: 2000,
+            monthSpent: 0,
+            monthBudget: 10000,
+            fastingStreak: 5,
+            stepsToday: 0,
+            steps7dAvg: 0,
+          ),
+        ),
+        isFalse,
+      );
+    });
   });
 
   group('nutrition.fatTrend', () {
@@ -346,6 +378,20 @@ void main() {
       expect(
         fires('nutrition.fatTrend',
             const InsightSnapshotInputs(fatTargetGrams: 70)),
+        isFalse,
+      );
+    });
+
+    test('does not fire when fewer than 3 recent logged days', () {
+      expect(
+        fires(
+          'nutrition.fatTrend',
+          const InsightSnapshotInputs(
+            sevenDayAvgFatGrams: 120,
+            fatTargetGrams: 70,
+            loggedDaysLast7: 2,
+          ),
+        ),
         isFalse,
       );
     });

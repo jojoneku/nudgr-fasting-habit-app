@@ -3,6 +3,7 @@ import '../models/activity_log.dart';
 import '../models/advisor_conversation.dart';
 import '../models/advisor_profile.dart';
 import '../models/ai_chat_message.dart';
+import '../models/ai_financial_analysis.dart';
 import '../models/daily_nutrition_log.dart';
 import '../models/fasting_log.dart';
 import '../models/food_template.dart';
@@ -108,6 +109,10 @@ abstract class StorageService {
   static const String kOnDeviceModelId = 'onDeviceModelId';
   // Voice input auto-send preference — DEVICE-LEVEL / UNSCOPED.
   static const String kVoiceAutoSend = 'voice.autoSend';
+  // Nudgy persona preference (preset + optional tone-only custom style) —
+  // DEVICE-LEVEL / UNSCOPED, applies to both Cloud and On-device AI.
+  static const String kNudgyPersonaPreset = 'ai.nudgyPersonaPreset';
+  static const String kNudgyCustomPersona = 'ai.nudgyCustomPersona';
   // Hub hero-ring slot config — DEVICE-LEVEL / UNSCOPED, like [kThemeMode]
   // (it's a UI layout preference). Empty/absent ⇒ auto-resolved default.
   static const String kHeroSlots = 'hub.heroSlots';
@@ -116,6 +121,7 @@ abstract class StorageService {
   static const String kHubCardOrder = 'hub.cardOrder';
   static const String kHubSmartSort = 'hub.smartSort';
   static const String kHubCardConfigs = 'hub.cardConfigs';
+  static const String kHubShowHeroRings = 'hub.showHeroRings';
   static const String kAiPromptSkippedAt = 'aiPromptSkippedAt';
   // First-run onboarding gate — DEVICE-LEVEL / UNSCOPED, like [kThemeMode]. Must
   // be evaluable before sign-in and must survive sign-out/account switch, so it
@@ -354,6 +360,8 @@ abstract class StorageService {
   Future<bool> loadHubSmartSort() async => true;
   Future<void> saveHubCardConfigs(Map<String, String> configs) async {}
   Future<Map<String, String>> loadHubCardConfigs() async => {};
+  Future<void> saveHubShowHeroRings(bool show) async {}
+  Future<bool> loadHubShowHeroRings() async => true;
 
   //  First-run onboarding gate (device-level / unscoped)
   Future<void> saveOnboardingComplete(bool value);
@@ -373,6 +381,12 @@ abstract class StorageService {
   Future<bool> loadUseCloudAi();
   Future<void> saveVoiceAutoSend(bool value) async {}
   Future<bool> loadVoiceAutoSend() async => true;
+
+  //  Nudgy persona (device-level / unscoped; applies to Cloud and Offline AI).
+  Future<void> saveNudgyPersonaPreset(String preset) async {}
+  Future<String?> loadNudgyPersonaPreset() async => null;
+  Future<void> saveNudgyCustomPersona(String? customStyle) async {}
+  Future<String?> loadNudgyCustomPersona() async => null;
 
   //  On-device LLM selection (device-level / unscoped). Null clears it.
   Future<void> saveOnDeviceModelId(String? modelId) async {}
@@ -395,4 +409,24 @@ abstract class StorageService {
   //  Export / Import ─
   Future<String> exportAllData();
   Future<void> importAllData(String jsonString);
+
+  //  AI Financial Summaries (appended here to avoid conflicts with Hub edits) ─
+  static const String keyFinancialAnalyses = 'ai_financial_analyses';
+  static const String keySummaryEnginePref = 'ai_summary_engine_pref';
+  static const String keySummaryBatchEnabled = 'ai_summary_batch_enabled';
+  static const String keySummaryBatchHour = 'ai_summary_batch_hour';
+  static const String keySummaryBatchMinute = 'ai_summary_batch_minute';
+
+  Future<List<AiFinancialAnalysis>> loadFinancialAnalyses() async => const [];
+  Future<void> saveFinancialAnalyses(
+      List<AiFinancialAnalysis> analyses) async {}
+  Future<String?> loadSummaryEnginePref() async => null;
+  Future<void> saveSummaryEnginePref(String pref) async {}
+  Future<bool> loadSummaryBatchEnabled() async => true;
+  Future<void> saveSummaryBatchEnabled(bool enabled) async {}
+  Future<int> loadSummaryBatchHour() async => 5;
+  Future<void> saveSummaryBatchHour(int hour) async {}
+  Future<int> loadSummaryBatchMinute() async => 0;
+  Future<void> saveSummaryBatchMinute(int minute) async {}
+  Future<void> reloadSharedPreferences() async {}
 }

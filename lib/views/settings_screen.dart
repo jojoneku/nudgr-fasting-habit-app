@@ -2,12 +2,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../models/nudgy_persona.dart';
 import '../presenters/ai_coach_presenter.dart';
 import '../presenters/capture_inbox_presenter.dart';
 import '../presenters/app_lock_presenter.dart';
 import '../presenters/auth_presenter.dart';
 import 'treasury/capture/capture_settings_sheet.dart';
 import '../presenters/fasting_presenter.dart';
+import '../presenters/financial_analysis_presenter.dart';
 import '../presenters/nutrition_presenter.dart';
 import '../presenters/onboarding_presenter.dart';
 import '../presenters/settings_presenter.dart';
@@ -48,6 +50,7 @@ class SettingsScreen extends StatelessWidget {
     this.appLockPresenter,
     this.captureInboxPresenter,
     this.voiceAssistantPresenter,
+    this.financialAnalysisPresenter,
   });
 
   final FastingPresenter fastingPresenter;
@@ -76,6 +79,9 @@ class SettingsScreen extends StatelessWidget {
 
   /// Voice assistant settings (Android only).
   final VoiceAssistantPresenter? voiceAssistantPresenter;
+
+  /// AI financial summary settings (wired to NotificationSettingsSheet).
+  final FinancialAnalysisPresenter? financialAnalysisPresenter;
 
   @override
   Widget build(BuildContext context) {
@@ -106,6 +112,7 @@ class SettingsScreen extends StatelessWidget {
                       voiceAssistantPresenter!.isSupported)
                     _voiceAssistantSection(context),
                   if (authPresenter.isSignedIn) _cloudAiSection(context),
+                  _nudgyPersonaSection(context),
                   if (nutritionPresenter != null) _foodLearningSection(context),
                   _dataSection(context),
                   _aboutSection(context),
@@ -255,6 +262,7 @@ class SettingsScreen extends StatelessWidget {
           context,
           storage: storageService!,
           notifications: notificationService ?? NotificationService(),
+          financialAnalysis: financialAnalysisPresenter,
           onMasterReenabled: fastingPresenter.rearmAlarms,
         ),
       ));
@@ -335,7 +343,7 @@ class SettingsScreen extends StatelessWidget {
           ),
           child: Row(
             children: [
-              AppIconBadge(icon: _heroSlotIcon(slots[i])),
+              AppIconBadge(icon: hubHeroSlotIcon(slots[i])),
               const SizedBox(width: 12),
               Expanded(
                 child: Text('Ring ${i + 1}', style: theme.textTheme.bodyLarge),
@@ -351,7 +359,8 @@ class SettingsScreen extends StatelessWidget {
                 },
                 items: [
                   for (final s in HubHeroSlot.values)
-                    DropdownMenuItem(value: s, child: Text(_heroSlotLabel(s))),
+                    DropdownMenuItem(
+                        value: s, child: Text(hubHeroSlotLabel(s))),
                 ],
               ),
             ],
@@ -372,22 +381,6 @@ class SettingsScreen extends StatelessWidget {
       children: children,
     );
   }
-
-  static IconData _heroSlotIcon(HubHeroSlot slot) => switch (slot) {
-        HubHeroSlot.fast => Icons.timer_outlined,
-        HubHeroSlot.food => Icons.restaurant,
-        HubHeroSlot.move => Icons.directions_run,
-        HubHeroSlot.macros => Icons.egg_alt_outlined,
-        HubHeroSlot.finance => Icons.account_balance_wallet_outlined,
-      };
-
-  static String _heroSlotLabel(HubHeroSlot slot) => switch (slot) {
-        HubHeroSlot.fast => 'Fast',
-        HubHeroSlot.food => 'Food',
-        HubHeroSlot.move => 'Move',
-        HubHeroSlot.macros => 'Macros',
-        HubHeroSlot.finance => 'Budget',
-      };
 
   AppGroupedListSection _voiceAssistantSection(BuildContext context) {
     final theme = Theme.of(context);
@@ -493,9 +486,9 @@ class SettingsScreen extends StatelessWidget {
       footer: useCloud
           ? 'Cloud AI uses Claude via AWS Bedrock when signed in, falling '
               'back to your downloaded on-device model when offline.'
-          : 'Offline mode keeps chat, meal logging, expense classification, '
-              'and photo/receipt scanning on your device. Nudgy financial '
-              'advisor still requires Cloud AI.',
+          : 'Offline mode keeps chat, quick logging, meal parsing, expense '
+              'classification, and photo/receipt scanning on your device with '
+              'Gemma 4. Deep audits and destructive edits stay on Cloud AI.',
       children: [
         Padding(
           padding: const EdgeInsets.symmetric(
@@ -569,6 +562,83 @@ class SettingsScreen extends StatelessWidget {
                       OnDeviceModelPicker(presenter: coach),
                 ),
               ],
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  AppGroupedListSection _nudgyPersonaSection(BuildContext context) {
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    final persona = settingsPresenter.nudgyPersona;
+
+    return AppGroupedListSection(
+      title: 'Nudgy Persona',
+      footer: 'Applies to both Cloud AI and On-device AI. '
+          'Custom style adjusts voice and tone only.',
+      children: [
+        Padding(
+          padding: const EdgeInsets.symmetric(
+            horizontal: AppSpacing.md,
+            vertical: AppSpacing.sm + 4,
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  AppIconBadge(
+                    icon: Icons.record_voice_over_outlined,
+                    color: cs.primary,
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          persona.preset.label,
+                          style: theme.textTheme.bodyLarge,
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          persona.preset.subtitle,
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: cs.onSurfaceVariant,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final preset in NudgyPersonaPreset.values)
+                    ChoiceChip(
+                      label: Text(preset.label),
+                      selected: persona.preset == preset,
+                      onSelected: (_) =>
+                          settingsPresenter.setNudgyPersonaPreset(preset),
+                      materialTapTargetSize: MaterialTapTargetSize.padded,
+                    ),
+                ],
+              ),
+              const SizedBox(height: 14),
+              Divider(
+                height: 1,
+                color: cs.outlineVariant.withValues(alpha: 0.4),
+              ),
+              const SizedBox(height: 12),
+              _NudgyCustomStyleField(
+                savedValue: persona.customStyle,
+                onSave: settingsPresenter.setNudgyCustomPersona,
+              ),
             ],
           ),
         ),
@@ -1076,6 +1146,110 @@ class SettingsScreen extends StatelessWidget {
               );
             },
           ),
+      ],
+    );
+  }
+}
+
+class _NudgyCustomStyleField extends StatefulWidget {
+  const _NudgyCustomStyleField({
+    required this.savedValue,
+    required this.onSave,
+  });
+
+  final String savedValue;
+  final Future<void> Function(String?) onSave;
+
+  @override
+  State<_NudgyCustomStyleField> createState() => _NudgyCustomStyleFieldState();
+}
+
+class _NudgyCustomStyleFieldState extends State<_NudgyCustomStyleField> {
+  late final TextEditingController _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = TextEditingController(text: widget.savedValue);
+  }
+
+  @override
+  void didUpdateWidget(covariant _NudgyCustomStyleField oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.savedValue != widget.savedValue &&
+        _controller.text.trim() != widget.savedValue) {
+      _controller.text = widget.savedValue;
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    final current = NudgyPersona.sanitizeCustomStyle(_controller.text);
+    final isDirty = current != widget.savedValue;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(
+          'Custom style (optional)',
+          style: theme.textTheme.bodyMedium,
+        ),
+        const SizedBox(height: 6),
+        TextField(
+          controller: _controller,
+          maxLength: NudgyPersona.maxCustomStyleLength,
+          maxLines: 2,
+          minLines: 1,
+          textInputAction: TextInputAction.done,
+          onChanged: (_) => setState(() {}),
+          onSubmitted: (_) {
+            if (isDirty) widget.onSave(_controller.text);
+          },
+          decoration: InputDecoration(
+            hintText: 'e.g. Talk in Taglish, keep replies under 3 bullets',
+            hintStyle: theme.textTheme.bodySmall?.copyWith(
+              color: cs.onSurfaceVariant,
+            ),
+            border: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(12),
+            ),
+            isDense: true,
+          ),
+        ),
+        const SizedBox(height: 8),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.end,
+          children: [
+            if (widget.savedValue.isNotEmpty || _controller.text.isNotEmpty)
+              TextButton(
+                style: TextButton.styleFrom(
+                  minimumSize: const Size(64, 44),
+                ),
+                onPressed: () {
+                  _controller.clear();
+                  setState(() {});
+                  widget.onSave('');
+                },
+                child: const Text('Clear'),
+              ),
+            const SizedBox(width: 8),
+            FilledButton.tonal(
+              style: FilledButton.styleFrom(
+                minimumSize: const Size(76, 44),
+              ),
+              onPressed: isDirty ? () => widget.onSave(_controller.text) : null,
+              child: const Text('Save'),
+            ),
+          ],
+        ),
       ],
     );
   }
