@@ -43,6 +43,8 @@ import 'settings_screen.dart';
 import 'stats_view.dart';
 import 'tabs/timer_tab.dart';
 import 'treasury/capture/capture_inbox_view.dart';
+import 'treasury/dashboard/full_category_breakdown_sheet.dart';
+import 'treasury/dashboard/full_spending_history_sheet.dart';
 import 'treasury/ledger/add_transaction_sheet.dart';
 import 'treasury/shared/photo_log_sheet.dart';
 import 'treasury/treasury_module_view.dart';
@@ -51,7 +53,9 @@ import 'widgets/finance/ledger_chat_panel.dart';
 import 'widgets/hub/activity_hub_card.dart';
 import 'widgets/hub/daily_brief_sheet.dart';
 import 'widgets/hub/fasting_hub_card.dart';
+import 'widgets/hub/finance/finance_hub_cards.dart';
 import 'widgets/hub/hub_coach_line.dart';
+import 'widgets/hub/hub_modules_sheet.dart';
 import 'widgets/hub/hub_rings_hero.dart';
 import 'widgets/hub/hub_streak_pill.dart';
 import 'widgets/hub/nutrition_hub_card.dart';
@@ -62,6 +66,7 @@ import 'widgets/hub/customize_hub_sheet.dart';
 import 'widgets/hub/weight_body_hub_card.dart';
 import 'nutrition/measurement_log_screen.dart';
 import 'nutrition/weight_log_screen.dart';
+import 'widgets/system/foundation/app_card.dart';
 import 'widgets/system/overlays/app_bottom_sheet.dart';
 import 'widgets/system/overlays/app_toast.dart';
 import 'widgets/voice_mic_button.dart';
@@ -384,6 +389,10 @@ class _HubScreenState extends State<HubScreen> {
               actions: [
                 HubStreakPill(nutrition: widget.nutritionPresenter),
                 const SizedBox(width: AppSpacing.xs),
+                _ModulesButton(
+                  captureInbox: widget.captureInboxPresenter,
+                  onPressed: () => _showModulesSheet(context),
+                ),
                 IconButton(
                   tooltip: 'Customize Hub',
                   icon: const Icon(Icons.tune_rounded),
@@ -398,10 +407,10 @@ class _HubScreenState extends State<HubScreen> {
               ],
             ),
             // Fixed leading content above the reorderable card stack: the
-            // three-ring hero + the adaptive coaching line. Not reorderable.
-            // Top inset must exceed the hero rings' glow reach (~2× glow
-            // sigma): the pinned app bar above is opaque and shears off any
-            // halo that bleeds under it.
+            // three-ring hero (toggleable) + the adaptive coaching line. Not
+            // reorderable. Top inset must exceed the hero rings' glow reach
+            // (~2× glow sigma): the pinned app bar above is opaque and shears
+            // off any halo that bleeds under it.
             SliverPadding(
               padding: const EdgeInsets.fromLTRB(
                 AppSpacing.md,
@@ -412,14 +421,22 @@ class _HubScreenState extends State<HubScreen> {
               sliver: SliverToBoxAdapter(
                 child: Column(
                   children: [
-                    HubRingsHero(
-                      fasting: widget.fastingPresenter,
-                      nutrition: widget.nutritionPresenter,
-                      activity: widget.activityPresenter,
-                      treasury: widget.treasuryPresenter,
-                      settings: widget.settingsPresenter,
+                    ListenableBuilder(
+                      listenable: widget.hubPresenter,
+                      builder: (ctx, _) => widget.hubPresenter.hideHeroRings
+                          ? const SizedBox.shrink()
+                          : Padding(
+                              padding:
+                                  const EdgeInsets.only(bottom: AppSpacing.md),
+                              child: HubRingsHero(
+                                fasting: widget.fastingPresenter,
+                                nutrition: widget.nutritionPresenter,
+                                activity: widget.activityPresenter,
+                                treasury: widget.treasuryPresenter,
+                                settings: widget.settingsPresenter,
+                              ),
+                            ),
                     ),
-                    const SizedBox(height: AppSpacing.md),
                     DailyBriefNudgyScope(
                       onAskNudgy: widget.aiCoachPresenter == null
                           ? null
@@ -444,47 +461,87 @@ class _HubScreenState extends State<HubScreen> {
               ),
               sliver: ListenableBuilder(
                 listenable: widget.hubPresenter,
-                builder: (ctx, _) => SliverReorderableList(
-                  itemCount: widget.hubPresenter.cardOrder.length,
-                  onReorderItem: (old, neo) {
-                    HapticFeedback.mediumImpact();
-                    final target = neo > old ? neo + 1 : neo;
-                    widget.hubPresenter.reorderCards(old, target);
-                  },
-                  proxyDecorator: (child, index, animation) => Stack(
-                    children: [
-                      child,
-                      // Border only over the card — stops before the 8px spacing.
-                      Positioned(
-                        top: 0,
-                        left: 0,
-                        right: 0,
-                        bottom: AppSpacing.sm,
-                        child: DecoratedBox(
-                          decoration: BoxDecoration(
-                            borderRadius: BorderRadius.circular(16),
-                            border: Border.all(
-                              color: theme.colorScheme.primary
-                                  .withValues(alpha: 0.5),
-                              width: 1.5,
+                builder: (ctx, _) {
+                  if (widget.hubPresenter.cardOrder.isEmpty) {
+                    return SliverToBoxAdapter(
+                      child: AppCard(
+                        padding: const EdgeInsets.all(AppSpacing.lg),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              Icons.dashboard_customize_outlined,
+                              size: 36,
+                              color: theme.colorScheme.onSurfaceVariant,
+                            ),
+                            const SizedBox(height: AppSpacing.sm),
+                            Text(
+                              'Your Hub is empty',
+                              style: theme.textTheme.titleMedium?.copyWith(
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              'Add finance or health widgets, or use the Apps button above to jump to any page.',
+                              textAlign: TextAlign.center,
+                              style: AppTextStyles.bodySmall.copyWith(
+                                color: theme.colorScheme.onSurfaceVariant,
+                              ),
+                            ),
+                            const SizedBox(height: AppSpacing.md),
+                            FilledButton.icon(
+                              onPressed: () => _showCustomizeSheet(ctx),
+                              icon: const Icon(Icons.tune_rounded, size: 18),
+                              label: const Text('Customize Hub'),
+                            ),
+                          ],
+                        ),
+                      ),
+                    );
+                  }
+                  return SliverReorderableList(
+                    itemCount: widget.hubPresenter.cardOrder.length,
+                    onReorderItem: (old, neo) {
+                      HapticFeedback.mediumImpact();
+                      final target = neo > old ? neo + 1 : neo;
+                      widget.hubPresenter.reorderCards(old, target);
+                    },
+                    proxyDecorator: (child, index, animation) => Stack(
+                      children: [
+                        child,
+                        // Border only over the card — stops before the 8px spacing.
+                        Positioned(
+                          top: 0,
+                          left: 0,
+                          right: 0,
+                          bottom: AppSpacing.sm,
+                          child: DecoratedBox(
+                            decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(16),
+                              border: Border.all(
+                                color: theme.colorScheme.primary
+                                    .withValues(alpha: 0.5),
+                                width: 1.5,
+                              ),
                             ),
                           ),
                         ),
-                      ),
-                    ],
-                  ),
-                  itemBuilder: (ctx, i) {
-                    final type = widget.hubPresenter.cardOrder[i];
-                    return ReorderableDelayedDragStartListener(
-                      key: ValueKey(type),
-                      index: i,
-                      child: Padding(
-                        padding: const EdgeInsets.only(bottom: AppSpacing.sm),
-                        child: _buildCard(type, ctx),
-                      ),
-                    );
-                  },
-                ),
+                      ],
+                    ),
+                    itemBuilder: (ctx, i) {
+                      final type = widget.hubPresenter.cardOrder[i];
+                      return ReorderableDelayedDragStartListener(
+                        key: ValueKey(type),
+                        index: i,
+                        child: Padding(
+                          padding: const EdgeInsets.only(bottom: AppSpacing.sm),
+                          child: _buildCard(type, ctx),
+                        ),
+                      );
+                    },
+                  );
+                },
               ),
             ),
           ],
@@ -548,14 +605,151 @@ class _HubScreenState extends State<HubScreen> {
           : const SizedBox.shrink(),
       // Body is folded into the Weight slot (2-up tile); not a standalone card.
       HubCardType.bodyMeasurements => const SizedBox.shrink(),
+      // Finance Hub Widget Suite
+      HubCardType.financeNetWorth => widget.treasuryPresenter != null
+          ? NetWorthHubCard(
+              treasury: widget.treasuryPresenter!,
+              onNavigate: () =>
+                  _pushTreasuryScreen(context, initialTabIndex: 0),
+              isCompact: isCompact,
+            )
+          : const SizedBox.shrink(),
+      HubCardType.financeSpending => widget.treasuryPresenter != null
+          ? SpendingPulseHubCard(
+              treasury: widget.treasuryPresenter!,
+              onNavigate: () => FullSpendingHistorySheet.show(
+                context,
+                widget.treasuryPresenter!,
+              ),
+              isCompact: isCompact,
+            )
+          : const SizedBox.shrink(),
+      HubCardType.financeCategories => widget.treasuryPresenter != null
+          ? CategoryBreakdownHubCard(
+              treasury: widget.treasuryPresenter!,
+              onNavigate: () => FullCategoryBreakdownSheet.show(
+                context,
+                widget.treasuryPresenter!,
+              ),
+              isCompact: isCompact,
+            )
+          : const SizedBox.shrink(),
+      HubCardType.financeBudget => widget.treasuryPresenter != null
+          ? BudgetHealthHubCard(
+              treasury: widget.treasuryPresenter!,
+              onNavigate: () =>
+                  _pushTreasuryScreen(context, initialTabIndex: 3),
+              isCompact: isCompact,
+            )
+          : const SizedBox.shrink(),
+      HubCardType.financeBills => widget.treasuryPresenter != null
+          ? UpcomingBillsHubCard(
+              treasury: widget.treasuryPresenter!,
+              bills: widget.billsPresenter,
+              onNavigate: () =>
+                  _pushTreasuryScreen(context, initialTabIndex: 2),
+              isCompact: isCompact,
+            )
+          : const SizedBox.shrink(),
+      HubCardType.financeAccounts => widget.treasuryPresenter != null
+          ? AccountsHubCard(
+              treasury: widget.treasuryPresenter!,
+              onNavigate: () =>
+                  _pushTreasuryScreen(context, initialTabIndex: 0),
+              isCompact: isCompact,
+            )
+          : const SizedBox.shrink(),
+      HubCardType.financeCredit => widget.treasuryPresenter != null
+          ? CreditCardsHubCard(
+              treasury: widget.treasuryPresenter!,
+              bills: widget.billsPresenter,
+              onNavigate: () =>
+                  _pushTreasuryScreen(context, initialTabIndex: 0),
+              isCompact: isCompact,
+            )
+          : const SizedBox.shrink(),
+      HubCardType.financeOutlook => widget.treasuryPresenter != null
+          ? CashOutlookHubCard(
+              treasury: widget.treasuryPresenter!,
+              onNavigate: () =>
+                  _pushTreasuryScreen(context, initialTabIndex: 0),
+              isCompact: isCompact,
+            )
+          : const SizedBox.shrink(),
+      HubCardType.financeGoals => widget.treasuryPresenter != null
+          ? GoalsSavingsHubCard(
+              treasury: widget.treasuryPresenter!,
+              onNavigate: () =>
+                  _pushTreasuryScreen(context, initialTabIndex: 6),
+              isCompact: isCompact,
+            )
+          : const SizedBox.shrink(),
+      HubCardType.financeRecentTxns => widget.treasuryPresenter != null
+          ? RecentActivityHubCard(
+              treasury: widget.treasuryPresenter!,
+              onNavigate: () =>
+                  _pushTreasuryScreen(context, initialTabIndex: 1),
+              onAddTransaction: widget.ledgerPresenter == null
+                  ? null
+                  : () => _openAddTransactionSheet(context),
+              isCompact: isCompact,
+            )
+          : const SizedBox.shrink(),
+      HubCardType.financeCaptureInbox => widget.captureInboxPresenter != null
+          ? CaptureInboxHubCard(
+              inbox: widget.captureInboxPresenter!,
+              onNavigate: () => _pushCaptureInboxScreen(context),
+              isCompact: isCompact,
+            )
+          : const SizedBox.shrink(),
     };
+  }
+
+  void _showModulesSheet(BuildContext context) {
+    AppBottomSheet.show(
+      context: context,
+      title: 'Go to',
+      body: HubModulesSheet(
+        onOpenTreasuryTab: (tab) =>
+            _pushTreasuryScreen(context, initialTabIndex: tab),
+        captureInbox: widget.captureInboxPresenter,
+        onOpenCaptureInbox: widget.captureInboxPresenter == null
+            ? null
+            : () => _pushCaptureInboxScreen(context),
+        onOpenNutrition: widget.nutritionPresenter == null
+            ? null
+            : () => _pushNutritionScreen(context),
+        onOpenFasting: () => _pushTimerTab(context),
+        onOpenActivity: widget.activityPresenter == null
+            ? null
+            : () => _pushActivityScreen(context),
+        onOpenWeight: widget.nutritionPresenter == null
+            ? null
+            : () => _pushWeightLogScreen(context),
+        onOpenBody: widget.nutritionPresenter == null
+            ? null
+            : () => _pushBodyMeasurementScreen(context),
+        onOpenQuests: () => _pushQuestsTab(context),
+        onOpenStats: widget.authPresenter == null
+            ? null
+            : () => _pushStatsScreen(context),
+      ),
+    );
   }
 
   void _showCustomizeSheet(BuildContext context) {
     AppBottomSheet.show(
       context: context,
       title: 'Customize Hub',
-      body: CustomizeHubSheet(presenter: widget.hubPresenter),
+      useDraggableScrollableSheet: true,
+      initialChildSize: 0.78,
+      body: CustomizeHubSheet(
+        presenter: widget.hubPresenter,
+        settings: widget.settingsPresenter,
+        fasting: widget.fastingPresenter,
+        nutrition: widget.nutritionPresenter,
+        treasury: widget.treasuryPresenter,
+      ),
     );
   }
 
@@ -650,6 +844,28 @@ class _HubScreenState extends State<HubScreen> {
         builder: (_) => ap.isHealthConnectAvailable && !ap.hasHealthPermission
             ? ActivityPermissionScreen(presenter: ap)
             : ActivityScreen(presenter: ap),
+      ),
+    );
+  }
+
+  void _pushCaptureInboxScreen(BuildContext context) {
+    final inbox = widget.captureInboxPresenter;
+    if (inbox == null) return;
+    Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => CaptureInboxView(presenter: inbox)),
+    );
+  }
+
+  void _openAddTransactionSheet(BuildContext context) {
+    final ledger = widget.ledgerPresenter;
+    if (ledger == null) return;
+    AppBottomSheet.show(
+      context: context,
+      title: 'Log Transaction',
+      body: AddTransactionSheet(
+        presenter: ledger,
+        initialDate: ledger.selectedDate,
       ),
     );
   }
@@ -753,6 +969,55 @@ class _HubScreenState extends State<HubScreen> {
       final label = isCrit ? 'Critical! +$xp XP' : '+$xp XP';
       AppToast.success(context, '${quest.title} done · $label');
     }
+  }
+}
+
+// ── Modules launcher button ───────────────────────────────────────────────────
+class _ModulesButton extends StatelessWidget {
+  const _ModulesButton({
+    required this.onPressed,
+    this.captureInbox,
+  });
+
+  final VoidCallback onPressed;
+  final CaptureInboxPresenter? captureInbox;
+
+  @override
+  Widget build(BuildContext context) {
+    final inbox = captureInbox;
+    final button = IconButton(
+      tooltip: 'All pages',
+      icon: const Icon(Icons.apps_rounded),
+      onPressed: onPressed,
+    );
+    if (inbox == null) return button;
+    return ListenableBuilder(
+      listenable: inbox,
+      builder: (context, _) {
+        final hasPending = inbox.hasPending;
+        return Stack(
+          alignment: Alignment.center,
+          children: [
+            button,
+            if (hasPending)
+              Positioned(
+                top: 10,
+                right: 10,
+                child: IgnorePointer(
+                  child: Container(
+                    width: 8,
+                    height: 8,
+                    decoration: BoxDecoration(
+                      color: Theme.of(context).colorScheme.error,
+                      shape: BoxShape.circle,
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        );
+      },
+    );
   }
 }
 

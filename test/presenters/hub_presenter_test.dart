@@ -206,4 +206,77 @@ void main() {
 
     p.dispose();
   });
+
+  test('new finance widgets default to hidden in gallery', () async {
+    final p = build();
+    await p.restored;
+
+    expect(p.cardOrder.contains(HubCardType.financeNetWorth), isFalse);
+    expect(p.availableCards.contains(HubCardType.financeNetWorth), isTrue);
+    expect(
+        p.visibilityOf(HubCardType.financeNetWorth), HubCardVisibility.hidden);
+    p.dispose();
+  });
+
+  test('addCard and removeCard move cards between active Hub and gallery',
+      () async {
+    final p = build();
+    await p.restored;
+
+    p.addCard(HubCardType.financeSpending);
+    expect(p.activeCards.contains(HubCardType.financeSpending), isTrue);
+    expect(p.availableCards.contains(HubCardType.financeSpending), isFalse);
+
+    p.removeCard(HubCardType.financeSpending);
+    expect(p.activeCards.contains(HubCardType.financeSpending), isFalse);
+    expect(p.availableCards.contains(HubCardType.financeSpending), isTrue);
+    p.dispose();
+  });
+
+  test('applyPreset financeFirst activates finance suite and hides health',
+      () async {
+    final p = build();
+    await p.restored;
+
+    p.applyPreset(HubLayoutPreset.financeFirst);
+    expect(p.cardOrder, kFinanceFirstPresetOrder);
+    expect(p.cardOrder.contains(HubCardType.fasting), isFalse);
+    expect(p.cardOrder.contains(HubCardType.nutrition), isFalse);
+    expect(p.cardOrder.contains(HubCardType.treasury), isFalse);
+
+    p.applyPreset(HubLayoutPreset.healthFocus);
+    expect(p.cardOrder, kHealthFocusPresetOrder);
+    expect(p.cardOrder.contains(HubCardType.financeNetWorth), isFalse);
+
+    p.applyPreset(HubLayoutPreset.balanced);
+    expect(p.cardOrder, defaultOrder);
+    p.dispose();
+  });
+
+  test('setShowHeroRings toggles hideHeroRings and notifies listeners',
+      () async {
+    when(storage.loadHubShowHeroRings()).thenAnswer((_) async => true);
+    final p = build();
+    await p.restored;
+
+    var count = 0;
+    p.addListener(() => count++);
+
+    expect(p.showHeroRings, isTrue);
+    expect(p.hideHeroRings, isFalse);
+
+    p.setShowHeroRings(false);
+    expect(p.showHeroRings, isFalse);
+    expect(p.hideHeroRings, isTrue);
+    expect(count, 1);
+
+    // No-op when unchanged
+    p.setShowHeroRings(false);
+    expect(count, 1);
+
+    p.setShowHeroRings(true);
+    expect(p.showHeroRings, isTrue);
+    expect(count, 2);
+    p.dispose();
+  });
 }

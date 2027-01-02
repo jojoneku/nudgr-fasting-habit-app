@@ -1790,6 +1790,69 @@ class TreasuryDashboardPresenter extends ChangeNotifier with SafeNotifier {
       .map((b) => (name: b.name, amount: b.paidAmount ?? b.amount))
       .toList();
 
+  /// Number of bills paid this month (used by the Bills Paid Hub ring).
+  int get paidBillsThisMonthCount => paidBillsThisMonth.length;
+
+  /// Total bills for this month — paid plus unpaid (used by the Bills Paid Hub ring).
+  int get totalBillsThisMonthCount =>
+      paidBillsThisMonth.length + upcomingBills.length;
+
+  /// Total approved credit limit across active credit accounts that have one.
+  double get totalCreditLimit => creditAccounts.fold(
+        0.0,
+        (sum, a) => sum + (a.creditLimit ?? 0.0),
+      );
+
+  /// Active goal accounts that have a positive target set.
+  List<FinancialAccount> get _activeTargetGoals => goalAndSavingsAccounts
+      .where((a) => a.hasGoalTarget && a.goalStage != GoalStage.redeemed)
+      .toList();
+
+  /// Number of active goals with targets.
+  int get activeGoalTargetsCount => _activeTargetGoals.length;
+
+  /// Sum of current saved balances across active goals with targets.
+  double get activeGoalsSavedTotal => _activeTargetGoals.fold(
+        0.0,
+        (sum, a) => sum + math.max(0.0, a.balance).clamp(0.0, a.goalTarget!),
+      );
+
+  /// Sum of target amounts across active goals with targets.
+  double get activeGoalsTargetTotal =>
+      _activeTargetGoals.fold(0.0, (sum, a) => sum + a.goalTarget!);
+
+  /// Most recent transactions across all accounts, newest first.
+  List<TransactionRecord> recentTransactions({int limit = 5}) {
+    if (_transactions.isEmpty) return const [];
+    final sorted = List<TransactionRecord>.from(_transactions)
+      ..sort((a, b) {
+        final byDate = b.date.compareTo(a.date);
+        if (byDate != 0) return byDate;
+        final aCreated = a.createdAt ?? a.updatedAt;
+        final bCreated = b.createdAt ?? b.updatedAt;
+        return bCreated.compareTo(aCreated);
+      });
+    return sorted.take(limit).toList(growable: false);
+  }
+
+  /// Looks up a category by id from the mirrored category list.
+  FinanceCategory? categoryById(String? id) {
+    if (id == null) return null;
+    for (final c in _categories) {
+      if (c.id == id) return c;
+    }
+    return null;
+  }
+
+  /// Looks up an account by id from the mirrored account list.
+  FinancialAccount? accountById(String? id) {
+    if (id == null) return null;
+    for (final a in _accounts) {
+      if (a.id == id) return a;
+    }
+    return null;
+  }
+
   /// Receivables already RECEIVED this month (money that has landed). Name +
   /// amount actually received.
   List<({String name, double amount})> get receivedThisMonth => _receivables

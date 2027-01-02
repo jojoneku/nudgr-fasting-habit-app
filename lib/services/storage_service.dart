@@ -120,6 +120,7 @@ abstract class StorageService {
   static const String kHubCardOrder = 'hub.cardOrder';
   static const String kHubSmartSort = 'hub.smartSort';
   static const String kHubCardConfigs = 'hub.cardConfigs';
+  static const String kHubShowHeroRings = 'hub.showHeroRings';
   static const String kAiPromptSkippedAt = 'aiPromptSkippedAt';
   // First-run onboarding gate — DEVICE-LEVEL / UNSCOPED, like [kThemeMode]. Must
   // be evaluable before sign-in and must survive sign-out/account switch, so it
@@ -358,6 +359,8 @@ abstract class StorageService {
   Future<bool> loadHubSmartSort() async => true;
   Future<void> saveHubCardConfigs(Map<String, String> configs) async {}
   Future<Map<String, String>> loadHubCardConfigs() async => {};
+  Future<void> saveHubShowHeroRings(bool show) async {}
+  Future<bool> loadHubShowHeroRings() async => true;
 
   //  First-run onboarding gate (device-level / unscoped)
   Future<void> saveOnboardingComplete(bool value);

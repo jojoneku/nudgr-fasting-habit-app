@@ -39,4 +39,20 @@ void main() {
       expect(heroSlotFromName('bogus'), isNull);
     });
   });
+
+  group('hubHeroSlot helpers', () {
+    test('kFinanceHeroSlots has 3 finance slots', () {
+      expect(kFinanceHeroSlots.length, 3);
+      for (final s in kFinanceHeroSlots) {
+        expect(hubHeroSlotIsFinance(s), isTrue);
+      }
+    });
+
+    test('every slot has a non-empty label and icon', () {
+      for (final s in HubHeroSlot.values) {
+        expect(hubHeroSlotLabel(s), isNotEmpty);
+        expect(hubHeroSlotIcon(s), isNotNull);
+      }
+    });
+  });
 }

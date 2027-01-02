@@ -221,6 +221,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       treasury: _treasuryPresenter,
       nutrition: _nutritionPresenter,
       activity: _activityPresenter,
+      captureInbox: _captureInboxPresenter,
     );
     _onboardingPresenter = OnboardingPresenter(
       storage: _storage,

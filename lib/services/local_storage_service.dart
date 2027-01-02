@@ -1943,6 +1943,18 @@ class LocalStorageService extends StorageService {
     }
   }
 
+  @override
+  Future<void> saveHubShowHeroRings(bool show) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(StorageService.kHubShowHeroRings, show);
+  }
+
+  @override
+  Future<bool> loadHubShowHeroRings() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getBool(StorageService.kHubShowHeroRings) ?? true;
+  }
+
   // ── Onboarding gate (device-level, unscoped, never synced) ───────────────────
   // Deliberately bypasses [_k] and is absent from [_kUserDataKeys], so it is
   // evaluable before sign-in and survives detachUser/clearUserData — a fresh
