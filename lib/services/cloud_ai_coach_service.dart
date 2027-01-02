@@ -22,6 +22,7 @@ import '../models/photo_classify_result.dart';
 import 'image_compressor.dart';
 import '../models/food_parse_result.dart';
 import '../models/food_search_candidate.dart';
+import '../models/nudgy_persona.dart';
 import '../models/finance/raw_capture.dart';
 import '../models/finance/transaction_record.dart';
 import '../utils/capture_ai_classifier.dart';
@@ -494,6 +495,11 @@ class CloudAiCoachService
           'profile': profile.trim(),
         if (historical != null && historical.trim().isNotEmpty)
           'historical': historical.trim(),
+        if (context.nudgyPersona != NudgyPersona.defaultPersona) ...{
+          'persona_preset': context.nudgyPersona.preset.storageKey,
+          if (context.nudgyPersona.hasCustomStyle)
+            'custom_persona': context.nudgyPersona.customStyle,
+        },
       },
       if (imagePairs.isNotEmpty)
         'images': [
@@ -1341,5 +1347,8 @@ class CloudAiCoachService
         if (ctx.monthBudget != null) 'monthBudget': ctx.monthBudget,
         if (ctx.monthSpent != null) 'monthSpent': ctx.monthSpent,
         if (ctx.selectedMonth != null) 'selectedMonth': ctx.selectedMonth,
+        'personaPreset': ctx.nudgyPersona.preset.storageKey,
+        if (ctx.nudgyPersona.hasCustomStyle)
+          'customPersona': ctx.nudgyPersona.customStyle,
       };
 }

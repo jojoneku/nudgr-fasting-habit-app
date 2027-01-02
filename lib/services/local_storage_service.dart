@@ -2080,6 +2080,35 @@ class LocalStorageService extends StorageService {
   }
 
   @override
+  Future<void> saveNudgyPersonaPreset(String preset) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(StorageService.kNudgyPersonaPreset, preset);
+  }
+
+  @override
+  Future<String?> loadNudgyPersonaPreset() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getString(StorageService.kNudgyPersonaPreset);
+  }
+
+  @override
+  Future<void> saveNudgyCustomPersona(String? customStyle) async {
+    final prefs = await SharedPreferences.getInstance();
+    final trimmed = customStyle?.trim();
+    if (trimmed == null || trimmed.isEmpty) {
+      await prefs.remove(StorageService.kNudgyCustomPersona);
+    } else {
+      await prefs.setString(StorageService.kNudgyCustomPersona, trimmed);
+    }
+  }
+
+  @override
+  Future<String?> loadNudgyCustomPersona() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getString(StorageService.kNudgyCustomPersona);
+  }
+
+  @override
   Future<void> saveOnDeviceModelId(String? modelId) async {
     final prefs = await SharedPreferences.getInstance();
     if (modelId == null) {

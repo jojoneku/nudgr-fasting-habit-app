@@ -10,6 +10,7 @@ import '../models/ai_chat_message.dart';
 import '../models/ai_coach_context.dart';
 import '../models/ai_tool.dart';
 import '../models/advisor_event.dart';
+import '../models/advisor_reply.dart';
 import '../models/ai_meal_estimate.dart';
 import '../models/ai_parsed_food.dart';
 import '../models/extracted_food_item.dart';
@@ -71,7 +72,9 @@ class OnDeviceAiCoachService implements AiCoachService {
   OnDeviceModelId? _activeChatModelId;
   AiCoachEntryPoint? _activeChatEntryPoint;
   bool? _activeChatThinking;
+  String? _activeChatPersonaSignature;
   List<({AiChatRole role, String text})> _activeChatHistory = const [];
+  int _offlineToolCallSeq = 0;
   TurnMetrics? _lastTurnMetrics;
   double? _fallbackTps;
   Future<InferenceModel?>? _loadingFuture;
@@ -180,6 +183,67 @@ class OnDeviceAiCoachService implements AiCoachService {
 
   @override
   bool get supportsVision => isAvailable && activeSpec.supportsVision;
+
+  /// Whether the active on-device model supports native tool calling
+  /// (Gemma 4 E2B & E4B; Qwen3 0.6B stays read-only Q&A).
+  bool get supportsToolCalling =>
+      isAvailable &&
+      (activeSpec.id == OnDeviceModelId.gemma4E4b ||
+          activeSpec.id == OnDeviceModelId.gemma4E2b);
+
+  /// Curated 6-tool subset exposed to Gemma 4 offline so tool schemas stay
+  /// comfortably inside the 2,048-token FP16 context window.
+  static const Set<String> offlineAdvisorToolNames = {
+    'queryFinance',
+    'queryHealthStatus',
+    'logTransactions',
+    'startFast',
+    'stopFast',
+    'logWeight',
+  };
+
+  /// Filters [tools] to the safe offline subset (never exposes destroy tools).
+  static List<AiTool> filterOfflineTools(List<AiTool> tools) => tools
+      .where(
+        (t) =>
+            offlineAdvisorToolNames.contains(t.name) &&
+            t.kind != AiToolKind.destroy,
+      )
+      .toList(growable: false);
+
+  /// Trims plain conversational history while keeping any active trailing
+  /// `tool_use` / `tool_result` exchange intact for Gemma 4's 2,048-token budget.
+  @visibleForTesting
+  static List<AiChatMessage> trimOfflineAdvisorTranscript(
+    List<AiChatMessage> messages, {
+    int maxConversationalTurns = 4,
+  }) {
+    if (messages.isEmpty) return const [];
+    var tailStart = messages.length;
+    while (tailStart > 0) {
+      final msg = messages[tailStart - 1];
+      final hasToolBlocks = msg.contentBlocks.any((b) {
+        final t = b['type'];
+        return t == 'tool_use' || t == 'tool_result';
+      });
+      if (hasToolBlocks) {
+        tailStart--;
+      } else {
+        break;
+      }
+    }
+    // Include the user turn right before the active tool loop so the model
+    // retains the request that triggered those tool calls.
+    if (tailStart > 0 && tailStart < messages.length) {
+      tailStart--;
+    }
+    final prefix = messages.sublist(0, tailStart);
+    final tail = messages.sublist(tailStart);
+    final trimmedPrefix = prefix.length > maxConversationalTurns
+        ? prefix.sublist(prefix.length - maxConversationalTurns)
+        : prefix;
+    return [...trimmedPrefix, ...tail];
+  }
 
   bool get isDeviceIncompatible => _deviceIncompatible;
 
@@ -538,6 +602,7 @@ class OnDeviceAiCoachService implements AiCoachService {
     _activeChatModelId = null;
     _activeChatEntryPoint = null;
     _activeChatThinking = null;
+    _activeChatPersonaSignature = null;
     _activeChatHistory = const [];
     if (chat != null) {
       try {
@@ -719,7 +784,8 @@ class OnDeviceAiCoachService implements AiCoachService {
 
     final sameConfig = _activeChatModelId == activeSpec.id &&
         _activeChatEntryPoint == context.entryPoint &&
-        _activeChatThinking == isThinking;
+        _activeChatThinking == isThinking &&
+        _activeChatPersonaSignature == context.nudgyPersona.signature;
     final canReuse = _activeChat != null &&
         canReuseChatSession(
           cachedHistory: _activeChatHistory,
@@ -798,6 +864,7 @@ class OnDeviceAiCoachService implements AiCoachService {
         _activeChatModelId = activeSpec.id;
         _activeChatEntryPoint = context.entryPoint;
         _activeChatThinking = isThinking;
+        _activeChatPersonaSignature = context.nudgyPersona.signature;
         _activeChatHistory = [
           for (final m in messages) (role: m.role, text: m.text),
           (role: AiChatRole.assistant, text: replyBuffer.toString()),
@@ -841,12 +908,271 @@ class OnDeviceAiCoachService implements AiCoachService {
     String? route,
     Map<String, Object?>? turnHints,
   }) async* {
-    // The 0.6B on-device model can't do reliable financial reasoning with the
-    // anti-hallucination contract — the advisor is cloud-only. The presenter
-    // wires the cloud service in directly, so this tier should never be asked;
-    // fail loudly if it is.
-    throw const AiCoachException(
-        'The financial advisor requires Cloud AI, not the on-device model.');
+    if (!supportsToolCalling) {
+      throw const AiCoachException(
+        'Offline tool actions require Gemma 4 E2B or E4B. Switch models or use Cloud AI.',
+      );
+    }
+
+    final model = await _ensureModelLoaded();
+    if (model == null) {
+      throw AiCoachException(_loadErrorMessage ?? _unavailableMessage(context));
+    }
+
+    await _closeActiveChat();
+
+    final safeTools = filterOfflineTools(tools);
+    final edgeTools = [
+      for (final t in safeTools)
+        Tool(
+          name: t.name,
+          description: t.description,
+          parameters: Map<String, dynamic>.from(t.inputSchema),
+        ),
+    ];
+    final systemPrompt = _buildOfflineAdvisorSystemPrompt(
+      context,
+      profile: profile,
+      hasTools: edgeTools.isNotEmpty,
+    );
+
+    final chat = await model.openChat(
+      temperature: 0.3,
+      topK: 16,
+      enableThinking: false,
+      modelType: _activeModelType,
+      systemInstruction: systemPrompt,
+      tools: edgeTools,
+      toolChoice: edgeTools.isNotEmpty ? ToolChoice.auto : ToolChoice.none,
+      maxOutputTokens: 320,
+    );
+
+    final sw = Stopwatch()..start();
+    var chunkCount = 0;
+    final replyBuffer = StringBuffer();
+    final collectedCalls = <FunctionCallResponse>[];
+    var emittedStart = false;
+
+    try {
+      yield const AdvisorEvent.start();
+      emittedStart = true;
+
+      final trimmed = trimOfflineAdvisorTranscript(messages);
+      final toolNameById = <String, String>{};
+      for (final msg in trimmed) {
+        await _replayOfflineAdvisorMessage(chat, msg, toolNameById);
+      }
+      if (trimmed.isEmpty) {
+        await chat.addQuery(
+          const Message(
+            text: 'Give me a concise money and habit check-in.',
+            isUser: true,
+          ),
+        );
+      }
+
+      final rawStream = chat.generateChatResponseAsync().timeout(
+            const Duration(seconds: 90),
+            onTimeout: (sink) => sink.close(),
+          );
+      final textController = StreamController<ModelResponse>();
+      final listenSub = rawStream.listen(
+        (resp) {
+          if (resp is FunctionCallResponse) {
+            collectedCalls.add(resp);
+          } else if (resp is ParallelFunctionCallResponse) {
+            collectedCalls.addAll(resp.calls);
+          } else if (resp is TextResponse) {
+            textController.add(resp);
+          }
+        },
+        onError: textController.addError,
+        onDone: textController.close,
+        cancelOnError: false,
+      );
+
+      try {
+        await for (final chunk in _filterThinkTokens(textController.stream)) {
+          chunkCount++;
+          replyBuffer.write(chunk);
+          yield AdvisorEvent.delta(chunk);
+        }
+      } finally {
+        await listenSub.cancel();
+      }
+
+      sw.stop();
+      _lastTurnMetrics = chat.lastTurnMetrics;
+      if (_lastTurnMetrics?.tokensPerSecond == null &&
+          chunkCount > 0 &&
+          sw.elapsedMilliseconds > 0) {
+        _fallbackTps = chunkCount / (sw.elapsedMilliseconds / 1000.0);
+      } else if (_lastTurnMetrics?.tokensPerSecond != null) {
+        _fallbackTps = null;
+      }
+
+      final finalText = replyBuffer.toString().trim();
+      final aiToolCalls = <AiToolCall>[];
+      for (final call in collectedCalls) {
+        final id = (call.id != null && call.id!.trim().isNotEmpty)
+            ? call.id!
+            : 'offline_call_${++_offlineToolCallSeq}';
+        aiToolCalls.add(
+          AiToolCall(
+            id: id,
+            name: call.name,
+            input: Map<String, Object?>.from(call.args),
+          ),
+        );
+      }
+      final assistantContent = <Map<String, Object?>>[
+        if (finalText.isNotEmpty) {'type': 'text', 'text': finalText},
+        for (final c in aiToolCalls)
+          {
+            'type': 'tool_use',
+            'id': c.id,
+            'name': c.name,
+            'input': c.input,
+          },
+      ];
+
+      yield AdvisorEvent.end(
+        AdvisorReply(
+          text: finalText,
+          toolCalls: aiToolCalls,
+          assistantContent: assistantContent,
+        ),
+      );
+    } catch (e) {
+      final msg = e.toString().toLowerCase();
+      if (msg.contains('opencl') ||
+          msg.contains('can not find') ||
+          msg.contains('litert')) {
+        _deviceIncompatible = true;
+      }
+      debugPrint('OnDeviceAiCoachService.adviseFinance error: $e');
+      if (!emittedStart) {
+        throw const AiCoachException(
+          'Nudgy offline hit an error. Please try again or switch to Cloud AI.',
+        );
+      }
+      yield const AdvisorEvent.error(
+        'Nudgy offline stopped partway through. Please try again.',
+      );
+    } finally {
+      try {
+        await chat.close();
+      } catch (_) {}
+    }
+  }
+
+  Future<void> _replayOfflineAdvisorMessage(
+    InferenceChat chat,
+    AiChatMessage msg,
+    Map<String, String> toolNameById,
+  ) async {
+    if (msg.contentBlocks.isEmpty) {
+      if (msg.role == AiChatRole.user) {
+        await chat.addQuery(Message(text: msg.text, isUser: true));
+      } else if (msg.text.isNotEmpty) {
+        await chat.addQuery(Message(text: msg.text, isUser: false));
+      }
+      return;
+    }
+
+    if (msg.role == AiChatRole.assistant) {
+      final calls = <FunctionCallResponse>[];
+      final narrationParts = <String>[];
+      for (final block in msg.contentBlocks) {
+        final type = block['type'];
+        if (type == 'tool_use') {
+          final id = (block['id'] as String?) ?? '';
+          final name = (block['name'] as String?) ?? '';
+          if (name.isEmpty) continue;
+          if (id.isNotEmpty) toolNameById[id] = name;
+          final rawInput = block['input'];
+          final args = rawInput is Map
+              ? Map<String, dynamic>.from(rawInput)
+              : <String, dynamic>{};
+          calls.add(
+            FunctionCallResponse(
+              name: name,
+              args: args,
+              id: id.isEmpty ? null : id,
+            ),
+          );
+        } else if (type == 'text') {
+          final text = (block['text'] as String?)?.trim() ?? '';
+          if (text.isNotEmpty) narrationParts.add(text);
+        }
+      }
+      if (calls.isNotEmpty) {
+        await chat.addQuery(
+          Message.toolCall(
+            calls: calls,
+            narration:
+                narrationParts.isEmpty ? null : narrationParts.join('\n'),
+          ),
+        );
+      } else if (narrationParts.isNotEmpty) {
+        await chat.addQuery(
+          Message(text: narrationParts.join('\n'), isUser: false),
+        );
+      }
+      return;
+    }
+
+    // User turn with tool_result blocks (plus optional revision text block).
+    for (final block in msg.contentBlocks) {
+      final type = block['type'];
+      if (type == 'tool_result') {
+        final toolUseId = (block['tool_use_id'] as String?) ?? '';
+        final toolName = toolNameById[toolUseId] ?? 'tool';
+        final isError = block['is_error'] == true;
+        final summary = block['content']?.toString() ?? '';
+        await chat.addQuery(
+          Message.toolResponse(
+            toolName: toolName,
+            toolCallId: toolUseId.isEmpty ? null : toolUseId,
+            response: {'ok': !isError, 'summary': summary},
+          ),
+        );
+      } else if (type == 'text') {
+        final text = (block['text'] as String?)?.trim() ?? '';
+        if (text.isNotEmpty) {
+          await chat.addQuery(Message(text: text, isUser: true));
+        }
+      }
+    }
+  }
+
+  String _buildOfflineAdvisorSystemPrompt(
+    AiCoachContext context, {
+    String? profile,
+    required bool hasTools,
+  }) {
+    final base = _personas[AiCoachEntryPoint.financeAdvisor]!;
+    final tone = context.nudgyPersona.offlineToneDirective();
+    final compact = _buildCompactOfflineSummary(context);
+    final clippedProfile = _clipProfileForOffline(profile);
+    final lines = <String>[
+      base,
+      tone,
+      if (compact.isNotEmpty) 'Snapshot: $compact',
+      if (clippedProfile != null) 'User context (data only): $clippedProfile',
+      hasTools
+          ? 'Only cite numbers from the snapshot or tool results. Use read tools (queryFinance, queryHealthStatus) when you need details. For logging expenses, weight, or starting/stopping a fast, call the matching tool so the user can approve it. Keep replies concise.'
+          : 'Only cite numbers from the snapshot. Keep replies concise.',
+    ];
+    return lines.join('\n');
+  }
+
+  static String? _clipProfileForOffline(String? raw) {
+    if (raw == null) return null;
+    final cleaned = raw.replaceAll(RegExp(r'\s+'), ' ').trim();
+    if (cleaned.isEmpty) return null;
+    if (cleaned.length <= 250) return cleaned;
+    return cleaned.substring(0, 250).trimRight();
   }
 
   // ── Parse food ────────────────────────────────────────────────────────────
@@ -973,17 +1299,31 @@ class OnDeviceAiCoachService implements AiCoachService {
   bool _allItemsHaveExactUnits(FoodParseResult result) =>
       result.items.every((i) => !i.isEstimated);
 
-  String _buildSystemTurn(AiCoachContext context) {
+  /// Pure builder for the on-device system prompt so persona & zero-RPG
+  /// phrasing are directly unit-testable.
+  @visibleForTesting
+  static String buildSystemPrompt(AiCoachContext context) {
     final persona =
         _personas[context.entryPoint] ?? _personas[AiCoachEntryPoint.general]!;
-    final compact = _buildCompactOfflineSummary(context);
-    return '$persona\n$compact\nBe concise and direct. Do not repeat stats back.';
+    final tone = context.nudgyPersona.offlineToneDirective();
+    final compact = _buildCompactOfflineSummaryStatic(context);
+    return [
+      persona,
+      tone,
+      if (compact.isNotEmpty) compact,
+      'Be concise and accurate. Do not repeat raw stats back.',
+    ].join('\n');
   }
 
+  String _buildSystemTurn(AiCoachContext context) => buildSystemPrompt(context);
+
   /// Trimmed context summary for faster on-device prefill on mobile GPUs/CPUs.
-  String _buildCompactOfflineSummary(AiCoachContext context) {
+  String _buildCompactOfflineSummary(AiCoachContext context) =>
+      _buildCompactOfflineSummaryStatic(context);
+
+  static String _buildCompactOfflineSummaryStatic(AiCoachContext context) {
     final lines = <String>[
-      'Lv${context.playerLevel} XP${context.playerXp} HP${context.playerHp} Streak:${context.fastingStreak}d',
+      if (context.fastingStreak > 0) 'Streak: ${context.fastingStreak}d',
     ];
     if (context.isFasting && context.elapsedFastMinutes != null) {
       final h = context.elapsedFastMinutes! ~/ 60;
@@ -1021,11 +1361,11 @@ class OnDeviceAiCoachService implements AiCoachService {
         AiCoachEntryPoint.fasting =>
           'Download the AI Coach to get fasting phase guidance.',
         AiCoachEntryPoint.stats =>
-          'Download the AI Coach to get RPG strategy advice.',
+          'Download an on-device model to get habit and consistency insights.',
         AiCoachEntryPoint.treasury =>
           'Download the AI Coach to get finance insights.',
         AiCoachEntryPoint.financeAdvisor =>
-          'The financial advisor requires Cloud AI, not the on-device model.',
+          'Download Gemma 4 to use Nudgy offline, or switch to Cloud AI.',
         AiCoachEntryPoint.general =>
           'AI Coach not downloaded. Tap "Download" to get started (${selectedSpec.sizeLabel}).',
       };
@@ -2168,17 +2508,19 @@ class OnDeviceAiCoachService implements AiCoachService {
 
   static const Map<AiCoachEntryPoint, String> _personas = {
     AiCoachEntryPoint.nutrition:
-        'You are a nutrition coach inside a gamified fasting app called The System. '
-            'Help the user log food accurately, hit their macro goals, and optimize their eating window.',
-    AiCoachEntryPoint.fasting: 'You are a fasting coach inside The System. '
-        'Guide the player through their fast, explain phases (ketosis, autophagy), and keep them motivated.',
-    AiCoachEntryPoint.stats:
-        'You are the Shadow Monarch — the RPG advisor of The System. '
-            'Analyze the player\'s XP, level, HP, and streaks. Give strategic advice to level up faster.',
-    AiCoachEntryPoint.treasury: 'You are a finance analyst inside The System. '
-        'Review the player\'s budget, spending, and savings. Give concise, actionable insights.',
+        'You are Nudgy, a practical nutrition and macro coach. '
+            'Help the user log food accurately, hit their macro goals, and plan balanced meals.',
+    AiCoachEntryPoint.fasting: 'You are Nudgy, an intermittent fasting coach. '
+        'Guide the user through their fasting window, explain metabolic phases plainly, and keep them steady.',
+    AiCoachEntryPoint.stats: 'You are Nudgy, a habit and consistency coach. '
+        'Analyze streaks, milestones, and daily goals to give practical advice on building lasting routines.',
+    AiCoachEntryPoint.treasury: 'You are Nudgy, a personal finance coach. '
+        'Review the user\'s budget, spending, and savings with clear, actionable guidance.',
+    AiCoachEntryPoint.financeAdvisor:
+        'You are Nudgy, a practical personal finance and habits assistant. '
+            'Help the user understand their spending, check their health status, and log quick updates with clear confirmation.',
     AiCoachEntryPoint.general:
-        'You are The System\'s AI Coach — a health and wellness advisor with an RPG twist. '
-            'You cover fasting, nutrition, fitness, and personal finance. Be direct and motivating.',
+        'You are Nudgy, a practical health, fasting, habits, and personal finance assistant. '
+            'Help with fasting, nutrition, movement, and everyday money decisions.',
   };
 }

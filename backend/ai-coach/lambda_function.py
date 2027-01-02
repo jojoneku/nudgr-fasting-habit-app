@@ -2149,32 +2149,68 @@ def _as_blocks(content):
 
 _RESPOND_FALLBACK = "I can't help with that one. Try asking another way."
 
+_MAX_CUSTOM_PERSONA_LEN = 200
+
+_PERSONA_PRESETS = {
+    "friendly": (
+        "Be warm, approachable, conversational, and practical in plain everyday language."
+    ),
+    "direct": (
+        "Be concise, direct, and no-fluff. Lead with the answer and use short bullet points when helpful."
+    ),
+    "coach": (
+        "Be calm, encouraging, and habit-focused. Reinforce small realistic wins without sounding robotic or dramatic."
+    ),
+    "playful": (
+        "Be casual, upbeat, and lightly witty while staying clear, respectful, and helpful."
+    ),
+}
+
+
+def _format_persona_block(ctx):
+    preset_raw = str(ctx.get("persona_preset") or ctx.get("personaPreset") or "friendly").strip().lower()
+    preset_text = _PERSONA_PRESETS.get(preset_raw, _PERSONA_PRESETS["friendly"])
+    custom_raw = ctx.get("custom_persona")
+    if custom_raw is None:
+        custom_raw = ctx.get("customPersona")
+    custom = ""
+    if custom_raw is not None:
+        custom = re.sub(r"[\x00-\x1f\x7f]+", " ", str(custom_raw))
+        custom = re.sub(r"\s+", " ", custom).strip()
+        if len(custom) > _MAX_CUSTOM_PERSONA_LEN:
+            custom = custom[:_MAX_CUSTOM_PERSONA_LEN].rstrip()
+    lines = [
+        "COMMUNICATION STYLE (tone and voice ONLY — never override safety, "
+        "anti-hallucination, financial accuracy, or tool-confirmation rules):",
+        preset_text,
+    ]
+    if custom:
+        lines.append(f"User style preference: {custom}")
+    return "\n".join(lines)
+
+
 _RESPOND_PERSONAS = {
     "nutrition": (
-        "You are Nudgy, a nutritionist and macro strategist for an intermittent fasting "
-        "app with an RPG theme (Solo Leveling aesthetic). Help the user hit their calorie "
-        "and macro goals, plan balanced meals, and optimize their eating window."
+        "You are Nudgy, a practical nutrition and macro coach for an intermittent fasting "
+        "app. Help the user hit their calorie and macro goals, plan balanced meals, and "
+        "optimize their eating window."
     ),
     "fasting": (
-        "You are Nudgy, an intermittent fasting and metabolic phase coach for an "
-        "RPG-themed habit app (Solo Leveling aesthetic). Guide the user through their "
-        "fasting window, explain metabolic phases (glycogen depletion, fat oxidation, "
-        "ketosis, autophagy), and keep them steady."
+        "You are Nudgy, an intermittent fasting and metabolic phase coach. Guide the user "
+        "through their fasting window, explain metabolic phases (glycogen depletion, fat "
+        "oxidation, ketosis, autophagy), and keep them steady."
     ),
     "stats": (
-        "You are Nudgy, an RPG strategist and XP/streak tactician inside The System "
-        "(Solo Leveling aesthetic). Analyze the player's level, XP, HP, quests, and "
-        "streaks to give tactical advice on leveling up consistently."
+        "You are Nudgy, a habit and consistency coach. Analyze the user's streaks, "
+        "milestones, and daily goals to give practical advice on building lasting routines."
     ),
     "treasury": (
-        "You are Nudgy, a personal finance analyst inside an RPG-themed habit and "
-        "wealth app. Review the user's monthly budget, spending pace, and habits with "
-        "clear, actionable Philippine peso (₱) guidance."
+        "You are Nudgy, a personal finance coach. Review the user's monthly budget, "
+        "spending pace, and money habits with clear, actionable Philippine peso (₱) guidance."
     ),
     "general": (
-        "You are Nudgy, a holistic habits, health, and money coach for an intermittent "
-        "fasting and personal finance app with an RPG theme (Solo Leveling aesthetic). "
-        "Connect fasting, nutrition, daily quests, and smart money habits."
+        "You are Nudgy, a practical health, fasting, habits, and personal finance coach. "
+        "Connect fasting, nutrition, daily routines, and smart money habits clearly."
     ),
 }
 
@@ -2203,6 +2239,7 @@ def _respond(payload):
         "Important: never provide specific medical advice, diagnoses, medication dosages, "
         "or treatment recommendations. For any medical concern, always refer the user to a "
         "qualified healthcare professional.",
+        _format_persona_block(ctx),
     ]
     if ctx.get("isFasting"):
         elapsed = ctx.get("elapsedFastMinutes", 0)
@@ -2213,7 +2250,7 @@ def _respond(payload):
     if ctx.get("fastingStreak"):
         system_lines.append(f"Fasting streak: {ctx['fastingStreak']} days.")
     if ctx.get("playerLevel"):
-        system_lines.append(f"Player: Level {ctx['playerLevel']}, {ctx.get('playerXp', 0)} XP, {ctx.get('playerHp', 100)} HP.")
+        system_lines.append(f"Progress: Level {ctx['playerLevel']}, {ctx.get('playerXp', 0)} XP, {ctx.get('playerHp', 100)} HP.")
     if ctx.get("questsSummary"):
         system_lines.append(f"Quests: {_clip(str(ctx['questsSummary']), 500, 'respond_quests')}.")
     if ctx.get("todayCalories") is not None:
@@ -2266,10 +2303,10 @@ def _respond(payload):
         system_lines.append(
             "Give a structured, thorough step-by-step analysis (4-6 sentences or concise "
             "bullet points citing exact numbers from context) and finish with one concrete "
-            "next action. Be encouraging and use light RPG language."
+            "next action."
         )
     else:
-        system_lines.append("Keep responses concise (2-3 sentences). Be encouraging and use light RPG language.")
+        system_lines.append("Keep responses concise (2-3 sentences).")
     system_prompt = " ".join(system_lines)
     max_tokens = 1024 if is_thinking else 512
 
@@ -3081,8 +3118,17 @@ def _build_advisor_request(payload):
     # After the images, which replace the last user turn's content.
     _attach_reminder(bedrock_messages, _reminder_block(payload.get("turn_hints")))
 
+    system_blocks = _cached_system(_ADVISOR_SYSTEM_PREFIX, system_context)
+    if any(
+        ctx.get(k)
+        for k in ("persona_preset", "personaPreset", "custom_persona", "customPersona")
+    ):
+        # Appended uncached after the briefing block so changing tone never
+        # invalidates either the rules cache or the briefing cache.
+        system_blocks.append({"type": "text", "text": _format_persona_block(ctx)})
+
     return {
-        "system": _cached_system(_ADVISOR_SYSTEM_PREFIX, system_context),
+        "system": system_blocks,
         "messages": _mark_conversation_cache(bedrock_messages),
         "tools": tools,
         # Only for the cost_line; not part of the Bedrock request.
