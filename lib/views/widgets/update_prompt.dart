@@ -55,7 +55,12 @@ class _UpdatePromptState extends State<UpdatePrompt> {
       _busy = true;
       _installError = null;
     });
-    final error = await _presenter.installUpdate();
+    String? error;
+    try {
+      error = await _presenter.installUpdate();
+    } catch (e) {
+      error = 'Could not open installer: $e';
+    }
     if (!mounted) return;
     setState(() {
       _busy = false;
