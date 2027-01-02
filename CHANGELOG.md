@@ -13,6 +13,11 @@ distributed via `manifest.json`.
 
 ## [Unreleased]
 
+## [1.1.153] - 2027-01-02
+
+### Added
+- give offline Gemma 4 Cloud-parity finance snapshot and getView
+
 ## [1.1.152] - 2027-01-02
 
 ### Fixed
@@ -1306,7 +1311,7 @@ distributed via `manifest.json`.
 - narrow on-device step SPN match to documented phone prefix
 - merge on-device step labels so Health Connect relabels don't drop data
 
-[Unreleased]: https://github.com/jojoneku/nudgr-fasting-habit-app/compare/v1.1.152...HEAD
+[Unreleased]: https://github.com/jojoneku/nudgr-fasting-habit-app/compare/v1.1.153...HEAD
 [1.1.0]: https://github.com/jojoneku/nudgr-fasting-habit-app/releases/tag/v1.1.0
 [1.1.1]: https://github.com/jojoneku/nudgr-fasting-habit-app/releases/tag/v1.1.1
 [1.1.2]: https://github.com/jojoneku/nudgr-fasting-habit-app/releases/tag/v1.1.2
@@ -1460,3 +1465,4 @@ distributed via `manifest.json`.
 [1.1.150]: https://github.com/jojoneku/nudgr-fasting-habit-app/releases/tag/v1.1.150
 [1.1.151]: https://github.com/jojoneku/nudgr-fasting-habit-app/releases/tag/v1.1.151
 [1.1.152]: https://github.com/jojoneku/nudgr-fasting-habit-app/releases/tag/v1.1.152
+[1.1.153]: https://github.com/jojoneku/nudgr-fasting-habit-app/releases/tag/v1.1.153
