@@ -279,6 +279,35 @@ void main() {
       expect(respondCtx['personaPreset'], 'direct');
       expect(respondCtx.containsKey('customPersona'), isFalse);
     });
+
+    test(
+        'advisorPayload omits persona for defaultPersona and includes both for friendly with customStyle',
+        () {
+      const defaultCtx = AiCoachContext(entryPoint: AiCoachEntryPoint.general);
+      final defaultAdvisor = CloudAiCoachService.advisorPayload(
+        messages: [AiChatMessage.user('Hi')],
+        context: defaultCtx,
+      );
+      final defaultAdvisorCtx =
+          defaultAdvisor['context'] as Map<String, Object?>;
+      expect(defaultAdvisorCtx.containsKey('persona_preset'), isFalse);
+      expect(defaultAdvisorCtx.containsKey('custom_persona'), isFalse);
+
+      const customFriendlyCtx = AiCoachContext(
+        entryPoint: AiCoachEntryPoint.general,
+        nudgyPersona: NudgyPersona(
+          preset: NudgyPersonaPreset.friendly,
+          customStyle: 'Keep it concise',
+        ),
+      );
+      final customAdvisor = CloudAiCoachService.advisorPayload(
+        messages: [AiChatMessage.user('Hi')],
+        context: customFriendlyCtx,
+      );
+      final customAdvisorCtx = customAdvisor['context'] as Map<String, Object?>;
+      expect(customAdvisorCtx['persona_preset'], 'friendly');
+      expect(customAdvisorCtx['custom_persona'], 'Keep it concise');
+    });
   });
 
   group('SettingsPresenter nudgyPersona persistence', () {
