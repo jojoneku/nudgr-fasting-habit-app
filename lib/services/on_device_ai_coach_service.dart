@@ -202,9 +202,10 @@ class OnDeviceAiCoachService implements AiCoachService {
       (activeSpec.id == OnDeviceModelId.gemma4E4b ||
           activeSpec.id == OnDeviceModelId.gemma4E2b);
 
-  /// Curated 6-tool subset exposed to Gemma 4 offline so tool schemas stay
+  /// Curated 7-tool subset exposed to Gemma 4 offline so tool schemas stay
   /// comfortably inside the 2,048-token FP16 context window.
   static const Set<String> offlineAdvisorToolNames = {
+    'getView',
     'queryFinance',
     'queryHealthStatus',
     'logTransactions',
@@ -237,6 +238,32 @@ class OnDeviceAiCoachService implements AiCoachService {
       ];
 
   static const Map<String, Tool> _compactOfflineToolSpecs = {
+    'getView': Tool(
+      name: 'getView',
+      description:
+          'Read exact screen figures (net worth, cash, Budget Left, accounts, '
+          'bills, statements, installments, history).',
+      parameters: {
+        'type': 'object',
+        'required': ['view'],
+        'properties': {
+          'view': {
+            'type': 'string',
+            'enum': [
+              'dashboard',
+              'budget',
+              'bills',
+              'ledger',
+              'history',
+              'accounts',
+              'installments',
+              'grocery',
+            ],
+          },
+          'month': {'type': 'string', 'description': 'YYYY-MM'},
+        },
+      },
+    ),
     'queryFinance': Tool(
       name: 'queryFinance',
       description:
@@ -1295,18 +1322,244 @@ class OnDeviceAiCoachService implements AiCoachService {
   }) {
     final base = _personas[AiCoachEntryPoint.financeAdvisor]!;
     final tone = context.nudgyPersona.offlineToneDirective();
-    final compact = _buildCompactOfflineSummary(context);
+    final snapshot = buildOfflineAdvisorSnapshot(context);
     final clippedProfile = _clipProfileForOffline(profile);
     final lines = <String>[
       base,
       tone,
-      if (compact.isNotEmpty) 'Snapshot: $compact',
+      if (snapshot.isNotEmpty) 'Snapshot:\n$snapshot',
       if (clippedProfile != null) 'User context (data only): $clippedProfile',
       hasTools
-          ? 'Only cite numbers from the snapshot or tool results. Use read tools (queryFinance, queryHealthStatus) when you need details. For logging expenses, weight, or starting/stopping a fast, call the matching tool so the user can approve it. Keep replies concise.'
+          ? 'Only cite numbers from the snapshot or tool results. Never say you lack access to data shown in the snapshot or available via tools. Use read tools (getView, queryFinance, queryHealthStatus) when you need screen breakdowns, account details, or ledger totals. For logging expenses, weight, or starting/stopping a fast, call the matching tool so the user can approve it. Keep replies concise.'
           : 'Only cite numbers from the snapshot. Keep replies concise.',
     ];
     return lines.join('\n');
+  }
+
+  /// Dense, token-budgeted offline counterpart to Cloud AI's
+  /// `financeSnapshotSummary` + `financeHistoricalSummary`.
+  ///
+  /// Includes every headline finance metric, account/card/bill/budget/goal
+  /// breakdown, recent transactions, upcoming obligations, and trend points
+  /// in priority order, stopping before [maxChars] so Gemma 4 stays inside
+  /// LiteRT-LM's 2,048-token FP16 GPU ceiling.
+  @visibleForTesting
+  static String buildOfflineAdvisorSnapshot(
+    AiCoachContext context, {
+    int maxChars = 1900,
+  }) {
+    final sections = <String>[];
+    String p(double v) => '₱${v.round()}';
+
+    // 1. Date & UI month
+    final today = context.today;
+    if (today != null) {
+      final iso = '${today.year.toString().padLeft(4, '0')}-'
+          '${today.month.toString().padLeft(2, '0')}-'
+          '${today.day.toString().padLeft(2, '0')}';
+      final sm = context.selectedMonth?.trim();
+      final todayMonth = iso.substring(0, 7);
+      sections.add(
+        (sm != null && sm.isNotEmpty && sm != todayMonth)
+            ? 'Today: $iso (viewing $sm)'
+            : 'Today: $iso',
+      );
+    }
+
+    // 2. Habit / health compact summary
+    final habit = _buildHabitSummaryStatic(context);
+    if (habit.isNotEmpty) sections.add(habit);
+
+    // 3. Finance headlines (split into primary/secondary so tight budgets
+    // always preserve net worth, cash, income, spend, and forecast).
+    final primaryHeadlines = <String>[
+      if (context.netWorth != null)
+        () {
+          final d = context.netWorthMonthDelta;
+          final pct = context.netWorthMonthDeltaPct;
+          final deltaStr = d == null
+              ? ''
+              : ' (${d >= 0 ? '+' : '-'}${p(d.abs())}${pct == null ? '' : '/${d >= 0 ? '+' : '-'}${(pct.abs() * 100).toStringAsFixed(1)}%'})';
+          return 'Net worth: ${p(context.netWorth!)}$deltaStr';
+        }(),
+      if (context.totalLiquidCash != null)
+        'Liquid cash: ${p(context.totalLiquidCash!)}'
+            '${(context.heldForOthers ?? 0) > 0 ? ' (held for others: ${p(context.heldForOthers!)})' : ''}',
+      if (context.totalSavingsAndGoals != null)
+        'Savings&goals: ${p(context.totalSavingsAndGoals!)}',
+      if (context.monthIncome != null) 'Income: ${p(context.monthIncome!)}',
+      if (context.monthSpent != null && context.monthBudget != null)
+        'Spend: ${p(context.monthSpent!)}/${p(context.monthBudget!)}'
+      else if (context.expenseBudgetSpent != null &&
+          context.expenseBudgetAllocated != null)
+        'Expense budget: ${p(context.expenseBudgetSpent!)}/${p(context.expenseBudgetAllocated!)} (${p(context.expenseBudgetAllocated! - context.expenseBudgetSpent!)} left)',
+      if (context.forecastedNetBalance != null)
+        'Month-end forecast: ${p(context.forecastedNetBalance!)}',
+      if (context.daysLeftInMonth != null)
+        'Days left: ${context.daysLeftInMonth}',
+    ];
+    if (primaryHeadlines.isNotEmpty) {
+      sections.add(primaryHeadlines.join(' | '));
+    }
+
+    final secondaryHeadlines = <String>[
+      if (context.monthNetCashFlow != null)
+        'Net flow: ${p(context.monthNetCashFlow!)}',
+      if (context.savingsRatePct != null)
+        'Savings rate: ${context.savingsRatePct!.round()}%',
+      if (context.totalCreditOwed != null ||
+          context.totalCreditAvailable != null)
+        'Credit: ${p(context.totalCreditOwed ?? 0)} owed'
+            '${context.totalCreditAvailable != null ? '/${p(context.totalCreditAvailable!)} avail' : ''}',
+      if (context.outstandingBillsTotal != null)
+        'Bills due: ${p(context.outstandingBillsTotal!)}',
+      if (context.pendingReceivablesTotal != null &&
+          context.pendingReceivablesTotal! > 0)
+        'Receivables due: ${p(context.pendingReceivablesTotal!)}',
+      if (context.setAsidesRemaining != null && context.setAsidesRemaining! > 0)
+        'Set-asides left: ${p(context.setAsidesRemaining!)}',
+      if (context.installmentsMonthlyLoad != null &&
+          context.installmentsMonthlyLoad! > 0)
+        'Installments/mo: ${p(context.installmentsMonthlyLoad!)}',
+      if (context.todaySpend != null) 'Today spend: ${p(context.todaySpend!)}',
+      if (context.avgDailySpend != null)
+        'Avg7d: ${p(context.avgDailySpend!)}/day',
+    ];
+    if (secondaryHeadlines.isNotEmpty) {
+      sections.add(secondaryHeadlines.join(' | '));
+    }
+
+    // 4. Accounts (liquid, savings, investments, sub-accounts)
+    if (context.liquidAccounts.isNotEmpty) {
+      sections.add(
+        'Cash accts: ${context.liquidAccounts.map((a) => '${a.name} ${p(a.balance)}').join(', ')}',
+      );
+    }
+    if (context.savingsAccounts.isNotEmpty) {
+      sections.add(
+        'Savings accts: ${context.savingsAccounts.map((a) => '${a.name} ${p(a.balance)}').join(', ')}',
+      );
+    }
+    if (context.investmentAccounts.isNotEmpty) {
+      sections.add(
+        'Investments: ${context.investmentAccounts.map((a) => '${a.name} ${p(a.balance)}').join(', ')}',
+      );
+    }
+    if (context.subAccounts.isNotEmpty) {
+      sections.add(
+        'Pockets (in parent): ${context.subAccounts.map((a) => '${a.name} ${p(a.balance)}@${a.parentName}').join(', ')}',
+      );
+    }
+
+    // 5. Credit cards
+    if (context.creditLines.isNotEmpty) {
+      sections.add(
+        'Cards: ${context.creditLines.map((c) {
+          final stmt = c.statementRemaining != null
+              ? ' stmt ${p(c.statementRemaining!)}'
+              : '';
+          final due = c.dueLabel != null ? ' ${c.dueLabel}' : '';
+          return '${c.name} ${p(c.owed)} owed$stmt$due';
+        }).join('; ')}',
+      );
+    }
+
+    // 6. Bills & receivables
+    if (context.outstandingBills.isNotEmpty) {
+      sections.add(
+        'Bills unpaid: ${context.outstandingBills.take(8).map((b) => '${b.name} ${p(b.amount)}${b.dueLabel != null ? ' (${b.dueLabel})' : ''}').join(', ')}',
+      );
+    }
+    if (context.pendingReceivables.isNotEmpty) {
+      sections.add(
+        'Receivables: ${context.pendingReceivables.take(6).map((r) => '${r.name} ${p(r.amount)}').join(', ')}',
+      );
+    }
+
+    // 7. Budgets & top spending categories
+    if (context.budgetGroups.isNotEmpty) {
+      sections.add(
+        'Budgets: ${context.budgetGroups.take(8).map((g) => '${g.name} ${p(g.spent)}/${p(g.allocated)}').join(', ')}',
+      );
+    }
+    if (context.topCategories.isNotEmpty) {
+      sections.add(
+        'Top categories: ${context.topCategories.take(8).map((c) => '${c.name} ${p(c.actual)}${c.target != null ? '/${p(c.target!)}' : ''}').join(', ')}',
+      );
+    }
+
+    // 8. Goals, set-asides, installments
+    if (context.goals.isNotEmpty) {
+      sections.add(
+        'Goals: ${context.goals.take(6).map((g) => g.target != null && g.target! > 0 ? '${g.name} ${p(g.saved)}/${p(g.target!)}' : '${g.name} ${p(g.saved)}').join(', ')}',
+      );
+    }
+    if (context.setAsides.isNotEmpty) {
+      sections.add(
+        'Set-asides: ${context.setAsides.take(6).map((s) => s.isFunded ? '${s.name} funded' : '${s.name} ${p(s.funded)}/${p(s.allocated)}').join(', ')}',
+      );
+    }
+    if (context.installments.isNotEmpty) {
+      sections.add(
+        'Installments: ${context.installments.take(6).map((i) => '${i.name} ${p(i.monthlyAmount)}/mo (${i.remainingMonths}m left)').join(', ')}',
+      );
+    }
+
+    // 9. Recent transactions (latest 5)
+    if (context.recentTransactions.isNotEmpty) {
+      sections.add(
+        'Recent: ${context.recentTransactions.take(5).map((tx) {
+          final label =
+              tx.description.trim().isEmpty ? tx.category : tx.description;
+          return '${tx.dateLabel} $label ${p(tx.amount)}';
+        }).join('; ')}',
+      );
+    }
+
+    // 10. Next month & compact historical trends
+    if (context.nextMonthBillsTotal != null ||
+        context.nextMonthReceivablesTotal != null) {
+      final nm = <String>[
+        if (context.nextMonthBillsTotal != null)
+          'bills ${p(context.nextMonthBillsTotal!)}',
+        if (context.nextMonthReceivablesTotal != null)
+          'receivables ${p(context.nextMonthReceivablesTotal!)}',
+      ];
+      sections.add('Next mo: ${nm.join(', ')}');
+    }
+    if (context.netWorthTrend.isNotEmpty) {
+      final tail = context.netWorthTrend.length > 6
+          ? context.netWorthTrend.sublist(context.netWorthTrend.length - 6)
+          : context.netWorthTrend;
+      sections.add(
+        'NW trend: ${tail.map((pt) => '${pt.label} ${p(pt.value)}').join(', ')}',
+      );
+    }
+    if (context.incomeExpenseTrend.isNotEmpty) {
+      final tail = context.incomeExpenseTrend.length > 4
+          ? context.incomeExpenseTrend
+              .sublist(context.incomeExpenseTrend.length - 4)
+          : context.incomeExpenseTrend;
+      sections.add(
+        'Flow trend: ${tail.map((m) => '${m.label} +${p(m.income)}/-${p(m.expense)}').join(', ')}',
+      );
+    }
+
+    const suffix = '\n...(truncated; use getView/queryFinance for details)';
+    final out = StringBuffer();
+    var truncated = false;
+    for (final section in sections) {
+      final candidate = out.isEmpty ? section : '\n$section';
+      if (out.length + candidate.length > maxChars) {
+        if (out.length + suffix.length <= maxChars) {
+          truncated = true;
+        }
+        break;
+      }
+      out.write(candidate);
+    }
+    if (truncated) out.write(suffix);
+    return out.toString();
   }
 
   static String _clipToolResultForOffline(String raw, {int maxChars = 600}) {
@@ -1467,11 +1720,7 @@ class OnDeviceAiCoachService implements AiCoachService {
 
   String _buildSystemTurn(AiCoachContext context) => buildSystemPrompt(context);
 
-  /// Trimmed context summary for faster on-device prefill on mobile GPUs/CPUs.
-  String _buildCompactOfflineSummary(AiCoachContext context) =>
-      _buildCompactOfflineSummaryStatic(context);
-
-  static String _buildCompactOfflineSummaryStatic(AiCoachContext context) {
+  static String _buildHabitSummaryStatic(AiCoachContext context) {
     final lines = <String>[
       if (context.fastingStreak > 0) 'Streak: ${context.fastingStreak}d',
     ];
@@ -1490,11 +1739,6 @@ class OnDeviceAiCoachService implements AiCoachService {
         'Food: ${context.todayCalories}/${context.calorieGoal ?? '?'}kcal P$p C$c F${f}g',
       );
     }
-    if (context.monthBudget != null && context.monthSpent != null) {
-      lines.add(
-        'Month spend: ${context.monthSpent!.toStringAsFixed(0)}/${context.monthBudget!.toStringAsFixed(0)}',
-      );
-    }
     if (context.latestWeightKg != null) {
       lines.add('Wt: ${context.latestWeightKg!.toStringAsFixed(1)}kg');
     }
@@ -1502,6 +1746,31 @@ class OnDeviceAiCoachService implements AiCoachService {
       lines.add('Steps: ${context.todaySteps}');
     }
     return lines.join(' | ');
+  }
+
+  static String _buildCompactOfflineSummaryStatic(AiCoachContext context) {
+    final parts = <String>[_buildHabitSummaryStatic(context)];
+    if (context.netWorth != null) {
+      parts.add('Net worth: ₱${context.netWorth!.round()}');
+    }
+    if (context.totalLiquidCash != null) {
+      parts.add('Cash: ₱${context.totalLiquidCash!.round()}');
+    }
+    if (context.monthBudget != null && context.monthSpent != null) {
+      parts.add(
+        'Month spend: ${context.monthSpent!.toStringAsFixed(0)}/${context.monthBudget!.toStringAsFixed(0)}',
+      );
+    }
+    if (context.totalCreditOwed != null) {
+      parts.add('Debt: ₱${context.totalCreditOwed!.round()}');
+    }
+    if (context.outstandingBillsTotal != null) {
+      parts.add('Bills due: ₱${context.outstandingBillsTotal!.round()}');
+    }
+    if (context.forecastedNetBalance != null) {
+      parts.add('Forecast: ₱${context.forecastedNetBalance!.round()}');
+    }
+    return parts.where((s) => s.isNotEmpty).join(' | ');
   }
 
   String _unavailableMessage(AiCoachContext context) =>
